@@ -1,6 +1,6 @@
-import type Database from 'better-sqlite3';
 import type OpenAI from 'openai';
 import type { UsageLedger } from '../budget/ledger.js';
+import type { ChannelIncidents } from '../db/channel-incidents.js';
 import type { ToolTrace } from '../db/tool-trace.js';
 import { runChatTurn } from '../discord/agent-turn.js';
 import { defineHeartbeatActivityTool } from '../tools/heartbeat-activity.js';
@@ -8,7 +8,7 @@ import { defineReportRecentHistoryTool } from '../tools/recent-history.js';
 import { defineHistoryTool } from '../tools/search-history.js';
 import { calendarDate, formatMessageTime } from '../discord/local-time.js';
 import type { Guard } from '../llm/guard.js';
-import type { Archive, ArchiveMessage, ChannelScope } from '../memory/archive.js';
+import type { Archive, ArchiveMessage } from '../memory/archive.js';
 import type { HeartbeatRun, HeartbeatStore, RunOutcome } from './store.js';
 
 const emptyReply = '[[SKIP_HEARTBEAT]]';
@@ -19,7 +19,7 @@ const reportExcerpt = ({ content, createdAt }: ArchiveMessage) =>
 export type Report = { status: Exclude<RunOutcome, 'sent'> } | { status: 'ready'; content: string };
 
 export function createHeartbeatReports(options: {
-  db: Database.Database;
+  incidents: ChannelIncidents;
   archive: Archive;
   store: HeartbeatStore;
   router: OpenAI;
@@ -30,12 +30,7 @@ export function createHeartbeatReports(options: {
   now?: () => number;
   trace?: ToolTrace;
 }) {
-  const { db, archive, store, router, ledger, guard, model, soul, now = Date.now } = options;
-  const incidents = db.prepare<ChannelScope & { since: number }, { blocks: number; chatErrors: number }>(`
-    SELECT
-      (SELECT COUNT(*) FROM moderation_events WHERE guild_id=@guildId AND channel_id=@channelId AND created_at>=@since) AS blocks,
-      (SELECT COUNT(*) FROM chat_errors WHERE guild_id=@guildId AND channel_id=@channelId AND occurred_at>=@since) AS chatErrors
-  `);
+  const { incidents, archive, store, router, ledger, guard, model, soul, now = Date.now } = options;
 
   return async function report(run: HeartbeatRun, isAllowed: () => boolean): Promise<Report> {
     if (!isAllowed()) return { status: 'cancelled' };
@@ -54,7 +49,7 @@ export function createHeartbeatReports(options: {
         messages: isAllowed() ? archive.recent(scope, since, timestamp).map(reportExcerpt) : [],
       }), start, previous),
       defineHeartbeatActivityTool(isAllowed, start, since => ({
-        ...incidents.get({ ...scope, since }),
+        ...incidents.countsSince(scope, since),
         heartbeatErrors: store.failuresSince(scope, since),
       })),
     ];

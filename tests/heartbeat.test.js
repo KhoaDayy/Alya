@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { PermissionsBitField } from 'discord.js';
 import { createUsageLedger } from '../dist/budget/ledger.js';
+import { createChannelIncidents } from '../dist/db/channel-incidents.js';
 import { createChannelWhitelist } from '../dist/db/channel-whitelist.js';
 import { openDatabase } from '../dist/db/database.js';
 import { createHeartbeatManager, heartbeatRequest } from '../dist/heartbeat/manage.js';
@@ -169,7 +170,7 @@ test('heartbeat report tools read target history and incident counts without exp
     return { model: 'tencent/Hy4-flash', usage: { prompt_tokens: 15, completion_tokens: 10 }, choices: [{ message }] };
   } } } };
   const report = createHeartbeatReports({
-    db, archive, store, router, ledger, now: () => time, soul: 'Cậu là Alya.',
+    incidents: createChannelIncidents(db), archive, store, router, ledger, now: () => time, soul: 'Cậu là Alya.',
     model: 'deepinfra/tencent/Hy4-flash',
     guard: { route: async () => ({ status: 'ok' }), screen: async () => 'safe' },
   });

@@ -1,6 +1,7 @@
 import { Events, MessageType, PermissionFlagsBits } from 'discord.js';
 import type { Client, Message } from 'discord.js';
 import type { UsageLedger } from '../budget/ledger.js';
+import type { ModerationEvent } from '../db/channel-incidents.js';
 import type { ChannelWhitelist } from '../db/channel-whitelist.js';
 import type { ToolTrace } from '../db/tool-trace.js';
 import { heartbeatRequest } from '../heartbeat/manage.js';
@@ -27,13 +28,6 @@ import type { MemoryService } from '../memory/memory.js';
 
 const limitReply = 'Tớ chưa trả lời được lúc này.';
 const blockedReply = 'Mấy nội dung 18+ thì tớ xin kiếu nhé.';
-type ModerationEvent = {
-  guildId: string;
-  channelId: string;
-  messageId: string;
-  stage: 'input' | 'attachment' | 'tool' | 'reply';
-};
-
 export function splitDiscordReply(content: string): string[] {
   const chunks: string[] = [];
   let remaining = content;

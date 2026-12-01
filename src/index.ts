@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { Client, GatewayIntentBits, Partials } from 'discord.js';
 import { createUsageLedger } from './budget/ledger.js';
 import { readDiscordConfig, readJevConfig, readRouterConfig, readToolConfig } from './config.js';
+import { createChannelIncidents } from './db/channel-incidents.js';
 import { createChannelWhitelist } from './db/channel-whitelist.js';
 import { openDatabase } from './db/database.js';
 import { createToolTrace } from './db/tool-trace.js';
@@ -84,20 +85,16 @@ async function main(): Promise<void> {
     registerGateway(client, config.allowedGuildIds, channels, ledger, memory, trace);
     if (router && ai && guard && memory) {
       const routerTools = createRouterTools({ ...router, ...readToolConfig() }, ledger);
-      const recordBlock = db.prepare(`
-        INSERT OR IGNORE INTO moderation_events (guild_id, channel_id, message_id, stage, created_at)
-        VALUES (@guildId, @channelId, @messageId, @stage, @createdAt)
-      `);
+      const incidents = createChannelIncidents(db);
       console.info(jevConfig ? 'Jev đã được cấu hình.' : 'Chưa cấu hình Jev. Alya đang dùng Hy4-flash để phân loại.');
       const soul = readFileSync(new URL('../SOUL.md', import.meta.url), 'utf8').trim();
       const heartbeatStore = createHeartbeatStore(db);
       const heartbeat = createHeartbeatManager(heartbeatStore, channels, config.botAdminIds);
-      const recordError = db.prepare('INSERT INTO chat_errors (guild_id, channel_id, occurred_at) VALUES (?, ?, ?)');
       if (config.botAdminIds.size) {
         const scheduler = createHeartbeatScheduler({
           store: heartbeatStore,
           report: createHeartbeatReports({
-            db, archive: memory.archive, store: heartbeatStore, router: ai, ledger, guard, model: router.chatModel, soul, trace,
+            incidents, archive: memory.archive, store: heartbeatStore, router: ai, ledger, guard, model: router.chatModel, soul, trace,
           }),
           canUse: ({ guildId, channelId, ownerId }) => config.allowedGuildIds.has(guildId) &&
             heartbeat.isAdmin(ownerId) && memory.canAccess({ guildId, channelId }),
@@ -133,8 +130,8 @@ async function main(): Promise<void> {
         heartbeat,
         routerTools,
         trace,
-        onBlocked: event => { recordBlock.run({ ...event, createdAt: Date.now() }); },
-        onError: ({ guildId, channelId }) => { recordError.run(guildId, channelId, Date.now()); },
+        onBlocked: incidents.recordBlock,
+        onError: incidents.recordError,
       });
     } else {
       console.info('Chat chưa bật vì thiếu AI_API_KEY. Slash command vẫn hoạt động.');
