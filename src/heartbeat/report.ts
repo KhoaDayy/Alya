@@ -2,7 +2,7 @@ import type OpenAI from 'openai';
 import type { UsageLedger } from '../budget/ledger.js';
 import type { ChannelIncidents } from '../db/channel-incidents.js';
 import type { ToolTrace } from '../db/tool-trace.js';
-import { runChatTurn } from '../discord/agent-turn.js';
+import { runChatTurn } from '../llm/agent-turn.js';
 import { defineHeartbeatActivityTool } from '../tools/heartbeat-activity.js';
 import { defineReportRecentHistoryTool } from '../tools/recent-history.js';
 import { defineHistoryTool } from '../tools/search-history.js';

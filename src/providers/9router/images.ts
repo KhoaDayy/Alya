@@ -21,9 +21,9 @@ function decodingImage(value: string): GeneratedImage | undefined {
   }
 }
 
-export function createRouterImageEndpoint(model: string | undefined, request: RouterToolRequest) {
+export function createRouterImageEndpoint(config: { imageModel?: string }, request: RouterToolRequest) {
   return function generate(prompt: string, scope: ToolScope) {
-    return request('image', model, scope, {
+    return request('image', config.imageModel, scope, {
       prompt: `Create exactly one image. ${prompt}`, n: 1, size: '1024x1024', response_format: 'b64_json',
     }, data => {
       const parsed = images.safeParse(data);

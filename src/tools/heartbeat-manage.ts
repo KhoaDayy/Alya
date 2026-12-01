@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { ChannelWhitelist } from '../db/channel-whitelist.js';
 import { formatMessageTime } from '../discord/local-time.js';
 import { getReportChannel } from '../heartbeat/channel.js';
-import { nextOccurrence } from '../heartbeat/store.js';
+import { nextOccurrence } from '../heartbeat/cron.js';
 import type { Heartbeat, HeartbeatStore } from '../heartbeat/store.js';
 import { defineTool } from './definition.js';
 

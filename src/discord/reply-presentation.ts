@@ -18,6 +18,21 @@ export function compactSourceLinks(content: string, sources: readonly WebSource[
   ), content);
 }
 
+export function splitDiscordReply(content: string): string[] {
+  const chunks: string[] = [];
+  let remaining = content;
+  while (remaining.length > 2_000) {
+    const whitespace = Math.max(remaining.lastIndexOf('\n', 1_999), remaining.lastIndexOf(' ', 1_999));
+    let end = whitespace >= 1_000 ? whitespace + 1 : 2_000;
+    const last = remaining.charCodeAt(end - 1);
+    if (last >= 0xd800 && last <= 0xdbff) end--;
+    chunks.push(remaining.slice(0, end));
+    remaining = remaining.slice(end);
+  }
+  if (remaining) chunks.push(remaining);
+  return chunks;
+}
+
 export function buildDiscordReply(content: string, image?: GeneratedImage): MessageReplyOptions {
   if (!image) {
     return /https?:\/\//i.test(content) ? { content, flags: MessageFlags.SuppressEmbeds } : { content };

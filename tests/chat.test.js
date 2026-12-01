@@ -9,7 +9,8 @@ import { deepInfraChatRoute, geminiVisionRoute, monthlyLimitPicos, reservationPi
 import { createChannelWhitelist } from '../dist/db/channel-whitelist.js';
 import { openDatabase } from '../dist/db/database.js';
 import { createToolTrace } from '../dist/db/tool-trace.js';
-import { registerChat, splitDiscordReply } from '../dist/discord/chat.js';
+import { registerChat } from '../dist/discord/chat.js';
+import { splitDiscordReply } from '../dist/discord/reply-presentation.js';
 import { createGuard } from '../dist/llm/guard.js';
 import { createRouterClient } from '../dist/providers/9router/client.js';
 import { createCaptionCache } from '../dist/vision/caption-cache.js';

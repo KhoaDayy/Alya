@@ -16,7 +16,7 @@ export function createRouterTools(config: ToolConfig & { baseURL: string; apiKey
     canFetch: Boolean(config.fetchModel),
     canGenerate: Boolean(config.imageModel),
     ...createRouterWebEndpoints(config, request),
-    generate: createRouterImageEndpoint(config.imageModel, request),
+    generate: createRouterImageEndpoint(config, request),
   };
 }
 

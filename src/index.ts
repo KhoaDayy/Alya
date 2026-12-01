@@ -1,29 +1,28 @@
-import { readFileSync } from 'node:fs';
-import { Client, GatewayIntentBits, Partials } from 'discord.js';
 import { createUsageLedger } from './budget/ledger.js';
 import { readDiscordConfig, readJevConfig, readRouterConfig, readToolConfig } from './config.js';
 import { createChannelIncidents } from './db/channel-incidents.js';
 import { createChannelWhitelist } from './db/channel-whitelist.js';
 import { openDatabase } from './db/database.js';
 import { createToolTrace } from './db/tool-trace.js';
-import { registerChat, splitDiscordReply } from './discord/chat.js';
+import { registerChat } from './discord/chat.js';
 import { registerGateway } from './discord/gateway.js';
+import { startHeartbeat } from './discord/heartbeat-runtime.js';
 import { registerMemoryEvents } from './discord/memory-events.js';
-import { createGuard } from './llm/guard.js';
-import { createJev } from './providers/jev.js';
-import { getReportChannel } from './heartbeat/channel.js';
 import { createHeartbeatManager } from './heartbeat/manage.js';
 import { createHeartbeatReports } from './heartbeat/report.js';
-import { createHeartbeatScheduler } from './heartbeat/scheduler.js';
 import { createHeartbeatStore } from './heartbeat/store.js';
 import { embedText } from './llm/embedding.js';
-import { createRouterClient } from './providers/9router/client.js';
-import { createRouterTools } from './providers/9router/tools.js';
+import { createGuard } from './llm/guard.js';
 import { errorSummary } from './logging.js';
 import { createArchive } from './memory/archive.js';
 import { createMemoryStore } from './memory/mem0.js';
 import { createMemoryService } from './memory/memory.js';
+import { createRouterClient } from './providers/9router/client.js';
+import { createRouterTools } from './providers/9router/tools.js';
+import { createJev } from './providers/jev.js';
 import { createCaptionCache } from './vision/caption-cache.js';
+import { Client, GatewayIntentBits, Partials } from 'discord.js';
+import { readFileSync } from 'node:fs';
 
 async function main(): Promise<void> {
   const config = readDiscordConfig();
@@ -92,36 +91,14 @@ async function main(): Promise<void> {
       const heartbeatStore = createHeartbeatStore(db);
       const heartbeat = createHeartbeatManager(heartbeatStore, channels, config.botAdminIds);
       if (config.botAdminIds.size) {
-        const scheduler = createHeartbeatScheduler({
+        stopHeartbeat = startHeartbeat(client, {
           store: heartbeatStore,
           report: createHeartbeatReports({
             incidents, archive: memory.archive, store: heartbeatStore, router: ai, ledger, guard, model: router.chatModel, soul, trace,
           }),
           canUse: ({ guildId, channelId, ownerId }) => config.allowedGuildIds.has(guildId) &&
             heartbeat.isAdmin(ownerId) && memory.canAccess({ guildId, channelId }),
-          async resolve({ guildId, channelId, ownerId }) {
-            const guild = client.guilds.cache.get(guildId);
-            if (!guild?.available) return;
-            const actor = await guild.members.fetch({ user: ownerId, force: true, cache: false }).catch(() => undefined);
-            if (!actor) return;
-            const channel = await getReportChannel(guild, channelId, actor);
-            return channel && {
-              send: (content, nonce) => channel.send({
-                content, allowedMentions: { parse: [] }, nonce, enforceNonce: true,
-              }),
-            };
-          },
-          split: splitDiscordReply,
         });
-        const timer = setInterval(() => {
-          if (!client.isReady()) return;
-          void scheduler.tick()?.catch(error => console.warn('Lỗi scheduler heartbeat:', errorSummary(error)));
-        }, 5_000);
-        timer.unref();
-        stopHeartbeat = async () => {
-          clearInterval(timer);
-          await scheduler.close();
-        };
       } else {
         console.info('Heartbeat chờ cấu hình BOT_ADMIN_IDS.');
       }

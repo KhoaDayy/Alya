@@ -1,8 +1,7 @@
 import type Database from 'better-sqlite3';
-import { CronExpressionParser } from 'cron-parser';
 import type { ChannelScope } from '../memory/archive.js';
+import { nextOccurrence } from './cron.js';
 
-const timeZone = 'Asia/Ho_Chi_Minh';
 const leaseMs = 10 * 60_000;
 export type Heartbeat = ChannelScope & {
   id: number;
@@ -21,11 +20,6 @@ export type HeartbeatRun = {
 };
 export type RunOutcome = 'sent' | 'quiet' | 'failed' | 'blocked' | 'limit' | 'cancelled';
 type Settings = Pick<Heartbeat, 'guildId' | 'channelId' | 'ownerId' | 'cron' | 'instruction'>;
-
-export function nextOccurrence(cron: string, from: number): number {
-  if (cron.trim().split(/\s+/).length !== 5) throw new Error('Cron cần đúng 5 trường.');
-  return CronExpressionParser.parse(cron, { currentDate: new Date(from), tz: timeZone, hashSeed: cron }).next().getTime();
-}
 
 const fields = 'h.id, h.guild_id AS guildId, h.channel_id AS channelId, h.owner_id AS ownerId, h.cron, h.instruction, h.paused, h.next_at AS nextAt, h.revision';
 const pending = "status IN ('queued', 'running')";

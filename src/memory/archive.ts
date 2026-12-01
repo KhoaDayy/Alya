@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { looksSensitive } from './sensitive-text.js';
 
 export const idleMs = 10 * 60_000;
 const retentionMs = 90 * 24 * 60 * 60_000;
@@ -10,13 +11,6 @@ export type Review = ChannelScope & { fromAt: number; lastAt: number };
 export type Purge = { kind: 'member' | 'channel' | 'message'; guildId: string; targetId: string };
 
 const fold = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/giu, 'd');
-
-// Recognize common identifiers and sensitive disclosures before writing raw messages.
-export function looksSensitive(text: string): boolean {
-  const normalized = text.normalize('NFKC').toLocaleLowerCase('vi-VN').replace(/\p{Cf}/gu, '');
-  if (/(?:\p{Nd}[\s().+-]*){7,}|[\w.+-]+@[\w.-]+\.[a-z]{2,}|https?:\/\/|<@!?\d+>/iu.test(normalized)) return true;
-  return /mật khẩu|địa chỉ|số điện thoại|căn cước|tài khoản ngân hàng|sức khỏe|chẩn đoán|bệnh án|lương|thu nhập|xu hướng tính dục|chính trị|mã otp|api[_ -]?key|secret|password|phone number|street address|diagnosed|bank account|sexual orientation|political affiliation/iu.test(normalized);
-}
 
 const messages = `
   SELECT a.guild_id AS guildId, a.channel_id AS channelId, a.user_id AS userId,

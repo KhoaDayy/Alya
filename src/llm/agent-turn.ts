@@ -2,8 +2,8 @@ import type OpenAI from 'openai';
 import type { ChatCompletionMessageFunctionToolCall } from 'openai/resources/chat/completions';
 import type { UsageLedger } from '../budget/ledger.js';
 import type { ToolOutcome } from '../db/tool-trace.js';
-import { completeChat } from '../llm/completion.js';
-import type { ChatRequest } from '../llm/completion.js';
+import { completeChat } from './completion.js';
+import type { ChatRequest } from './completion.js';
 import type { ChatTool } from '../tools/definition.js';
 import { createToolRegistry } from '../tools/registry.js';
 

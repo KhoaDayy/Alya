@@ -11,7 +11,8 @@ import { openDatabase } from '../dist/db/database.js';
 import { createHeartbeatManager, heartbeatRequest } from '../dist/heartbeat/manage.js';
 import { createHeartbeatReports } from '../dist/heartbeat/report.js';
 import { createHeartbeatScheduler } from '../dist/heartbeat/scheduler.js';
-import { createHeartbeatStore, nextOccurrence } from '../dist/heartbeat/store.js';
+import { nextOccurrence } from '../dist/heartbeat/cron.js';
+import { createHeartbeatStore } from '../dist/heartbeat/store.js';
 import { createArchive } from '../dist/memory/archive.js';
 
 const main = '111111111111111111';
