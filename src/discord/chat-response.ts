@@ -10,7 +10,9 @@ import type { MemoryService } from '../memory/memory.js';
 import { rememberRequest } from '../memory/remember-request.js';
 import { createRouterClient } from '../providers/9router/client.js';
 import type { GeneratedImage, RouterTools, WebSource } from '../providers/9router/tools.js';
+import type { ToolPermission } from '../tools/contracts.js';
 import { defineRecentHistoryTool } from '../tools/recent-history.js';
+import { createToolRegistry } from '../tools/registry.js';
 import { imagesIn } from '../vision/attachments.js';
 import type { DiscordImage } from '../vision/attachments.js';
 import type { CaptionCache } from '../vision/caption-cache.js';
@@ -121,7 +123,8 @@ export function createChatResponder(options: ChatResponseOptions) {
     }
     if (!channelAllowed()) return;
     const canSearchHistory = route?.canSearchHistory ?? true;
-    const canInspectImages = vision.enabled && [...imagesByMessage.keys()].some(id => id !== message.id && id !== source?.id);
+    const hasImagesToInspect = [...imagesByMessage.keys()].some(id => id !== message.id && id !== source?.id);
+    const canInspectImages = vision.enabled && hasImagesToInspect;
     const recalled = !explicit && memory ? await memory.search(scope, text, canReadHistory).catch(error => {
       console.warn('Lỗi tìm ký ức:', errorSummary(error));
     }) : undefined;
@@ -129,18 +132,22 @@ export function createChatResponder(options: ChatResponseOptions) {
     const research = options.routerTools && guard && route
       ? createResearchTools(options.routerTools, guard, vision, turn, text, route, () => { blockedTool = true; })
       : undefined;
-    const tools = createChatTools(message, alyaId, canInspectImages ? async (messageId) => {
-      const images = imagesByMessage.get(messageId);
-      if (!images || messageId === message.id || messageId === source?.id) {
-        return { error: 'Tin này không có ảnh khác trong ngữ cảnh hiện tại.' };
-      }
-      const inspected = await vision.prepare(messageId, images, turn, false, Boolean(guard));
-      if (inspected.blocked) {
-        blockedTool = true;
-        return { error: 'Ảnh bị chặn.' };
-      }
-      return inspected;
-    } : undefined, memory && {
+    const inspectImages = hasImagesToInspect ? {
+      enabled: vision.enabled,
+      async run(messageId: string) {
+        const images = imagesByMessage.get(messageId);
+        if (!images || messageId === message.id || messageId === source?.id) {
+          return { error: 'Tin này không có ảnh khác trong ngữ cảnh hiện tại.' };
+        }
+        const inspected = await vision.prepare(messageId, images, turn, false, Boolean(guard));
+        if (inspected.blocked) {
+          blockedTool = true;
+          return { error: 'Ảnh bị chặn.' };
+        }
+        return inspected;
+      },
+    } : undefined;
+    const tools = createChatTools(message, alyaId, inspectImages, memory && {
       search: (query, range) => ({
         matches: channelAllowed() && canReadHistory() ? memory.archive.search(scope, query, message.createdTimestamp, range)
           .map(({ messageId, userId, createdAt, content }) => ({ messageId, senderId: userId, createdAt, content: content.slice(0, 360) })) : [],
@@ -154,12 +161,18 @@ export function createChatResponder(options: ChatResponseOptions) {
           .map(({ messageId, createdAt, content }) => ({ messageId, createdAt, content: content.slice(0, 360) })) : [],
       }), message.createdTimestamp));
     }
-    if (research) tools.push(...research.tools);
-    const skills = createTurnSkills(new Set(tools.map(tool => tool.definition.function.name)));
-    if (skills) tools.push(skills.tool);
+    if (research) tools.push(...research.candidates);
+    const permissions = new Set<ToolPermission>();
+    if (memory) permissions.add('read_archive');
+    if (explicit) permissions.add('remember_current_message');
+    if (heartbeatTool) permissions.add('manage_heartbeat');
+    const registry = createToolRegistry('discord', tools, permissions);
+    const skills = createTurnSkills(registry.names());
+    if (skills) registry.register(skills.tool);
+    const researchToolNames = research?.candidates.map(tool => tool.definition.function.name).filter(name => registry.get(name));
     const messages = buildChatPrompt(message, alyaId, soul, history, imagesByMessage, preparedImages, canInspectImages,
       recalled || undefined, Boolean(memory), Boolean(explicit), route, heartbeatTool ? heartbeatAction : undefined,
-      research?.tools.map(tool => tool.definition.function.name), skills?.index, replyChain.map(entry => entry.id));
+      researchToolNames, skills?.index, replyChain.map(entry => entry.id));
     const useVision = Boolean(preparedImages?.primaryUrl);
     const result = await runChatTurn(router, ledger, {
       model: useVision ? options.router.visionModel : options.router.chatModel,
@@ -167,7 +180,7 @@ export function createChatResponder(options: ChatResponseOptions) {
       messages,
       guildId: message.guildId,
       userId: message.author.id,
-    }, tools, () => channelAllowed() && !blockedTool && !research?.question(), guard && (async (tool, output) => {
+    }, registry, () => channelAllowed() && !blockedTool && !research?.question(), guard && (async (tool, output) => {
       if (blockedTool || !['search_history', 'search_recent_messages', 'recent_history', 'inspect_message_images'].includes(tool)) return output;
       const outcome = await guard.screen(output, 'tool result', turn);
       if (outcome === 'safe') return output;

@@ -12,7 +12,12 @@ const historyArgs = searchArgs.extend({
 export type HistoryRange = { since?: number; until?: number };
 
 export function defineHistoryTool(search: (query: string, range: HistoryRange) => unknown): ChatTool {
-  return defineTool('search_history', 'Tìm tin lưu trong 90 ngày của đúng kênh hiện tại, có thể giới hạn theo ngày.', historyArgs,
+  return defineTool('search_history', 'Tìm tin lưu trong 90 ngày của đúng kênh hiện tại, có thể giới hạn theo ngày.', historyArgs, {
+    turns: ['discord', 'heartbeat'],
+    permissions: ['read_archive'],
+    effects: ['read'],
+    resultLimitBytes: 16 * 1024,
+  },
     ({ query, after, before }) => {
       if (after && before && after > before) return { error: 'Ngày bắt đầu cần sớm hơn hoặc bằng ngày kết thúc.' };
       return search(query, {

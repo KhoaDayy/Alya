@@ -7,7 +7,12 @@ export function defineRecentHistoryTool(read: (since: number, before: number) =>
   return defineTool('recent_history', 'Đọc tối đa 25 tin trong kênh hiện tại. Mặc định lấy từ đầu ngày Việt Nam.', z.strictObject({
     date: z.iso.date().optional().describe('Một ngày cụ thể theo giờ Việt Nam.'),
     hours: z.number().int().min(1).max(168).optional().describe('Khoảng giờ lùi từ thời điểm hỏi.'),
-  }), ({ date, hours }) => {
+  }), {
+    turns: ['discord'],
+    permissions: ['read_archive'],
+    effects: ['read'],
+    resultLimitBytes: 32 * 1024,
+  }, ({ date, hours }) => {
     const start = Date.parse(`${date ?? calendarDate(timestamp).date}T00:00:00+07:00`);
     if (date) return read(start, Math.min(start + 86_400_000 - 1, timestamp - 1));
     return read(hours ? timestamp - hours * 3_600_000 : start, timestamp - 1);
@@ -25,7 +30,12 @@ export function defineReportRecentHistoryTool(
     z.strictObject({
       hours: z.number().int().min(1).max(168).optional().describe('Khoảng thời gian lùi theo giờ.'),
       window: z.enum(['since_last_report', 'today']).optional().describe('Mặc định từ lần báo cáo trước. Dùng today nếu được yêu cầu tổng hợp cả ngày.'),
-    }),
+    }), {
+      turns: ['heartbeat'],
+      permissions: ['read_archive'],
+      effects: ['read'],
+      resultLimitBytes: 32 * 1024,
+    },
     ({ hours, window }) => {
       const since = hours === undefined && window !== 'today' && previous !== undefined ? previous + 1 : start(hours);
       return read(since);

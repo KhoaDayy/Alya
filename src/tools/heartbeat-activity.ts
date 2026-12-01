@@ -10,7 +10,12 @@ export function defineHeartbeatActivityTool(
   start: (hours?: number) => number,
   countsSince: (since: number) => { blocks?: number; chatErrors?: number; heartbeatErrors: number },
 ) {
-  return defineTool('heartbeat_activity', 'Đọc số lần chặn 18+, lỗi chat và lỗi heartbeat trong kênh báo cáo.', historyArgs, ({ hours }) => {
+  return defineTool('heartbeat_activity', 'Đọc số lần chặn 18+, lỗi chat và lỗi heartbeat trong kênh báo cáo.', historyArgs, {
+    turns: ['heartbeat'],
+    permissions: ['read_heartbeat_activity'],
+    effects: ['read'],
+    resultLimitBytes: 1024,
+  }, ({ hours }) => {
     if (!isAllowed()) return { error: 'Lượt chạy đã được dừng.' };
     return countsSince(start(hours));
   });

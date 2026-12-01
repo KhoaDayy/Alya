@@ -24,22 +24,24 @@ export function createResearchTools(
     .flatMap(value => publicWebUrl(value.replace(/[.,;!?)\]]+$/, '')) ?? []));
   const usesWeb = route.needsWeb || route.uncertain || inputUrls.size > 0;
   const imageRequested = route.wantsImage || (route.uncertain && /vẽ|tạo (?:một )?ảnh|generate (?:an )?image|draw/iu.test(text));
-  const tools: ChatTool[] = [];
+  const candidates: ChatTool[] = [];
   const evidence = createResearchEvidence();
   const context = { guard, scope, evidence };
   let image: GeneratedImage | undefined;
   let question: string | undefined;
 
-  if (route.needsWeb || route.uncertain) tools.push(defineWeatherForecastTool(context));
-  if (usesWeb && router.canSearch) tools.push(defineWebSearchTool(router, context));
-  if (usesWeb && router.canFetch) tools.push(defineWebExtractTool(router, context, inputUrls));
-  if (imageRequested && router.canGenerate && vision.enabled) {
-    tools.push(defineImageGenerateTool({ router, guard, vision, scope, onBlocked, save: value => { image = value; } }));
+  if (route.needsWeb || route.uncertain) candidates.push(defineWeatherForecastTool(context));
+  if (usesWeb) candidates.push(defineWebSearchTool(router, context));
+  if (usesWeb) candidates.push(defineWebExtractTool(router, context, inputUrls));
+  if (imageRequested) {
+    candidates.push(defineImageGenerateTool({ router, guard, vision, scope, onBlocked, save: value => { image = value; } }));
   }
-  if (tools.length || route.canSearchHistory) tools.push(defineClarifyTool(value => { question = value; }));
+  if (candidates.some(tool => tool.metadata.availability.status === 'available') || route.canSearchHistory) {
+    candidates.push(defineClarifyTool(value => { question = value; }));
+  }
 
   return {
-    tools,
+    candidates,
     image: () => image,
     question: () => question,
     citations: evidence.citations,

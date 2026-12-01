@@ -12,7 +12,7 @@ import { asksForCurrentTime } from './local-time.js';
 export function createChatTools(
   trigger: Message<true>,
   alyaId: string,
-  inspectImages?: (messageId: string) => unknown,
+  inspectImages?: { enabled: boolean; run: (messageId: string) => unknown },
   memory?: { search: (query: string, range: HistoryRange) => unknown; remember?: () => unknown },
 ): ChatTool[] {
   const tools = [defineCalendarDateTool(trigger.createdTimestamp)];
@@ -23,6 +23,6 @@ export function createChatTools(
   } else {
     tools.push(defineDiscordHistoryTool(trigger, alyaId));
   }
-  if (inspectImages) tools.push(defineInspectImagesTool(inspectImages));
+  if (inspectImages) tools.push(defineInspectImagesTool(inspectImages.run, inspectImages.enabled));
   return tools;
 }

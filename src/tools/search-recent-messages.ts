@@ -8,7 +8,12 @@ const searchArgs = z.strictObject({
 });
 
 export function defineDiscordHistoryTool(trigger: Message<true>, alyaId: string) {
-  return defineTool('search_recent_messages', 'Tìm một chi tiết trong tối đa 100 tin trước lượt gọi, cùng kênh Discord.', searchArgs, async ({ query }) => {
+  return defineTool('search_recent_messages', 'Tìm một chi tiết trong tối đa 100 tin trước lượt gọi, cùng kênh Discord.', searchArgs, {
+    turns: ['discord'],
+    permissions: [],
+    effects: ['read'],
+    resultLimitBytes: 16 * 1024,
+  }, async ({ query }) => {
     const messages = await trigger.channel.messages.fetch({ before: trigger.id, limit: 100, cache: false });
     const needle = query.normalize('NFC').toLocaleLowerCase('vi-VN');
     const matches = [];

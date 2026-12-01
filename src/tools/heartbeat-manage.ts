@@ -44,7 +44,12 @@ export function defineHeartbeatManageTool(
   };
   return defineTool('heartbeat_manage',
     'Quản lý lịch báo cáo định kỳ. Dùng action đúng với lời nhắn hiện tại, theo giờ Việt Nam. create cần cron và instruction; update chỉ gửi trường thay đổi. list xem lịch ở kênh hiện tại. Các thao tác khác cần ID.',
-    args, async input => {
+    args, {
+      turns: ['discord'],
+      permissions: ['manage_heartbeat'],
+      effects: ['read', 'write'],
+      resultLimitBytes: 48 * 1024,
+    }, async input => {
       if (!hasAccess()) return { error: 'Cậu không có quyền quản lý heartbeat.' };
       const { action, id, cron, instruction, channel_id: destination, after_id: after } = input;
       if (action === 'list') {

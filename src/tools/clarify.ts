@@ -8,7 +8,12 @@ const clarifyArgs = z.strictObject({
 
 export const defineClarifyTool = (save: (question: string) => void) => defineTool(
   'clarify', 'Hỏi một câu khi thiếu dữ kiện thiết yếu để thực hiện yêu cầu. Có thể kèm 2 đến 4 lựa chọn. Sau đó chờ người dùng trả lời.',
-  clarifyArgs, ({ question, options }) => {
+  clarifyArgs, {
+    turns: ['discord'],
+    permissions: [],
+    effects: ['write'],
+    resultLimitBytes: 1024,
+  }, ({ question, options }) => {
     save([question, ...((options ?? []).map((opt, index) => `${index + 1}. ${opt}`))].join('\n'));
     return { asked: true };
   },

@@ -4,8 +4,7 @@ import type { UsageLedger } from '../budget/ledger.js';
 import type { ToolOutcome } from '../db/tool-trace.js';
 import { completeChat } from './completion.js';
 import type { ChatRequest } from './completion.js';
-import type { ChatTool } from '../tools/definition.js';
-import { createToolRegistry } from '../tools/registry.js';
+import type { ToolRegistry } from '../tools/registry.js';
 
 const maxToolCalls = 4;
 
@@ -22,12 +21,12 @@ export async function runChatTurn(
   router: OpenAI,
   ledger: UsageLedger,
   request: Omit<ChatRequest, 'probe' | 'tools'>,
-  tools: ChatTool[],
+  registry: ToolRegistry,
   channelAllowed: () => boolean,
   screenTool?: (toolName: string, content: string) => Promise<string>,
   onToolRun?: (item: ToolOutcome) => void,
 ) {
-  const registry = createToolRegistry(tools);
+  const definitions = registry.definitions;
   const messages = [...request.messages];
   let remainingCalls = maxToolCalls;
 
@@ -36,7 +35,7 @@ export async function runChatTurn(
     const result = await completeChat(router, ledger, {
       ...request,
       messages,
-      tools: enabled && registry.definitions.length ? registry.definitions : undefined,
+      tools: enabled && definitions.length ? definitions : undefined,
       isAllowed: channelAllowed,
     });
     if (result.status !== 'ok' || !enabled || result.toolCalls.length === 0) return result;

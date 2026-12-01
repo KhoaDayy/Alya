@@ -8,6 +8,11 @@ const calendarArgs = z.strictObject({
 });
 
 export function defineCalendarDateTool(timestamp: number) {
-  return defineTool('get_calendar_date', 'Tính ngày và thứ theo lịch Việt Nam.', calendarArgs, ({ date, day_offset }) =>
+  return defineTool('get_calendar_date', 'Tính ngày và thứ theo lịch Việt Nam.', calendarArgs, {
+    turns: ['discord'],
+    permissions: [],
+    effects: ['read'],
+    resultLimitBytes: 1024,
+  }, ({ date, day_offset }) =>
     calendarDate(timestamp, day_offset, date));
 }

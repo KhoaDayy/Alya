@@ -10,7 +10,13 @@ const searchArgs = z.strictObject({
 });
 
 export function defineWebSearchTool(router: RouterTools, { guard, scope, evidence }: ResearchContext) {
-  return defineTool('web_search', 'Tìm nguồn trên web. Trả về tiêu đề, URL, đoạn trích và ngày đăng nếu có.', searchArgs,
+  return defineTool('web_search', 'Tìm nguồn trên web. Trả về tiêu đề, URL, đoạn trích và ngày đăng nếu có.', searchArgs, {
+    turns: ['discord'],
+    permissions: [],
+    effects: ['read', 'billable'],
+    resultLimitBytes: 24 * 1024,
+    availability: router.canSearch ? undefined : { status: 'unavailable', reason: 'provider_not_configured' },
+  },
   async ({ query, time_range }) => {
     evidence.markAttempted();
     const result = await router.search(query, scope, time_range);

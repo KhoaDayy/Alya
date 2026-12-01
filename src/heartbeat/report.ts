@@ -5,6 +5,7 @@ import type { ToolTrace } from '../db/tool-trace.js';
 import { runChatTurn } from '../llm/agent-turn.js';
 import { defineHeartbeatActivityTool } from '../tools/heartbeat-activity.js';
 import { defineReportRecentHistoryTool } from '../tools/recent-history.js';
+import { createToolRegistry } from '../tools/registry.js';
 import { defineHistoryTool } from '../tools/search-history.js';
 import { calendarDate, formatMessageTime } from '../discord/local-time.js';
 import type { Guard } from '../llm/guard.js';
@@ -43,7 +44,7 @@ export function createHeartbeatReports(options: {
     const today = Date.parse(`${calendarDate(timestamp).date}T00:00:00+07:00`);
     const start = (hours?: number) => hours === undefined ? today : timestamp - hours * hourMs;
     const previous = store.previousRunAt(run);
-    const tools = [
+    const registry = createToolRegistry('heartbeat', [
       defineHistoryTool((query, range) => ({ matches: isAllowed() ? archive.search(scope, query, timestamp, range).map(reportExcerpt) : [] })),
       defineReportRecentHistoryTool(since => ({
         messages: isAllowed() ? archive.recent(scope, since, timestamp).map(reportExcerpt) : [],
@@ -52,7 +53,7 @@ export function createHeartbeatReports(options: {
         ...incidents.countsSince(scope, since),
         heartbeatErrors: store.failuresSince(scope, since),
       })),
-    ];
+    ], new Set(['read_archive', 'read_heartbeat_activity']));
     const result = await runChatTurn(router, ledger, {
       ...scope, model,
       messages: [
@@ -72,7 +73,7 @@ export function createHeartbeatReports(options: {
           previousReport: previous !== undefined ? formatMessageTime(previous) : null,
         }) },
       ],
-    }, tools, isAllowed, async (tool, output) => {
+    }, registry, isAllowed, async (tool, output) => {
       if (tool === 'heartbeat_activity') return output;
       return await guard.screen(output, 'tool result', scope) === 'safe'
         ? output : JSON.stringify({ error: 'Dữ liệu này chưa đủ điều kiện đưa vào báo cáo.' });

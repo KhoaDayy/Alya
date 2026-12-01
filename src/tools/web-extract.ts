@@ -8,7 +8,13 @@ import type { ResearchContext } from './research-context.js';
 const extractArgs = z.strictObject({ urls: z.array(z.string().max(2_048)).min(1).max(3) });
 
 export function defineWebExtractTool(router: RouterTools, { guard, scope, evidence }: ResearchContext, inputUrls: ReadonlySet<string>) {
-  return defineTool('web_extract', 'Đọc tối đa ba URL từ tin hiện tại hoặc do web_search trả về. Trả nội dung trang theo Markdown.', extractArgs,
+  return defineTool('web_extract', 'Đọc tối đa ba URL từ tin hiện tại hoặc do web_search trả về. Trả nội dung trang theo Markdown.', extractArgs, {
+    turns: ['discord'],
+    permissions: [],
+    effects: ['read', 'billable'],
+    resultLimitBytes: 64 * 1024,
+    availability: router.canFetch ? undefined : { status: 'unavailable', reason: 'provider_not_configured' },
+  },
   async ({ urls }) => {
     evidence.markAttempted();
     const distinct = [...new Set(urls.map(publicWebUrl))];

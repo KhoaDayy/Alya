@@ -19,7 +19,15 @@ export function defineImageGenerateTool(options: {
 }) {
   const { router, guard, vision, scope, onBlocked, save } = options;
   let imageAttempted = false;
-  return defineTool('image_generate', 'Tạo một ảnh từ mô tả người gửi yêu cầu. Alya sẽ đính kèm ảnh khi công cụ báo thành công.', imageArgs,
+  return defineTool('image_generate', 'Tạo một ảnh từ mô tả người gửi yêu cầu. Alya sẽ đính kèm ảnh khi công cụ báo thành công.', imageArgs, {
+    turns: ['discord'],
+    permissions: [],
+    effects: ['write', 'billable'],
+    resultLimitBytes: 1024,
+    availability: !router.canGenerate
+      ? { status: 'unavailable', reason: 'provider_not_configured' }
+      : vision.enabled ? undefined : { status: 'unavailable', reason: 'vision_disabled' },
+  },
   async ({ prompt }) => {
     if (imageAttempted) return { error: 'Lượt này đã thử tạo ảnh.' };
     imageAttempted = true;

@@ -12,7 +12,12 @@ const weatherArgs = z.strictObject({
 
 export function defineWeatherForecastTool({ guard, scope, evidence }: ResearchContext) {
   let weatherAttempted = false;
-  return defineTool('weather_forecast', 'Lấy thời tiết hiện tại và dự báo ba ngày cho một địa điểm. Dùng cho câu hỏi dự báo hoặc số đo thời tiết.', weatherArgs,
+  return defineTool('weather_forecast', 'Lấy thời tiết hiện tại và dự báo ba ngày cho một địa điểm. Dùng cho câu hỏi dự báo hoặc số đo thời tiết.', weatherArgs, {
+    turns: ['discord'],
+    permissions: [],
+    effects: ['read', 'billable'],
+    resultLimitBytes: 4 * 1024,
+  },
   async ({ location }) => {
     if (weatherAttempted) return { error: 'Lượt này đã tra thời tiết.' };
     weatherAttempted = true;
