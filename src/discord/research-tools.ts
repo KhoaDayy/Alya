@@ -4,8 +4,8 @@ import type { Guard } from '../llm/guard.js';
 import { publicWebUrl } from '../llm/router-tools.js';
 import type { GeneratedImage, RouterTools, WebSource } from '../llm/router-tools.js';
 import type { createVision } from '../vision/vision.js';
-import { defineTool } from './chat-tools.js';
-import type { ChatTool } from './chat-tools.js';
+import { defineTool } from '../tools/definition.js';
+import type { ChatTool } from '../tools/definition.js';
 import { sourceLink, sourceListIntro } from './reply-presentation.js';
 import { lookupWeather, weatherArgs } from './weather.js';
 

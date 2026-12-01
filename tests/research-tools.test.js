@@ -5,7 +5,7 @@ import { createUsageLedger } from '../dist/budget/ledger.js';
 import { picosPerUsd } from '../dist/budget/pricing.js';
 import { imageModel } from '../dist/budget/tool-pricing.js';
 import { openDatabase } from '../dist/db/database.js';
-import { defineHistoryTool } from '../dist/discord/chat-tools.js';
+import { defineHistoryTool } from '../dist/tools/search-history.js';
 import { createResearchTools } from '../dist/discord/research-tools.js';
 import { buildDiscordReply, compactSourceLinks } from '../dist/discord/reply-presentation.js';
 import { createTurnSkills } from '../dist/discord/turn-skills.js';

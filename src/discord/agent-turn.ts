@@ -4,7 +4,8 @@ import type { UsageLedger } from '../budget/ledger.js';
 import type { ToolOutcome } from '../db/tool-trace.js';
 import { completeChat } from '../llm/router.js';
 import type { ChatRequest } from '../llm/router.js';
-import type { ChatTool } from './chat-tools.js';
+import type { ChatTool } from '../tools/definition.js';
+import { createToolRegistry } from '../tools/registry.js';
 
 const maxToolCalls = 4;
 
@@ -26,8 +27,7 @@ export async function runChatTurn(
   screenTool?: (toolName: string, content: string) => Promise<string>,
   onToolRun?: (item: ToolOutcome) => void,
 ) {
-  const registry = new Map(tools.map(tool => [tool.definition.function.name, tool]));
-  const definitions = tools.map(tool => tool.definition);
+  const registry = createToolRegistry(tools);
   const messages = [...request.messages];
   let remainingCalls = maxToolCalls;
 
@@ -36,7 +36,7 @@ export async function runChatTurn(
     const result = await completeChat(router, ledger, {
       ...request,
       messages,
-      tools: enabled && definitions.length ? definitions : undefined,
+      tools: enabled && registry.definitions.length ? registry.definitions : undefined,
       isAllowed: channelAllowed,
     });
     if (result.status !== 'ok' || !enabled || result.toolCalls.length === 0) return result;

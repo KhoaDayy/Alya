@@ -2,7 +2,7 @@ import { ChannelType, PermissionFlagsBits } from 'discord.js';
 import type { Guild, GuildMember, Message } from 'discord.js';
 import { z } from 'zod';
 import type { ChannelWhitelist } from '../db/channel-whitelist.js';
-import { defineTool } from '../discord/chat-tools.js';
+import { defineTool } from '../tools/definition.js';
 import { formatMessageTime } from '../discord/local-time.js';
 import { nextOccurrence } from './store.js';
 import type { Heartbeat, HeartbeatStore } from './store.js';
