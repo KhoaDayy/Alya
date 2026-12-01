@@ -1,0 +1,444 @@
+import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
+import { createServer } from 'node:http';
+import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { ComponentType, Events, MessageFlags, MessageType } from 'discord.js';
+import { createUsageLedger } from '../dist/budget/ledger.js';
+import { deepInfraChatRoute, geminiVisionRoute, monthlyLimitPicos, reservationPicos } from '../dist/budget/pricing.js';
+import { createChannelWhitelist } from '../dist/db/channel-whitelist.js';
+import { openDatabase } from '../dist/db/database.js';
+import { createToolTrace } from '../dist/db/tool-trace.js';
+import { registerChat, splitDiscordReply } from '../dist/discord/chat.js';
+import { createGuard } from '../dist/llm/guard.js';
+import { createRouterClient } from '../dist/llm/router.js';
+import { createCaptionCache } from '../dist/vision/caption-cache.js';
+
+async function setup(t, status = 200, modelMessage = () => ({ content: 'Tớ nhớ rồi, cậu hỏi đúng người đấy.' }), visionEnabled = true, useGuard = false, routerTools) {
+  const requests = [];
+  let activeRequests = 0;
+  let peakRequests = 0;
+  const server = createServer(async (request, response) => {
+    activeRequests++;
+    peakRequests = Math.max(peakRequests, activeRequests);
+    response.once('finish', () => activeRequests--);
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    const parsed = JSON.parse(body);
+    requests.push({ path: request.url, headers: request.headers, body: parsed });
+    if (Array.isArray(parsed.messages[1]?.content)) await delay(15);
+    response.writeHead(status, { 'Content-Type': 'application/json' });
+    response.end(JSON.stringify({
+      model: parsed.model === geminiVisionRoute ? 'gemini-2.5-flash' : 'tencent/Hy4-flash',
+      usage: { prompt_tokens: 100, completion_tokens: 20 },
+      choices: [{ message: modelMessage(requests.length, parsed) }],
+    }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const db = openDatabase(':memory:');
+  const ledger = createUsageLedger(db);
+  const trace = createToolTrace(db);
+  const channels = createChannelWhitelist(db);
+  channels.add('server', 'channel');
+  const client = new EventEmitter();
+  client.user = { id: 'alya' };
+  const router = { baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'test-key',
+    chatModel: deepInfraChatRoute, visionModel: geminiVisionRoute, visionEnabled };
+  const blocked = [];
+  const stop = registerChat(client, {
+    allowedGuildIds: new Set(['server']), channels, ledger, captionCache: createCaptionCache(db),
+    router,
+    soul: 'Cậu là Alya. Xưng “tớ”.',
+    guard: useGuard ? createGuard(createRouterClient(router), ledger, deepInfraChatRoute) : undefined,
+    onBlocked: event => blocked.push(event),
+    routerTools,
+    trace,
+  });
+  t.after(async () => {
+    await stop();
+    db.close();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  const replies = new EventEmitter();
+  const history = new Map();
+  const fetches = [];
+  const channel = {
+    messages: {
+      fetch: async (options) => {
+        fetches.push(options);
+        if (options.limit === 100) {
+          return new Map([...history.entries()].filter(([id]) => BigInt(id) < BigInt(options.before)));
+        }
+        return options.message ? history.get(options.message) : new Map([
+          ['25', history.get('25')],
+          ['20', history.get('20')],
+        ].filter(([, message]) => message));
+      },
+    },
+  };
+
+  function makeMessage(id, senderId, displayName, content, options = {}) {
+    const { parent, mentioned, bot = false } = options;
+    const message = {
+      id, channel, guildId: 'server', channelId: 'channel', attachments: options.attachments ?? new Map(),
+      components: options.components ?? [],
+      createdTimestamp: Date.parse('2026-11-30T17:05:00Z'),
+      author: { id: senderId, bot },
+      member: { displayName },
+      content,
+      inGuild: () => true,
+      type: parent ? MessageType.Reply : MessageType.Default,
+      reference: parent ? { channelId: 'channel', guildId: 'server', messageId: parent.id } : null,
+      mentions: { users: new Set(mentioned ? ['alya'] : []), repliedUser: parent?.author ?? null },
+      reply: async (data) => replies.emit('reply', data),
+    };
+    history.set(id, message);
+    return message;
+  }
+
+  const handle = client.listeners(Events.MessageCreate)[0];
+  async function expectReply(message) {
+    const next = once(replies, 'reply', { signal: AbortSignal.timeout(3_000) });
+    await handle(message);
+    return (await next)[0];
+  }
+  return { requests, fetches, makeMessage, handle, expectReply, ledger, trace, stop, blocked, peakRequests: () => peakRequests };
+}
+
+test('M4 refuses blocked input before generation and checks the reply before Discord delivery', async t => {
+  const { makeMessage, expectReply, requests, blocked } = await setup(t, 200, (_index, request) => {
+    if (!request.response_format) return { content: 'Mẫu trả lời bị phân loại là 18+.' };
+    const { state } = JSON.parse(request.messages[1].content);
+    if (state.source === 'reply') return { content: '{"nsfw":0.9}' };
+    return { content: JSON.stringify({
+      nsfw: state.message.includes('yêu cầu bị cấm') ? 0.3 : 0.01,
+      needs_search: 0, wants_image: 0, needs_history: 0,
+    }) };
+  }, true, true);
+  const first = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Yêu cầu bị cấm'.toLowerCase(), { mentioned: true }));
+  assert.match(first.content, /18\+/);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(blocked[0], { guildId: 'server', channelId: 'channel', messageId: '30', stage: 'input' });
+
+  const second = await expectReply(makeMessage('31', 'minh', 'Minh', '<@alya> Cậu thích mèo không?', { mentioned: true }));
+  assert.equal(second.content, first.content);
+  assert.equal(requests.length, 4);
+  assert.equal(blocked[1].stage, 'reply');
+  assert.deepEqual(requests[2].body.tools.map(tool => tool.function.name), ['get_calendar_date', 'skill_view']);
+});
+
+test('M4 retains history for uncertain Vietnamese and uses low reasoning for web intent', async t => {
+  const { makeMessage, expectReply, requests } = await setup(t, 200, (_index, request) => {
+    if (!request.response_format) return { content: 'Tớ chưa xác minh được thông tin này.' };
+    const { state } = JSON.parse(request.messages[1].content);
+    return { content: state.source === 'reply' ? '{"nsfw":0.01}' : '{"nsfw":0.01,"needs_search":0.9,"wants_image":0.1,"needs_history":0.4}' };
+  }, true, true);
+  await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tìm giúp tớ thông tin mới với.', { mentioned: true }));
+  const generated = requests[1].body;
+  assert.equal(generated.reasoning_effort, 'low');
+  assert.ok(generated.tools.some(tool => tool.function.name === 'search_recent_messages'));
+  assert.ok(generated.tools.every(tool => tool.function.name !== 'web_search'));
+});
+
+test('chat refuses heartbeat changes from regular members before any model call', async t => {
+  const { makeMessage, expectReply, requests } = await setup(t);
+  const reply = await expectReply(makeMessage('30', 'member', 'Minh', '<@alya> Mỗi 2 phút tóm tắt kênh giúp tớ.', { mentioned: true }));
+  assert.match(reply.content, /chỉ admin/);
+  assert.deepEqual(requests, []);
+});
+
+test('chat attaches a screened generated image to the Discord reply', async t => {
+  const buffer = Buffer.from('image-fixture');
+  const routerTools = {
+    canSearch: false, canFetch: false, canGenerate: true,
+    generate: t.mock.fn(async () => ({ status: 'ok', value: { buffer, mime: 'image/png', name: 'alya.png' } })),
+  };
+  const { makeMessage, expectReply } = await setup(t, 200, (_index, request) => {
+    if (request.response_format) {
+      const { questions } = JSON.parse(request.messages[1].content);
+      const scores = Object.fromEntries(Object.keys(questions).map(key => [key, key === 'wants_image' ? 0.95 : 0.01]));
+      return { content: JSON.stringify(scores) };
+    }
+    if (request.model === geminiVisionRoute) return { content: '{"nsfw":false,"caption":"Một chú mèo màu cam."}' };
+    if (request.messages.some(message => message.role === 'tool')) return { content: 'Ảnh mèo của cậu đây.' };
+    return { tool_calls: [{ id: 'call-image', type: 'function', function: { name: 'image_generate', arguments: '{"prompt":"một chú mèo màu cam"}' } }] };
+  }, true, true, routerTools);
+  const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Vẽ cho tớ ảnh mèo', { mentioned: true }));
+  assert.equal(routerTools.generate.mock.callCount(), 1);
+  assert.deepEqual(reply.files, [{ attachment: buffer, name: 'alya.png' }]);
+  assert.equal(reply.flags, MessageFlags.IsComponentsV2);
+  assert.equal(reply.content, undefined);
+  const [text, gallery] = reply.components.map(component => component.toJSON());
+  assert.equal(text.type, ComponentType.TextDisplay);
+  assert.equal(gallery.type, ComponentType.MediaGallery);
+  assert.equal(gallery.items[0].media.url, 'attachment://alya.png');
+  assert.match(gallery.items[0].description, /chú mèo/);
+});
+
+test('chat gates calls, follows an older reply chain, and includes display names without extra pings', { timeout: 8_000 }, async (t) => {
+  const { makeMessage, handle, expectReply, requests, fetches, ledger } = await setup(t);
+  const first = makeMessage('10', 'linh', 'Linh', 'Linh mở đầu.');
+  const recent = makeMessage('20', 'minh', 'Minh', 'Minh góp ý.');
+  const bot = makeMessage('25', 'alya', 'Alya', 'Tớ nghe đây.', { parent: first, bot: true });
+  await handle(bot);
+  await handle(recent);
+  await handle(makeMessage('27', 'nam', 'Nam', 'Reply cho Linh', { parent: first }));
+  const mention = makeMessage('30', 'nam', 'Nam', '<@alya> Cậu nghĩ sao?', { mentioned: true, parent: first });
+  await handle({ ...mention, guildId: 'outside' });
+  await handle({ ...mention, channelId: 'outside' });
+  await handle({ ...mention, inGuild: () => false });
+  assert.deepEqual(fetches, []);
+
+  const reply = await expectReply(mention);
+  assert.deepEqual(reply.allowedMentions, { parse: [], repliedUser: false });
+  assert.equal(reply.failIfNotExists, true);
+  assert.match(reply.content, /Tớ nhớ rồi/);
+  assert.equal(requests.length, 1);
+  const [{ body, headers, path }] = requests;
+  assert.equal(path, '/v1/chat/completions');
+  assert.equal(headers.authorization, 'Bearer test-key');
+  assert.equal(headers['x-9router-token-saver'], 'off');
+  assert.equal(body.model, 'deepinfra/tencent/Hy4-flash');
+  assert.equal(body.reasoning_effort, 'none');
+  assert.equal(body.max_tokens, 512);
+  assert.match(body.messages[0].content, /Cậu là Alya/);
+  assert.match(body.messages[0].content, /"date":"2026-12-01","weekday":"Thứ Ba".*"time":"00:05:00"/);
+  const transcript = JSON.parse(body.messages[1].content);
+  assert.deepEqual(transcript.history.map(({ name }) => name), ['Linh', 'Minh', 'Alya']);
+  assert.equal(transcript.history[0].content, first.content);
+  assert.equal(transcript.history[2].isAlya, true);
+  assert.equal(transcript.message.name, 'Nam');
+  assert.equal(transcript.message.content, mention.content);
+  assert.equal(transcript.message.replyTo, first.id);
+  assert.deepEqual(transcript.replyChain, [first.id]);
+  assert.deepEqual(fetches, [
+    { before: '30', limit: 20, cache: false },
+    { message: '10', cache: false },
+  ]);
+
+  await expectReply(makeMessage('31', 'minh', 'Minh', 'Còn cậu?', { parent: bot }));
+  assert.equal(requests.length, 2);
+  assert.equal(ledger.summary().spent, 2 * 12_620_000);
+  assert.equal(ledger.summary().reserved, 0);
+
+  const slots = Math.floor(monthlyLimitPicos / reservationPicos);
+  for (let slot = 0; slot < slots; slot++) {
+    ledger.reserveChat('server', 'extra');
+  }
+  const overBudget = await expectReply(makeMessage('32', 'linh', 'Linh', '<@alya> ơi', { mentioned: true }));
+  assert.equal(overBudget.content, 'Tớ chưa trả lời được lúc này.');
+  assert.equal(requests.length, 2);
+});
+
+test('chat stays silent when the router fails and retains the reservation', { timeout: 8_000 }, async (t) => {
+  const log = t.mock.method(console, 'error', () => {});
+  const { makeMessage, handle, requests, ledger, stop } = await setup(t, 503);
+  const message = makeMessage('30', 'nam', 'Nam', '<@alya> ơi', { mentioned: true });
+  message.reply = t.mock.fn();
+  await handle(message);
+  await stop();
+  assert.equal(requests.length, 1);
+  assert.equal(message.reply.mock.callCount(), 0);
+  assert.equal(log.mock.callCount(), 1);
+  assert.equal(ledger.summary().reserved, reservationPicos);
+});
+
+test('Alya phrases the weekday using current Discord clock data across local midnight', { timeout: 8_000 }, async (t) => {
+  const { makeMessage, expectReply, requests, ledger } = await setup(t, 200, (_round, body) => {
+    const result = body.messages.find(message => message.role === 'tool');
+    if (!result) return { tool_calls: [{ id: 'clock', type: 'function', function: { name: 'get_local_time', arguments: '{}' } }] };
+    const facts = JSON.parse(result.content);
+    assert.deepEqual(facts, { date: '2026-12-01', weekday: 'Thứ Ba', timeZone: 'Asia/Ho_Chi_Minh', time: '00:05:00' });
+    return { content: 'Qua nửa đêm rồi, thứ Ba nha cậu!' };
+  });
+  makeMessage('20', 'alya', 'Alya', 'Hôm nay là thứ Sáu, 19/9/2025.', { bot: true });
+  const call = makeMessage('30', 'nam', 'Nam', '<@alya> nay là thứ mấy', { mentioned: true });
+  assert.equal((await expectReply(call)).content, 'Qua nửa đêm rồi, thứ Ba nha cậu!');
+  assert.equal(requests.length, 2);
+  assert.equal(ledger.summary().reserved, 0);
+});
+
+test('chat runs only registered tools with valid args and charges every completion', { timeout: 8_000 }, async (t) => {
+  function callTool(id, name, args) {
+    return { id, type: 'function', function: { name, arguments: JSON.stringify(args) } };
+  }
+  const tools = [
+    callTool('calendar', 'get_calendar_date', { day_offset: 1 }),
+    callTool('search', 'search_recent_messages', { query: 'Ga Mây' }),
+    callTool('wrong-scope', 'search_recent_messages', { query: 'Ga Mây', channel_id: 'outside' }),
+    callTool('unknown', 'another_tool', {}),
+    callTool('over-limit', 'search_recent_messages', { query: 'Ga Mây' }),
+  ];
+  const { makeMessage, expectReply, requests, fetches, ledger, trace } = await setup(t, 200, (round) =>
+    round === 1 ? { content: null, tool_calls: tools } : { content: 'Ga Mây, ngày thứ tư.' });
+
+  makeMessage('10', 'linh', 'Linh', 'Chỗ hẹn là Ga Mây.');
+  const trigger = makeMessage('30', 'nam', 'Nam', '<@alya> hẹn ở đâu và mai là thứ mấy?', { mentioned: true });
+  assert.equal((await expectReply(trigger)).content, 'Ga Mây, ngày thứ tư.');
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[0].body.tools.map(tool => tool.function.name), ['get_calendar_date', 'get_local_time', 'search_recent_messages', 'skill_view']);
+  assert.equal(requests[1].body.tools, undefined);
+  const toolMessages = requests[1].body.messages.filter(({ role }) => role === 'tool');
+  assert.deepEqual(toolMessages.map(message => message.tool_call_id), ['calendar', 'search', 'wrong-scope', 'unknown']);
+  assert.deepEqual(JSON.parse(toolMessages[0].content), {
+    date: '2026-12-02', weekday: 'Thứ Tư', timeZone: 'Asia/Ho_Chi_Minh',
+  });
+  assert.match(JSON.parse(toolMessages[1].content).matches[0].content, /Ga Mây/);
+  assert.ok(JSON.parse(toolMessages[2].content).error);
+  assert.ok(JSON.parse(toolMessages[3].content).error);
+  assert.deepEqual(fetches.filter(options => options.limit === 100), [
+    { before: '30', limit: 100, cache: false },
+  ]);
+  assert.equal(ledger.summary().spent, 2 * 12_620_000);
+  assert.equal(ledger.summary().reserved, 0);
+  const rows = trace.recent({ guildId: 'server', channelId: 'channel' });
+  assert.deepEqual(rows.map(({ tool, outcome }) => [tool, outcome]), [
+    ['unregistered', 'denied'], ['search_recent_messages', 'error'], ['search_recent_messages', 'ok'], ['get_calendar_date', 'ok'],
+  ]);
+  assert.ok(rows.every(row => Number.isSafeInteger(row.durationMs) && !JSON.stringify(row).includes('Ga Mây')));
+});
+
+test('interleaved replies identify the correct clarification and a standalone question starts a new request', async t => {
+  const { makeMessage, expectReply, requests } = await setup(t);
+  const first = makeMessage('10', 'linh', 'Linh', 'Tìm quán ở Hà Nội.');
+  const question = makeMessage('11', 'alya', 'Alya', '', { parent: first, bot: true,
+    components: [{ type: ComponentType.Container, components: [{ type: ComponentType.TextDisplay, content: 'Chọn khu nào?\n1. Tây Hồ\n2. Cầu Giấy' }] }] });
+  const second = makeMessage('20', 'minh', 'Minh', 'Chọn chỗ ăn tối.');
+  const other = makeMessage('25', 'alya', 'Alya', '1. Phở\n2. Bún', { parent: second, bot: true });
+  await expectReply(makeMessage('30', 'linh', 'Linh', '2', { parent: question }));
+  await expectReply(makeMessage('31', 'minh', 'Minh', '2', { parent: other }));
+  await expectReply(makeMessage('32', 'nam', 'Nam', '<@alya> 47 ngày nữa là thứ mấy?', { mentioned: true }));
+  const transcripts = requests.map(({ body }) => JSON.parse(body.messages[1].content));
+  assert.deepEqual(transcripts.map(item => item.replyChain), [['11', '10'], ['25', '20'], []]);
+  assert.deepEqual(transcripts.map(item => item.message.senderId), ['linh', 'minh', 'nam']);
+  assert.match(transcripts[0].history.find(item => item.messageId === '11').content, /Cầu Giấy/);
+  assert.match(requests[2].body.messages[0].content, /trả lời câu mới/);
+});
+
+test('web lookup keeps verified search evidence when extraction fails mid-turn', async t => {
+  const routerTools = {
+    canSearch: true, canFetch: true, canGenerate: false,
+    search: async () => ({ status: 'ok', value: [{ title: 'Báo mẫu', url: 'https://example.com/tin', snippet: 'Sự kiện đã diễn ra.' }] }),
+    fetch: async () => ({ status: 'unavailable' }),
+  };
+  const call = (name, args) => ({ tool_calls: [{ id: name, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
+  const { makeMessage, expectReply, trace, requests } = await setup(t, 200, (_index, request) => {
+    if (request.response_format) {
+      const { questions } = JSON.parse(request.messages[1].content);
+      return { content: JSON.stringify(Object.fromEntries(Object.keys(questions).map(key => [key, key === 'needs_search' ? 0.95 : 0.01]))) };
+    }
+    const results = request.messages.filter(message => message.role === 'tool');
+    if (!results.length) return call('skill_view', { name: 'tra-tin-moi' });
+    assert.match(JSON.parse(results[0].content).content, /Phân biệt thời điểm sự kiện/);
+    if (results.length === 1) return call('web_search', { query: 'tin mới', time_range: 'day' });
+    if (results.length === 2) return call('web_extract', { urls: ['https://example.com/tin'] });
+    assert.ok(JSON.parse(results[2].content).error);
+    return { content: 'Theo trích đoạn, sự kiện đã diễn ra [S1]. [S99]' };
+  }, true, true, routerTools);
+  const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tra tin mới hôm nay', { mentioned: true }));
+  assert.match(reply.content, /trích đoạn.*\[Báo mẫu\]\(https:\/\/example.com\/tin\)/);
+  assert.doesNotMatch(reply.content, /S99/);
+  const system = requests.find(item => item.body.tools).body.messages[0].content;
+  assert.match(system, /- tra-tin-moi:/);
+  assert.doesNotMatch(system, /Phân biệt thời điểm sự kiện/);
+  assert.deepEqual(trace.recent({ guildId: 'server', channelId: 'channel' }).map(row => [row.tool, row.outcome]),
+    [['web_extract', 'error'], ['web_search', 'ok'], ['skill_view', 'ok']]);
+});
+
+function imageFiles(count, signature = 'old') {
+  return new Map(Array.from({ length: count }, (_, index) => {
+    const id = String(100 + index);
+    return [id, {
+      name: `photo-${index + 1}.png`,
+      contentType: 'image/png',
+      url: `https://cdn.discordapp.com/attachments/501/${id}/photo-${index + 1}.png?ex=${signature}`,
+    }];
+  }));
+}
+
+test('chat sends one direct image and describes every secondary image once', { timeout: 8_000 }, async (t) => {
+  const { makeMessage, expectReply, requests, ledger, peakRequests } = await setup(t, 200, (_round, body) => {
+    const parts = body.messages[1].content;
+    if (parts[0].text === 'Mô tả ảnh đính kèm.') {
+      const file = new URL(parts[1].image_url.url).pathname.split('/').at(-1);
+      return { content: JSON.stringify({ caption: `Đã đọc ${file}` }) };
+    }
+    return { content: 'Tớ đã xem ảnh.' };
+  });
+
+  const one = makeMessage('30', 'nam', 'Nam', '<@alya> xem ảnh này', { mentioned: true, attachments: imageFiles(1) });
+  await expectReply(one);
+  assert.equal(requests.length, 1);
+  const alone = requests[0].body.messages[1].content;
+  assert.deepEqual(alone.map(({ type }) => type), ['text', 'image_url']);
+  assert.equal(JSON.parse(alone[0].text).images.items[0].status, 'primary');
+
+  const four = makeMessage('31', 'linh', 'Linh', '<@alya> cả bốn ảnh thì sao?', { mentioned: true, attachments: imageFiles(4) });
+  await expectReply(four);
+  assert.equal(requests.length, 5);
+  for (const request of requests) {
+    assert.equal(request.body.model, geminiVisionRoute);
+    assert.equal(request.body.messages[1].content.filter(({ type }) => type === 'image_url').length, 1);
+  }
+  const multi = requests.at(-1).body.messages[1].content;
+  assert.match(multi[1].image_url.url, /photo-1\.png/);
+  assert.deepEqual(JSON.parse(multi[0].text).images.items, [
+    { number: 1, name: 'photo-1.png', status: 'primary' },
+    { number: 2, name: 'photo-2.png', status: 'described', caption: 'Đã đọc photo-2.png' },
+    { number: 3, name: 'photo-3.png', status: 'described', caption: 'Đã đọc photo-3.png' },
+    { number: 4, name: 'photo-4.png', status: 'described', caption: 'Đã đọc photo-4.png' },
+  ]);
+  assert.equal(peakRequests(), 2);
+
+  const renewed = makeMessage('32', 'minh', 'Minh', '<@alya> so lại ảnh đi', { mentioned: true, attachments: imageFiles(4, 'new') });
+  await expectReply(renewed);
+  assert.equal(requests.length, 6);
+  assert.match(requests.at(-1).body.messages[1].content[1].image_url.url, /ex=new$/);
+  assert.equal(ledger.summary().spent, 6 * 80_000_000);
+});
+
+test('a recent image is sent to the model only when it requests that image', { timeout: 8_000 }, async (t) => {
+  const { makeMessage, expectReply, requests } = await setup(t, 200, (round) => {
+    if (round === 1) return { content: null, tool_calls: [{
+      id: 'old-image', type: 'function', function: {
+        name: 'inspect_message_images', arguments: '{"message_id":"20"}',
+      },
+    }] };
+    if (round === 2) return { content: '{"caption":"Một chiếc ô màu đỏ."}' };
+    return { content: 'Ảnh của Linh có một chiếc ô đỏ.' };
+  });
+
+  makeMessage('20', 'linh', 'Linh', 'Ảnh của tớ đây.', { attachments: imageFiles(1) });
+  const trigger = makeMessage('30', 'nam', 'Nam', '<@alya> ảnh Linh gửi lúc nãy có gì?', { mentioned: true });
+  assert.equal((await expectReply(trigger)).content, 'Ảnh của Linh có một chiếc ô đỏ.');
+  assert.equal(requests.length, 3);
+  assert.deepEqual(requests.map(request => request.body.model), [deepInfraChatRoute, geminiVisionRoute, deepInfraChatRoute]);
+  assert.equal(typeof requests[0].body.messages[1].content, 'string');
+  assert.match(requests[1].body.messages[1].content[1].image_url.url, /photo-1\.png/);
+  const result = requests[2].body.messages.find(({ role }) => role === 'tool');
+  assert.deepEqual(JSON.parse(result.content), { messageId: '20', images: [
+    { number: 1, name: 'photo-1.png', status: 'described', caption: 'Một chiếc ô màu đỏ.' },
+  ] });
+});
+
+test('an unverified vision route receives only text and marks the image unavailable', { timeout: 8_000 }, async (t) => {
+  const { makeMessage, expectReply, requests } = await setup(t, 200, undefined, false);
+  const trigger = makeMessage('30', 'nam', 'Nam', '<@alya> xem ảnh', { mentioned: true, attachments: imageFiles(1) });
+  await expectReply(trigger);
+  assert.equal(requests.length, 1);
+  const content = requests[0].body.messages[1].content;
+  assert.equal(typeof content, 'string');
+  assert.deepEqual(JSON.parse(content).images.items, [{ number: 1, name: 'photo-1.png', status: 'unavailable' }]);
+  assert.equal(requests[0].body.tools.some(tool => tool.function.name === 'inspect_message_images'), false);
+});
+
+test('reply splitting respects the Discord limit and preserves Unicode characters', () => {
+  const content = 'a'.repeat(1_999) + '🌸' + 'b'.repeat(2_010);
+  const chunks = splitDiscordReply(content);
+  assert.ok(chunks.every((chunk) => chunk.length <= 2_000));
+  assert.equal(chunks[0].length, 1_999);
+  assert.ok(chunks[1].startsWith('🌸'));
+  assert.equal(chunks.join(''), content);
+});
