@@ -5,7 +5,7 @@ import { deepInfraChatRoute, geminiVisionRoute, jevModel } from '../dist/budget/
 import { readJevConfig } from '../dist/config.js';
 import { openDatabase } from '../dist/db/database.js';
 import { createGuard } from '../dist/llm/guard.js';
-import { createJev } from '../dist/llm/jev.js';
+import { createJev } from '../dist/providers/jev.js';
 import { createCaptionCache } from '../dist/vision/caption-cache.js';
 import { createVision } from '../dist/vision/vision.js';
 

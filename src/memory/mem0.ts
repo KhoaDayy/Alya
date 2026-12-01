@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { MemoryItem } from 'mem0ai/oss';
-import { embeddingDimensions } from '../llm/router.js';
+import { embeddingDimensions } from '../llm/embedding.js';
 import type { MemberScope } from './archive.js';
 
 type EmbedScope = Pick<MemberScope, 'guildId' | 'userId'> & { isAllowed: () => boolean };

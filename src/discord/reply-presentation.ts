@@ -6,7 +6,7 @@ import {
   TextDisplayBuilder,
 } from 'discord.js';
 import type { MessageReplyOptions } from 'discord.js';
-import type { GeneratedImage, WebSource } from '../llm/router-tools.js';
+import type { GeneratedImage, WebSource } from '../providers/9router/tools.js';
 
 export const sourceListIntro = 'Tớ tìm được các nguồn sau để cậu đối chiếu.';
 export const sourceLink = ({ url, title }: WebSource) =>

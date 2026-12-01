@@ -9,8 +9,8 @@ import { defineHistoryTool } from '../dist/tools/search-history.js';
 import { createResearchTools } from '../dist/discord/research-tools.js';
 import { buildDiscordReply, compactSourceLinks } from '../dist/discord/reply-presentation.js';
 import { createTurnSkills } from '../dist/discord/turn-skills.js';
-import { lookupWeather } from '../dist/discord/weather.js';
-import { createRouterTools, publicWebUrl } from '../dist/llm/router-tools.js';
+import { lookupWeather } from '../dist/providers/weather.js';
+import { createRouterTools, publicWebUrl } from '../dist/providers/9router/tools.js';
 
 const scope = { guildId: 'guild', userId: 'author', isAllowed: () => true };
 const config = { baseURL: 'http://127.0.0.1:20128/v1', apiKey: 'test-key', searchModel: 'brave', fetchModel: 'exa', imageModel };

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { Guard } from '../llm/guard.js';
-import type { GeneratedImage, RouterTools } from '../llm/router-tools.js';
+import type { GeneratedImage, RouterTools } from '../providers/9router/tools.js';
 import type { createVision } from '../vision/vision.js';
 import { defineTool } from './definition.js';
 import { researchUnavailable as unavailable } from './research-context.js';

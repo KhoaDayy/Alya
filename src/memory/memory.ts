@@ -2,7 +2,7 @@ import type OpenAI from 'openai';
 import { z } from 'zod';
 import type { UsageLedger } from '../budget/ledger.js';
 import type { ChannelWhitelist } from '../db/channel-whitelist.js';
-import { completeChat } from '../llm/router.js';
+import { completeChat } from '../llm/completion.js';
 import type { Guard } from '../llm/guard.js';
 import { looksSensitive } from './archive.js';
 import type { Archive, ArchiveMessage, ChannelScope, MemberScope, Purge } from './archive.js';

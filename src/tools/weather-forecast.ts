@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { lookupWeather } from '../discord/weather.js';
+import { lookupWeather } from '../providers/weather.js';
 import { defineTool } from './definition.js';
 import { researchUnavailable as unavailable } from './research-context.js';
 import type { ResearchContext } from './research-context.js';

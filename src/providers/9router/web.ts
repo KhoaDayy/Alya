@@ -1,0 +1,85 @@
+import { isIP } from 'node:net';
+import { z } from 'zod';
+import { picosPerUsd } from '../../budget/pricing.js';
+import { toolRate } from '../../budget/tool-pricing.js';
+import type { RouterToolRequest, ToolScope } from './tool-request.js';
+
+export type WebSource = { url: string; title: string };
+
+const webResponse = z.object({ provider: z.string(), usage: z.unknown().optional() });
+const searchHits = z.object({ results: z.array(z.unknown()) });
+const hit = z.object({
+  url: z.string(), title: z.string().nullish(), snippet: z.string().nullish(), published_at: z.string().nullish(),
+});
+const page = z.object({
+  url: z.string().optional(), title: z.string().nullish(),
+  content: z.union([z.string(), z.object({ text: z.string() })]),
+});
+const costUsage = z.object({
+  queries_used: z.number().int().min(0).max(1).optional(),
+  search_cost_usd: z.number().min(0).optional(),
+  fetch_cost_usd: z.number().min(0).optional(),
+});
+
+export function publicWebUrl(input: string): string | undefined {
+  if (input.length > 2_048 || !URL.canParse(input)) return;
+  const url = new URL(input);
+  const host = url.hostname.toLowerCase().replace(/\.$/, '');
+  if (!['http:', 'https:'].includes(url.protocol) || url.port || url.username || url.password ||
+      isIP(host.replace(/^\[|\]$/g, '')) || !/\.[a-z][a-z0-9-]+$/i.test(host) ||
+      /\.(?:local|localhost|internal|intranet|lan|corp|home|test|invalid|onion)$/i.test(host)) return;
+  url.hostname = host;
+  url.hash = '';
+  return url.href;
+}
+
+function webCost(data: unknown, kind: 'search' | 'fetch', model: string | undefined): number | undefined {
+  const parsed = webResponse.safeParse(data);
+  if (!parsed.success || !model) return;
+  const { provider, usage } = parsed.data;
+  if (provider !== (model === 'brave' ? 'brave-search' : model)) return -1;
+  if (usage === undefined) return toolRate(kind, model);
+  const details = costUsage.safeParse(usage);
+  if (!details.success) return -1;
+  const usd = kind === 'search' ? details.data.search_cost_usd : details.data.fetch_cost_usd;
+  return usd === undefined ? toolRate(kind, model) : Math.round(usd * picosPerUsd);
+}
+
+export function createRouterWebEndpoints(config: { searchModel?: string; fetchModel?: string }, request: RouterToolRequest) {
+  return {
+    search(query: string, scope: ToolScope, timeRange?: 'day' | 'week' | 'month') {
+      return request('search', config.searchModel, scope, {
+        query, max_results: 5, search_type: 'web',
+        ...(timeRange ? { time_range: timeRange } : {}),
+        ...(config.searchModel === 'brave' ? { provider_options: { safesearch: 'strict' } } : {}),
+      }, data => {
+        const cost = webCost(data, 'search', config.searchModel);
+        const parsed = searchHits.safeParse(data);
+        const value = parsed.success ? parsed.data.results.slice(0, 5).flatMap(item => {
+          const row = hit.safeParse(item);
+          if (!row.success) return [];
+          const url = publicWebUrl(row.data.url);
+          if (!url) return [];
+          return [{
+            url, title: row.data.title?.slice(0, 180) || new URL(url).hostname,
+            snippet: row.data.snippet?.slice(0, 550), publishedAt: row.data.published_at?.slice(0, 64),
+          }];
+        }) : undefined;
+        return { cost, value };
+      });
+    },
+    fetch(url: string, scope: ToolScope) {
+      if (publicWebUrl(url) !== url) return Promise.resolve({ status: 'unavailable' as const });
+      return request('fetch', config.fetchModel, scope, { url, format: 'markdown', max_characters: 5_000 }, data => {
+        const cost = webCost(data, 'fetch', config.fetchModel);
+        const parsed = page.safeParse(data);
+        if (!parsed.success) return { cost };
+        const content = typeof parsed.data.content === 'string' ? parsed.data.content : parsed.data.content.text;
+        if (!content.trim()) return { cost };
+        const actual = publicWebUrl(parsed.data.url ?? url);
+        if (!actual) return { cost };
+        return { cost, value: { url: actual, title: parsed.data.title?.slice(0, 180) || new URL(actual).hostname, content: content.slice(0, 5_000) } };
+      });
+    },
+  };
+}

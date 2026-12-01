@@ -1,7 +1,7 @@
 import type OpenAI from 'openai';
 import { z } from 'zod';
 import type { UsageLedger } from '../budget/ledger.js';
-import { completeChat } from '../llm/router.js';
+import { completeChat } from '../llm/completion.js';
 import { errorSummary } from '../logging.js';
 import type { DiscordImage } from './attachments.js';
 import type { CaptionCache } from './caption-cache.js';

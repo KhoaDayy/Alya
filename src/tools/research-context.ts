@@ -1,6 +1,6 @@
 import type { ResearchEvidence } from '../discord/research-evidence.js';
 import type { Guard } from '../llm/guard.js';
-import type { RouterTools } from '../llm/router-tools.js';
+import type { RouterTools } from '../providers/9router/tools.js';
 
 export type ResearchScope = Parameters<RouterTools['search']>[1];
 export type ResearchContext = {

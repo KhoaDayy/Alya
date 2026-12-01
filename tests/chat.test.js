@@ -11,7 +11,7 @@ import { openDatabase } from '../dist/db/database.js';
 import { createToolTrace } from '../dist/db/tool-trace.js';
 import { registerChat, splitDiscordReply } from '../dist/discord/chat.js';
 import { createGuard } from '../dist/llm/guard.js';
-import { createRouterClient } from '../dist/llm/router.js';
+import { createRouterClient } from '../dist/providers/9router/client.js';
 import { createCaptionCache } from '../dist/vision/caption-cache.js';
 
 async function setup(t, status = 200, modelMessage = () => ({ content: 'Tớ nhớ rồi, cậu hỏi đúng người đấy.' }), visionEnabled = true, useGuard = false, routerTools) {

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { RouterTools } from '../llm/router-tools.js';
+import type { RouterTools } from '../providers/9router/tools.js';
 import { defineTool } from './definition.js';
 import { researchUnavailable as unavailable } from './research-context.js';
 import type { ResearchContext } from './research-context.js';

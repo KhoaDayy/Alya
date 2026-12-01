@@ -2,7 +2,8 @@ import { createUsageLedger } from '../budget/ledger.js';
 import { readDatabasePath, readRouterConfig } from '../config.js';
 import { openDatabase } from '../db/database.js';
 import { errorSummary } from '../logging.js';
-import { completeChat, createRouterClient } from './router.js';
+import { createRouterClient } from '../providers/9router/client.js';
+import { completeChat } from './completion.js';
 
 // 96x96 PNG with a yellow left half and a blue right half.
 const visionSample = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAIAAABt+uBvAAAAsUlEQVR4nO3QQQ2EAAAEMRzwQdxJxwMOeJ2MnYQmVdDjva+U8/ekHPMRQYIECQqZjwgSJEhQiCBBggQJEiRIkKCI+YggQYIEhQgSJEiQIEGCBAmKmI8IEiRIUIggQYIECRIkSJCgiPmIIEGCBIUIEiRIkCBBggQJipiPCBIkSFCIIEGCBAkSJEiQoIj5iCBBggSFCBIkSJAgQYIECYqYjwgSJEhQiCBBggQJEiRI0FeD/ott81hvYTmyAAAAAElFTkSuQmCC';

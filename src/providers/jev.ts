@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import type { UsageLedger } from '../budget/ledger.js';
 import { jevModel } from '../budget/pricing.js';
-import { withAiSlot } from './router.js';
+import { withAiSlot } from '../llm/request-slots.js';
 
 export type AssessmentScope = {
   guildId: string;
