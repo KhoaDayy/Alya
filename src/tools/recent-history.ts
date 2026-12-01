@@ -13,3 +13,22 @@ export function defineRecentHistoryTool(read: (since: number, before: number) =>
     return read(hours ? timestamp - hours * 3_600_000 : start, timestamp - 1);
   });
 }
+
+export function defineReportRecentHistoryTool(
+  read: (since: number) => unknown,
+  start: (hours?: number) => number,
+  previous?: number,
+): ChatTool {
+  return defineTool(
+    'recent_history',
+    'Đọc tối đa 25 tin lưu mới nhất trong kênh nhận báo cáo, dùng để tóm tắt.',
+    z.strictObject({
+      hours: z.number().int().min(1).max(168).optional().describe('Khoảng thời gian lùi theo giờ.'),
+      window: z.enum(['since_last_report', 'today']).optional().describe('Mặc định từ lần báo cáo trước. Dùng today nếu được yêu cầu tổng hợp cả ngày.'),
+    }),
+    ({ hours, window }) => {
+      const since = hours === undefined && window !== 'today' && previous !== undefined ? previous + 1 : start(hours);
+      return read(since);
+    },
+  );
+}
