@@ -21,6 +21,7 @@ export function createMemoryService(options: {
   const { archive, store, channels, allowedGuildIds, router, ledger, model, guard } = options;
   const extract = createMemoryExtractor(router, ledger, model);
   let pending: Promise<unknown> = Promise.resolve();
+  const remembering = new Map<string, Promise<boolean>>();
   const notifying = new Set<string>();
   const mutations = <T>(run: () => Promise<T>): Promise<T> => {
     const task = pending.then(run);
@@ -33,10 +34,13 @@ export function createMemoryService(options: {
   const channelPurge = ({ guildId, channelId }: ChannelScope): Purge => ({ kind: 'channel', guildId, targetId: channelId });
   const canAccess = (scope: ChannelScope) => allowedGuildIds.has(scope.guildId) &&
     channels.has(scope.guildId, scope.channelId) && !archive.isPurging(channelPurge(scope));
-  const isLive = (source: ArchiveMessage) =>
-    canAccess(source) && !archive.isPurging(messagePurge(source.messageId)) &&
-    !archive.isPurging(memberPurge(source)) && source.createdAt > archive.state(source).freshAfter &&
-    archive.lookup(source.messageId)?.content === source.content;
+  const isLive = (source: ArchiveMessage) => {
+    const current = archive.lookup(source.messageId);
+    return current?.guildId === source.guildId && current.channelId === source.channelId &&
+      current.userId === source.userId && current.createdAt === source.createdAt && current.content === source.content &&
+      canAccess(source) && !archive.isPurging(messagePurge(source.messageId)) &&
+      !archive.isPurging(memberPurge(source)) && source.createdAt > archive.state(source).freshAfter;
+  };
 
   async function purge(job: Purge) {
     if (!archive.isPurging(job)) return;
@@ -58,12 +62,16 @@ export function createMemoryService(options: {
       userId: explicit ? first.userId : null,
       isAllowed: () => isAllowed() && rows.every(isLive),
     });
+    const written = new Set<string>();
     for (const [index, fact] of facts.entries()) {
       if (approved && !approved.has(index)) continue;
       const source = rows[fact.row];
       if (!source) continue;
+      const key = JSON.stringify([source.messageId, fact.scope, fact.quote]);
+      if (written.has(key)) continue;
       const stillAllowed = () => isAllowed() && isLive(source);
-      if (await mutations(() => store.add(source, fact.scope, source.messageId, fact.quote, stillAllowed))) {
+      if (await mutations(async () => stillAllowed() && store.add(source, fact.scope, source.messageId, fact.quote, stillAllowed))) {
+        written.add(key);
         saved.add(source.userId);
       }
     }
@@ -86,14 +94,25 @@ export function createMemoryService(options: {
   return {
     archive,
     canAccess,
-    async remember(messageId: string, text: string) {
-      const source = archive.lookup(messageId);
-      const explicit = rememberRequest(text);
-      if (!source || !explicit || looksSensitive(text)) return false;
-      return (await save([source], () => isLive(source), explicit)).size > 0;
+    canRemember: isLive,
+    async remember(source: ArchiveMessage, canWrite: () => boolean) {
+      const explicit = rememberRequest(source.content);
+      const isAllowed = () => canWrite() && isLive(source);
+      if (!explicit || looksSensitive(source.content) || !isAllowed()) return false;
+      let attempt = remembering.get(source.messageId);
+      if (!attempt) {
+        attempt = (async () => {
+          const previous = await store.hasSource(source);
+          if (!isAllowed()) return false;
+          if (previous) return true;
+          return (await save([source], isAllowed, explicit)).size > 0;
+        })().finally(() => { remembering.delete(source.messageId); });
+        remembering.set(source.messageId, attempt);
+      }
+      return await attempt && isAllowed();
     },
-    async review(review: ReturnType<Archive['due']>[number], notify: (userId: string) => Promise<void>) {
-      const stillIdle = () => canAccess(review) && archive.reviewIsCurrent(review);
+    async review(review: ReturnType<Archive['due']>[number], notify: (userId: string) => Promise<void>, canRead = () => true) {
+      const stillIdle = () => canRead() && canAccess(review) && archive.reviewIsCurrent(review);
       if (!stillIdle()) return;
       const rows = archive.reviewMessages(review).filter(row => !rememberRequest(row.content));
       if (!rows.length) return;
@@ -101,7 +120,10 @@ export function createMemoryService(options: {
         guildId: review.guildId, userId: null, isAllowed: () => stillIdle() && rows.every(isLive),
       })) return;
       const saved = await save(rows, stillIdle);
-      for (const userId of saved) await notice({ ...review, userId }, () => notify(userId));
+      for (const userId of saved) {
+        if (!stillIdle()) return;
+        await notice({ ...review, userId }, () => notify(userId));
+      }
     },
     async search(scope: MemberScope, query: string, canRead = () => true) {
       if (!query.trim() || looksSensitive(query)) return;
