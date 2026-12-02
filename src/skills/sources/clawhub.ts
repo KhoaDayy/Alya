@@ -8,7 +8,7 @@ import { isZip, readSkillZip } from './zip.js';
 
 const hash = z.string().regex(/^[a-f\d]{64}$/);
 const identity = z.object({ slug: z.string(), canonicalSlug: z.string().nullish() });
-const publisher = z.object({ handle: z.string(), userId: z.string().min(1).nullish() });
+const publisher = z.object({ handle: z.string() });
 const detailsSchema = z.object({ skill: identity, owner: publisher });
 const fileEntry = z.object({
   path: z.string(),
@@ -86,11 +86,9 @@ export async function resolveClawHubSkill(client: SkillSourceClient, owner: stri
   const details = detailsSchema.safeParse(await client.json(skillUrl(endpoint, owner), clawPolicy));
   if (!details.success || details.data.owner.handle.toLowerCase() !== owner) throw new Error('ClawHub owner does not match requested publisher');
   checkIdentity(details.data.skill, slug);
-  const ownerId = details.data.owner.userId;
   const result = versionSchema.safeParse(await client.json(skillUrl(`${endpoint}/versions/${encodeURIComponent(version)}`, owner), clawPolicy));
   if (!result.success || result.data.version.version !== version ||
-    (result.data.owner && result.data.owner.handle.toLowerCase() !== owner) ||
-    (ownerId && result.data.owner?.userId && result.data.owner.userId !== ownerId)) {
+    (result.data.owner && result.data.owner.handle.toLowerCase() !== owner)) {
     throw new Error('ClawHub metadata does not match requested owner and version');
   }
   checkIdentity(result.data.skill, slug);
@@ -123,9 +121,9 @@ export async function resolveClawHubSkill(client: SkillSourceClient, owner: stri
     const wrapperIsGenerated = wrapper && !metadata.files.some(file => file.path === wrapper.path);
     if (wrapperIsGenerated) {
       const parsed = zipMetadataSchema.safeParse(JSON.parse(decodePackageText(wrapper.bytes)));
-      if (!parsed.success || parsed.data.slug !== slug || parsed.data.version !== version ||
-        (ownerId && parsed.data.ownerId !== ownerId)) {
-        throw new Error('ClawHub ZIP metadata does not match requested owner, skill and version');
+      // ZIP ownerId and public owner.userId can differ. The owner-scoped registry file list binds the contents.
+      if (!parsed.success || parsed.data.slug !== slug || parsed.data.version !== version) {
+        throw new Error('ClawHub ZIP metadata does not match requested skill and version');
       }
     }
     const files = wrapperIsGenerated ? archived.filter(file => file !== wrapper) : archived;

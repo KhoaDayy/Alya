@@ -74,6 +74,7 @@ function clawFixtures({
   publisher = owner,
   detailsSlug = slug,
   versionInfo = {},
+  versionOwner,
   download = () => new Response(artifact),
   gitFetch,
 } = {}) {
@@ -89,11 +90,12 @@ function clawFixtures({
       assert.equal(init.credentials, 'omit');
       assert.equal(new Headers(init.headers).has('authorization'), false);
       if (url.pathname === `/api/v1/skills/${slug}`) {
-        return Response.json({ skill: { slug: detailsSlug }, owner: { handle: publisher, userId: 'publisher-id' } });
+        return Response.json({ skill: { slug: detailsSlug }, owner: { handle: publisher, userId: 'public-publisher-id' } });
       }
       if (url.pathname === `/api/v1/skills/${slug}/versions/${version}`) {
         return versionInfo instanceof Response ? versionInfo : Response.json({
           skill: { slug },
+          owner: versionOwner,
           version: { version, license: 'MIT-0', files: fileList(packageFiles), security: { status: 'clean' }, ...versionInfo },
         });
       }
@@ -197,6 +199,7 @@ test('manifest digest changes with path, BOM, line endings, binary data and noti
 
 for (const [name, options, error] of [
   ['wrong publisher', { publisher: 'same-slug-other-owner' }, /owner/],
+  ['wrong publisher in version metadata', { versionOwner: { handle: 'same-slug-other-owner' } }, /owner and version/],
   ['wrong slug for owner', { detailsSlug: 'redirected-skill' }, /canonical slug/],
   ['removed version', { versionInfo: new Response(null, { status: 410 }) }, { status: 410 }],
   ['mismatched version metadata', { versionInfo: { version: '1.0.1' } }, /version/],
@@ -273,12 +276,6 @@ test('ClawHub rejects corrupted ZIP and mismatched generated version metadata', 
   await assert.rejects(resolveSkillPackage(clawId, clawFixtures({ artifact: archive.subarray(0, -4) })));
   const wrongMeta = { path: wrapper.path, bytes: Buffer.from(JSON.stringify({ ownerId: 'publisher-id', slug, version: '0.9.0' })) };
   await assert.rejects(resolveSkillPackage(clawId, clawFixtures({ artifact: storedZip([...packageFiles, wrongMeta]) })), /ZIP metadata/);
-});
-
-test('ClawHub rejects generated ZIP metadata from a different publisher with the same slug and version', async () => {
-  const wrongMeta = { ...wrapper, bytes: Buffer.from(JSON.stringify({ ownerId: 'other-publisher-id', slug, version })) };
-  const artifact = storedZip([...packageFiles, wrongMeta]);
-  await assert.rejects(resolveSkillPackage(clawId, clawFixtures({ artifact })), /ZIP metadata.*owner/);
 });
 
 test('skills.sh link binds the pinned directory and keeps a selected repository license', async () => {
