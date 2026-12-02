@@ -422,7 +422,7 @@ test('formatter receives screened partial data, byte allowance and safe errors, 
       return name === 'blocked' ? { code: 'blocked', message: 'Nội dung đã chặn.' } : raw;
     },
     options: {
-      limits: { resultLimitBytes: 300 },
+      limits: { resultLimitBytes: 300, modelRequests: 2 },
       formatToolResult(args) {
         input.push(args);
         return formatToolResult(args);
@@ -481,4 +481,30 @@ test('a failed custom formatter uses the same budget and exhaustion forces synth
   assert.equal(turn.requests[1].tools, undefined);
   assert.deepEqual(turn.events.map(status), [['read', 'execution_failed', 1]]);
   assert.equal(turn.events[0].truncated, true);
+});
+
+test('a first result near 64 KiB leaves room for every successful call in this and later batches', async () => {
+  const turnLimit = 64 * 1024;
+  const smallerToolLimit = 64;
+  const registry = createToolRegistry('discord', [
+    tool('large', () => ({ content: 'ế'.repeat(turnLimit) }), { resultLimitBytes: turnLimit }),
+    tool('short', () => ({ value: 7 })),
+    tool('capped', () => ({ content: 'ế'.repeat(500) }), { resultLimitBytes: smallerToolLimit }),
+  ]);
+  const turn = setup(registry, round => {
+    if (round === 1) return { tool_calls: [call('large', 'large'), call('same-batch', 'short')] };
+    if (round === 2) return { tool_calls: [call('next-batch', 'capped'), call('last', 'short')] };
+    return { content: 'Xong.' };
+  });
+
+  assert.equal((await turn.run()).content, 'Xong.');
+  const messages = turn.requests[2].messages.filter(message => message.role === 'tool');
+  assert.deepEqual(messages.map(message => message.tool_call_id), ['large', 'same-batch', 'next-batch', 'last']);
+  assert.deepEqual(messages.map(message => JSON.parse(message.content).status), ['ok', 'ok', 'ok', 'ok']);
+  const sizes = messages.map(message => Buffer.byteLength(message.content));
+  assert.ok(sizes[0] <= turnLimit - 3 * TOOL_RESULT_RESERVE_BYTES);
+  assert.ok(sizes[2] <= smallerToolLimit);
+  assert.ok(sizes.reduce((total, size) => total + size, 0) <= turnLimit);
+  assert.deepEqual(turn.events.map(status), [['large', 'ok', 1], ['short', 'ok', 1], ['capped', 'ok', 1], ['short', 'ok', 1]]);
+  assert.deepEqual(turn.events.map(event => event.truncated), [true, false, true, false]);
 });

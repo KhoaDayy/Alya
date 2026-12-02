@@ -114,6 +114,8 @@ export async function runChatTurn(
     if (calls.length === 0) return model;
 
     messages.push({ role: 'assistant', content: model.content ?? null, tool_calls: calls });
+    // Keep slots for later batches while another tool-enabled model request is possible.
+    const resultSlots = remainingModelRequests > 1 ? remainingCalls : calls.length;
     let clarified = false;
     for (const [index, call] of calls.entries()) {
       const name = call.function.name;
@@ -125,9 +127,12 @@ export async function runChatTurn(
           registry, offered, invokedEffects, name, args: call.function.arguments, isAllowed, signal,
           timeoutMs: Math.min(limits.toolTimeoutMs, remainingTime()), screen: screenTool,
         });
+      if (dispatch.result.status === 'ok' && (name === 'clarify' || hasClarification?.())) clarified = true;
+      if (dispatch.interrupted) synthesize = true;
       let result: ToolResult = safeToolResult(dispatch.result);
       const resultLimitBytes = entry?.metadata.resultLimitBytes ?? 1024;
-      const reserve = (calls.length - index - 1) * TOOL_RESULT_RESERVE_BYTES;
+      const pendingResults = (clarified || synthesize ? calls.length : resultSlots) - index - 1;
+      const reserve = pendingResults * TOOL_RESULT_RESERVE_BYTES;
       const formatInput = {
         toolName: entry ? name : 'unregistered', result, resultLimitBytes, remainingTurnBytes: remainingTurnBytes - reserve,
       };
@@ -154,8 +159,6 @@ export async function runChatTurn(
         outcome: event.status === 'error' ? (event.code === 'denied' ? 'denied' : 'error') : 'ok',
         durationMs: event.durationMs,
       }));
-      if (dispatch.result.status === 'ok' && (name === 'clarify' || hasClarification?.())) clarified = true;
-      if (dispatch.interrupted) synthesize = true;
     }
     if (clarified) return { status: 'clarified' as const };
   }
