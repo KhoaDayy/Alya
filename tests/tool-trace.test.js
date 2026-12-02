@@ -209,6 +209,35 @@ test('concurrent turns retain only dispatch metadata, including retries and T3 t
   assert.match(await slash(db, trace, scope, new PermissionsBitField(PermissionFlagsBits.ManageGuild)), /quyền xem/);
 });
 
+test('slash trace reports an older call omitted by the 20-call query limit', async t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  createChannelWhitelist(db).add(scope.guildId, scope.channelId);
+  const trace = createToolTrace(db, () => timestamp);
+  const first = event('old_step');
+  trace.record(scope, first);
+  trace.record(scope, { ...first, toolName: 'next_step', callIndex: 2, callId: `${first.turnId}:2` });
+  for (const calls of [4, 4, 4, 4, 2]) {
+    const turn = event('clock');
+    for (let callIndex = 1; callIndex <= calls; callIndex++) {
+      trace.record(scope, { ...turn, callIndex, callId: `${turn.turnId}:${callIndex}` });
+    }
+  }
+  trace.record({ ...scope, channelId: 'outside' }, event('outside'));
+
+  const complete = await slash(db, trace);
+  assert.match(complete, /Bước 1.*old_step/);
+  assert.doesNotMatch(complete, /Đã lược bớt/);
+
+  trace.record(scope, event('new_step'));
+  const limited = await slash(db, trace);
+  assert.equal((limited.match(/^- Bước /gm) ?? []).length, 20);
+  assert.ok(limited.includes(first.turnId));
+  assert.match(limited, /Bước 2.*next_step/);
+  assert.doesNotMatch(limited, /old_step/);
+  assert.match(limited, /Đã lược bớt.*lượt gọi công cụ cũ hơn/);
+});
+
 test('slash trace keeps recent turns whole within the Discord reply limit', async t => {
   const db = openDatabase(':memory:');
   t.after(() => db.close());
@@ -225,7 +254,7 @@ test('slash trace keeps recent turns whole within the Discord reply limit', asyn
   const content = await slash(db, trace);
   assert.ok(content.length <= 2_000);
   assert.ok(content.startsWith(`**Lượt \`${newest.turnId}\`**`));
-  assert.match(content, /Còn các bước cũ hơn/);
+  assert.match(content, /Đã lược bớt.*lượt gọi công cụ cũ hơn/);
   assert.equal((content.match(/Bước 1/g) ?? []).length, (content.match(/Bước 4/g) ?? []).length);
 });
 
