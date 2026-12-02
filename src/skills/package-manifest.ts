@@ -126,7 +126,9 @@ function checkProvenance(provenance: PackageProvenance): void {
     'skills-sh': /^skills-sh:[a-z\d][a-z\d-]*\/[a-z\d_][a-z\d_.-]*\/[a-z\d][a-z\d_-]*$/,
     hermes: /^hermes:(?:optional\/)?[a-z\d][a-z\d_-]*\/[a-z\d][a-z\d_-]*$/,
   };
-  if (!idPattern[source].test(canonicalId) || (subdir !== null && normalizePackagePath(subdir) !== subdir)) {
+  // A Git package at the repository root has a pin with subdir '.', without using '.' as a file path.
+  if (!idPattern[source].test(canonicalId) ||
+    (subdir !== null && subdir !== '.' && normalizePackagePath(subdir) !== subdir)) {
     throw new Error('Invalid canonical skill package source');
   }
   const gitPin = repo !== null && commit !== null && subdir !== null;
