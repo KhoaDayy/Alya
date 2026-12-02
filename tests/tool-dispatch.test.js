@@ -4,7 +4,9 @@ import { z } from 'zod';
 import { runChatTurn } from '../dist/llm/agent-turn.js';
 import { defineClarifyTool } from '../dist/tools/clarify.js';
 import { defineTool } from '../dist/tools/definition.js';
+import { defineHeartbeatManageTool } from '../dist/tools/heartbeat-manage.js';
 import { createToolRegistry } from '../dist/tools/registry.js';
+import { defineHistoryTool } from '../dist/tools/search-history.js';
 
 const call = (id, name, args = '{}') => ({ id, type: 'function', function: { name, arguments: args } });
 const tool = (name, handler, metadata = {}, schema = z.strictObject({})) =>
@@ -17,6 +19,16 @@ function deferred() {
   let resolve;
   const promise = new Promise(done => { resolve = done; });
   return { promise, resolve };
+}
+
+function heartbeatCreateTool(fetch, create) {
+  const channelId = '111111111111111111';
+  const member = { id: 'user' };
+  const guild = { channels: { fetch }, members: { me: member, fetch: async () => member } };
+  return defineHeartbeatManageTool({ create }, { has: () => true }, () => true, {
+    guild, guildId: 'guild', channelId, member, author: member, id: 'message',
+    content: 'Cứ hai phút tóm tắt kênh này giúp tớ.',
+  }, 'create');
 }
 
 function setup(registry, respond) {
@@ -70,6 +82,31 @@ test('dispatch validates before invoking and pairs every admitted call with a sh
   assert.deepEqual(turn.events.map(event => event.callIndex), [1, 2, 3, 4]);
   assert.equal(new Set(turn.events.map(event => event.turnId)).size, 1);
   assert.equal(new Set(turn.events.map(event => event.callId)).size, 4);
+});
+
+test('schema errors and legacy argument checks keep a short correction for the model', async () => {
+  const registry = createToolRegistry('discord', [
+    heartbeatCreateTool(() => assert.fail('invalid cron reached Discord'), () => assert.fail('invalid cron was saved')),
+    defineHistoryTool(() => assert.fail('invalid range reached the archive')),
+    tool('provider', () => ({ error: 'Ngày bắt đầu cần sớm hơn hoặc bằng ngày kết thúc.' })),
+  ], new Set(['manage_heartbeat', 'read_archive']));
+  const turn = setup(registry, round => round === 1 ? { tool_calls: [
+    call('schema', 'heartbeat_manage', '{"action":"create","cron":3,"private-key":"private value"}'),
+    call('cron', 'heartbeat_manage', '{"action":"create","cron":"bad cron","instruction":"Tóm tắt"}'),
+    call('range', 'search_history', '{"query":"hẹn","after":"2026-12-09","before":"2026-12-01"}'),
+    call('legacy-provider', 'provider'),
+  ] } : { content: 'Đã hiểu.' });
+
+  await turn.run();
+  const results = readResults(turn.requests[1]);
+  assert.equal(results[0][1].code, 'invalid_args');
+  assert.match(results[0][1].error, /cron/);
+  assert.doesNotMatch(results[0][1].error, /private/);
+  assert.deepEqual(results.slice(1), [
+    ['cron', { code: 'invalid_args', error: 'Lịch cron 5 trường không hợp lệ.' }],
+    ['range', { code: 'invalid_args', error: 'Ngày bắt đầu cần sớm hơn hoặc bằng ngày kết thúc.' }],
+    ['legacy-provider', { code: 'execution_failed', error: 'Công cụ không lấy được kết quả.' }],
+  ]);
 });
 
 test('malformed and repeated IDs never enter the transcript or consume the call budget', async () => {
@@ -244,11 +281,51 @@ test('a timed-out billable handler aborts once and skips shared-state work befor
   assert.equal(execution.signal.aborted, true);
   assert.equal(execution.isAllowed(), false);
   assert.equal(turn.requests[1].tools, undefined);
-  assert.deepEqual(turn.events.map(status), [['image_generate', 'timeout', 1], ['second', 'cancelled', 0]]);
+  assert.deepEqual(turn.events.map(status), [['image_generate', 'execution_unknown', 1], ['second', 'cancelled', 0]]);
   assert.equal(turn.events[0].durationMs, 100);
   assert.deepEqual(readResults(turn.requests[1]).map(([id, data]) => [id, data.code]),
-    [['image', 'timeout'], ['second', 'cancelled']]);
+    [['image', 'execution_unknown'], ['second', 'cancelled']]);
   pending.resolve({ generated: true });
+});
+
+test('deadline reports uncertain heartbeat writes and prevents replay if Discord resolves late', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const requested = deferred();
+  const pendingChannel = deferred();
+  const channel = { isSendable: () => true, isThread: () => false, permissionsFor: () => ({ has: () => true }) };
+  let fetches = 0;
+  let writes = 0;
+  const heartbeat = heartbeatCreateTool(() => {
+    fetches++;
+    requested.resolve();
+    return pendingChannel.promise;
+  }, schedule => {
+    writes++;
+    return { ...schedule, id: 1, nextAt: Date.now() };
+  });
+  const registry = createToolRegistry('discord', [heartbeat], new Set(['manage_heartbeat']));
+  const createArgs = '{"action":"create","cron":"*/2 * * * *","instruction":"Tóm tắt"}';
+  const turn = setup(registry, round => round === 1 ? { tool_calls: [
+    call('original', 'heartbeat_manage', createArgs), call('batch-replay', 'heartbeat_manage', createArgs),
+  ] } : { content: 'Cần kiểm tra lại lịch.', tool_calls: [call('model-replay', 'heartbeat_manage', createArgs)] });
+
+  const running = turn.run({ options: { now: Date.now, limits: { toolTimeoutMs: 100, turnTimeoutMs: 500 } } });
+  await requested.promise;
+  t.mock.timers.tick(100);
+  assert.equal((await running).content, 'Cần kiểm tra lại lịch.');
+  assert.equal(writes, 0);
+  assert.equal(turn.requests[1].tools, undefined);
+  pendingChannel.resolve(channel);
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(fetches, 1);
+  assert.equal(writes, 1);
+  assert.deepEqual(turn.events.map(status),
+    [['heartbeat_manage', 'execution_unknown', 1], ['heartbeat_manage', 'cancelled', 0]]);
+  const results = readResults(turn.requests[1]);
+  assert.deepEqual(results.map(([id, data]) => [id, data.code]),
+    [['original', 'execution_unknown'], ['batch-replay', 'cancelled']]);
+  assert.match(results[0][1].error, /chưa xác định/i);
 });
 
 test('retry shares the first attempt deadline and can exhaust the whole turn deadline', async t => {

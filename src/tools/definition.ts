@@ -33,7 +33,14 @@ export function defineTool<Schema extends z.ZodType>(
       return { status: 'error', code: 'invalid_args', message: 'Tham số phải là JSON hợp lệ.' };
     }
     const validated = schema.safeParse(parsed);
-    if (!validated.success) return { status: 'error', code: 'invalid_args', message: 'Tham số không đúng schema.' };
+    if (!validated.success) {
+      const fields = [...new Set(validated.error.issues
+        .map(issue => issue.path[0])
+        .filter((field): field is string => typeof field === 'string' && Object.hasOwn(parameters.properties ?? {}, field)))]
+        .slice(0, 4);
+      const message = fields.length ? `Tham số không đúng schema. Kiểm tra ${fields.join(', ')}.` : 'Tham số không đúng schema.';
+      return { status: 'error', code: 'invalid_args', message };
+    }
     return { status: 'ok', args: validated.data, run: context => run(validated.data, context) };
   }
   return {

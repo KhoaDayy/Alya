@@ -18,7 +18,7 @@ export type ToolMetadata = {
 };
 
 export type ToolErrorCode = 'invalid_args' | 'denied' | 'unavailable' | 'timeout' | 'cancelled'
-  | 'rate_limited' | 'blocked' | 'execution_failed';
+  | 'rate_limited' | 'blocked' | 'execution_failed' | 'execution_unknown';
 
 export type ToolFailure = {
   readonly code: ToolErrorCode;

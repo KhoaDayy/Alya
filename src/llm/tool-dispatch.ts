@@ -11,7 +11,20 @@ const messages: Record<ToolErrorCode, string> = {
   rate_limited: 'Chưa thể gọi công cụ lúc này.',
   blocked: 'Không thể cung cấp nội dung từ công cụ này.',
   execution_failed: 'Công cụ không lấy được kết quả.',
+  execution_unknown: 'Kết quả thao tác chưa xác định. Hãy kiểm tra trạng thái trước khi gửi lại.',
 };
+
+// These legacy validators return fixed correction text. Other untyped errors may contain internal data.
+const legacyValidationMessages = new Map<string, readonly string[]>([
+  ['search_history', ['Ngày bắt đầu cần sớm hơn hoặc bằng ngày kết thúc.']],
+  ['heartbeat_manage', [
+    'Cần nêu rõ kênh nhận báo cáo trong tin nhắn.',
+    'Lịch cron 5 trường không hợp lệ.',
+    'Cần biết chu kỳ và việc cần làm.',
+    'Cần ID của lịch trong máy chủ này.',
+    'Cần cho biết phần muốn sửa.',
+  ]],
+]);
 
 export function toolError(code: ToolErrorCode): Extract<ToolResult, { status: 'error' }> {
   return { status: 'error', code, message: messages[code] };
@@ -35,7 +48,12 @@ function normalize(name: string, value: unknown): ToolResult {
   if (value.status === 'partial' && Object.hasOwn(value, 'data') && Array.isArray(value.issues) && value.issues.every(isFailure)) {
     return { status: 'partial', data: value.data, issues: value.issues };
   }
-  if (Object.hasOwn(value, 'error')) return toolError('execution_failed');
+  if (Object.hasOwn(value, 'error')) {
+    if (typeof value.error === 'string' && legacyValidationMessages.get(name)?.includes(value.error)) {
+      return { status: 'error', code: 'invalid_args', message: value.error };
+    }
+    return toolError('execution_failed');
+  }
 
   // Compatibility for web_extract until its adapter returns the typed partial result.
   if (name === 'web_extract' && Array.isArray(value.pages)) {
@@ -104,6 +122,7 @@ function canRetry(result: ToolResult): boolean {
 export async function dispatchTool(input: DispatchInput): Promise<DispatchResult> {
   const { registry, offered, name, args } = input;
   let attempts = 0;
+  let effectStarted = false;
   const failure = (code: ToolErrorCode, interrupted = false) => ({ result: toolError(code), attempts, interrupted });
   function gate(): ToolErrorCode | undefined {
     if (input.signal?.aborted || !input.isAllowed()) return 'cancelled';
@@ -127,7 +146,10 @@ export async function dispatchTool(input: DispatchInput): Promise<DispatchResult
 
     return await withinDeadline(input.signal, input.timeoutMs, async signal => {
       const context = { signal, isAllowed: () => !signal.aborted && !gate() };
-      if (effectKey !== undefined) input.invokedEffects.add(effectKey);
+      if (effectKey !== undefined) {
+        input.invokedEffects.add(effectKey);
+        effectStarted = true;
+      }
       attempts++;
       let result = normalize(name, await prepared.run(context));
       const afterRun = gate();
@@ -153,6 +175,7 @@ export async function dispatchTool(input: DispatchInput): Promise<DispatchResult
       return { result, attempts, interrupted: false };
     });
   } catch (error) {
-    return error instanceof TurnInterrupted ? failure(error.code, true) : failure(gate() ?? 'execution_failed');
+    if (error instanceof TurnInterrupted) return failure(effectStarted ? 'execution_unknown' : error.code, true);
+    return failure(gate() ?? 'execution_failed');
   }
 }
