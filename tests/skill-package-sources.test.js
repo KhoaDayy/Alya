@@ -89,7 +89,7 @@ function clawFixtures({
       assert.equal(init.credentials, 'omit');
       assert.equal(new Headers(init.headers).has('authorization'), false);
       if (url.pathname === `/api/v1/skills/${slug}`) {
-        return Response.json({ skill: { slug: detailsSlug }, owner: { handle: publisher } });
+        return Response.json({ skill: { slug: detailsSlug }, owner: { handle: publisher, userId: 'publisher-id' } });
       }
       if (url.pathname === `/api/v1/skills/${slug}/versions/${version}`) {
         return versionInfo instanceof Response ? versionInfo : Response.json({
@@ -191,7 +191,7 @@ test('manifest digest changes with path, BOM, line endings, binary data and noti
   ]) {
     assert.notEqual(digest(original.with(index, replacement)), digest(original));
   }
-  assert.throws(() => digest(original.with(0, { path: 'SKILL.md', bytes: Buffer.of(255) })), /UTF-8/);
+  assert.throws(() => digest(original.with(0, { path: 'SKILL.md', bytes: Buffer.of(255) })), { code: 'ERR_ENCODING_INVALID_ENCODED_DATA' });
   assert.throws(() => digest(original.slice(0, -1)), /notice/);
 });
 
@@ -202,6 +202,9 @@ for (const [name, options, error] of [
   ['mismatched version metadata', { versionInfo: { version: '1.0.1' } }, /version/],
   ['old ZIP for changed file metadata', { versionInfo: { files: fileList(packageFiles).with(0, { path: 'SKILL.md', size: skill.length, sha256: 'f'.repeat(64) }) } }, /checksum/],
   ['incorrect upstream archive digest', { versionInfo: { zipSha256: 'f'.repeat(64) } }, /artifact checksum/],
+  ['incorrect upstream archive digest header', {
+    download: () => new Response(storedZip(packageFiles), { headers: { 'X-ClawHub-Artifact-Sha256': 'f'.repeat(64) } }),
+  }, /artifact checksum/],
   ['absent file manifest', { versionInfo: { files: undefined } }, /missing its file list/],
   ['incomplete archive', { artifact: storedZip([packageFiles[0]]) }, /file list/],
   ['409 without falling back to an unscoped slug', { download: () => new Response(null, { status: 409 }) }, { status: 409 }],
@@ -220,7 +223,7 @@ test('ClawHub retries bounded 429 responses and follows only validated redirects
     }
     return Response.redirect('https://clawhub.ai/public/pinned.zip');
   } });
-  const fetch = (url, init) => url.pathname === '/public/pinned.zip'
+  const fetch = async (url, init) => url.pathname === '/public/pinned.zip'
     ? new Response(storedZip(packageFiles))
     : fixtures.fetch(url, init);
   await resolveSkillPackage(clawId, { fetch });
@@ -270,6 +273,12 @@ test('ClawHub rejects corrupted ZIP and mismatched generated version metadata', 
   await assert.rejects(resolveSkillPackage(clawId, clawFixtures({ artifact: archive.subarray(0, -4) })));
   const wrongMeta = { path: wrapper.path, bytes: Buffer.from(JSON.stringify({ ownerId: 'publisher-id', slug, version: '0.9.0' })) };
   await assert.rejects(resolveSkillPackage(clawId, clawFixtures({ artifact: storedZip([...packageFiles, wrongMeta]) })), /ZIP metadata/);
+});
+
+test('ClawHub rejects generated ZIP metadata from a different publisher with the same slug and version', async () => {
+  const wrongMeta = { ...wrapper, bytes: Buffer.from(JSON.stringify({ ownerId: 'other-publisher-id', slug, version })) };
+  const artifact = storedZip([...packageFiles, wrongMeta]);
+  await assert.rejects(resolveSkillPackage(clawId, clawFixtures({ artifact })), /ZIP metadata.*owner/);
 });
 
 test('skills.sh link binds the pinned directory and keeps a selected repository license', async () => {

@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { decodePackageText, normalizePackagePath, PACKAGE_LIMITS } from '../package-manifest.js';
+import { normalizePackagePath, PACKAGE_LIMITS } from '../package-manifest.js';
 import type { PackageFile } from '../package-manifest.js';
 import type { SkillSourceClient } from './http.js';
 import { declaredSkillMetadata, detectLicense, licenseId, licenseName, noticeName } from './metadata.js';
 
 export const gitCommitPattern = /^[a-f0-9]{40}$/;
-export const gitRepoPattern = /^[a-z\d][a-z\d-]{0,38}\/[a-z\d_.-]{1,100}$/i;
+export const gitRepoPattern = /^[a-z\d][a-z\d-]{0,38}\/[a-z\d_][a-z\d_.-]{0,99}$/i;
 const gitSha = z.string().regex(gitCommitPattern);
 const commitSchema = z.object({ sha: gitSha, tree: z.object({ sha: gitSha }) });
 const treeEntry = z.object({
@@ -130,10 +130,8 @@ export async function readGitHubSkill(client: SkillSourceClient, pin: GitPin, se
     }
   }
   const declared = declaredSkillMetadata(files);
-  if ('slug' in selection && subdir === '.') {
-    const text = decodePackageText(files.find(file => file.path === 'SKILL.md')!.bytes);
-    const name = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1]?.match(/^name:[ \t]*['"]?([a-z\d_-]+)['"]?[ \t]*\r?$/mi)?.[1];
-    if (name?.toLowerCase() !== selection.slug) throw new Error('Root skill name does not match skills.sh listing');
+  if ('slug' in selection && subdir === '.' && declared.name?.toLowerCase() !== selection.slug) {
+    throw new Error('Root skill name does not match skills.sh listing');
   }
   const declaredLicense = declared.license && licenseId(declared.license);
   if (licenses.size > 1 || (declaredLicense && licenses.size && !licenses.has(declaredLicense))) {

@@ -8,7 +8,8 @@ import { isZip, readSkillZip } from './zip.js';
 
 const hash = z.string().regex(/^[a-f\d]{64}$/);
 const identity = z.object({ slug: z.string(), canonicalSlug: z.string().nullish() });
-const detailsSchema = z.object({ skill: identity, owner: z.object({ handle: z.string() }) });
+const publisher = z.object({ handle: z.string(), userId: z.string().min(1).nullish() });
+const detailsSchema = z.object({ skill: identity, owner: publisher });
 const fileEntry = z.object({
   path: z.string(),
   size: z.number().int().nonnegative().max(PACKAGE_LIMITS.fileBytes),
@@ -16,7 +17,7 @@ const fileEntry = z.object({
 });
 const versionSchema = z.object({
   skill: identity,
-  owner: z.object({ handle: z.string() }).optional(),
+  owner: publisher.nullish(),
   version: z.object({
     version: z.string(),
     license: z.string().nullish(),
@@ -85,9 +86,11 @@ export async function resolveClawHubSkill(client: SkillSourceClient, owner: stri
   const details = detailsSchema.safeParse(await client.json(skillUrl(endpoint, owner), clawPolicy));
   if (!details.success || details.data.owner.handle.toLowerCase() !== owner) throw new Error('ClawHub owner does not match requested publisher');
   checkIdentity(details.data.skill, slug);
+  const ownerId = details.data.owner.userId;
   const result = versionSchema.safeParse(await client.json(skillUrl(`${endpoint}/versions/${encodeURIComponent(version)}`, owner), clawPolicy));
   if (!result.success || result.data.version.version !== version ||
-    (result.data.owner && result.data.owner.handle.toLowerCase() !== owner)) {
+    (result.data.owner && result.data.owner.handle.toLowerCase() !== owner) ||
+    (ownerId && result.data.owner?.userId && result.data.owner.userId !== ownerId)) {
     throw new Error('ClawHub metadata does not match requested owner and version');
   }
   checkIdentity(result.data.skill, slug);
@@ -101,7 +104,7 @@ export async function resolveClawHubSkill(client: SkillSourceClient, owner: stri
   const metadata = result.data.version;
   const artifactSha256 = sha256(bytes);
   const advertised = [metadata.zipSha256, metadata.artifactSha256, metadata.sha256hash, metadata.artifact?.sha256,
-    headers.get('x-clawhub-sha256')];
+    headers.get('x-clawhub-sha256'), headers.get('x-clawhub-artifact-sha256')];
   if (advertised.some(digest => digest !== undefined && digest !== null && digest !== artifactSha256)) {
     throw new Error('ClawHub package artifact checksum mismatch');
   }
@@ -120,8 +123,9 @@ export async function resolveClawHubSkill(client: SkillSourceClient, owner: stri
     const wrapperIsGenerated = wrapper && !metadata.files.some(file => file.path === wrapper.path);
     if (wrapperIsGenerated) {
       const parsed = zipMetadataSchema.safeParse(JSON.parse(decodePackageText(wrapper.bytes)));
-      if (!parsed.success || parsed.data.slug !== slug || parsed.data.version !== version) {
-        throw new Error('ClawHub ZIP metadata does not match requested skill and version');
+      if (!parsed.success || parsed.data.slug !== slug || parsed.data.version !== version ||
+        (ownerId && parsed.data.ownerId !== ownerId)) {
+        throw new Error('ClawHub ZIP metadata does not match requested owner, skill and version');
       }
     }
     const files = wrapperIsGenerated ? archived.filter(file => file !== wrapper) : archived;

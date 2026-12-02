@@ -12,6 +12,7 @@ export function packSkill(provenance: PackageProvenance, files: readonly Package
 }
 
 export function declaredSkillMetadata(files: readonly PackageFile[]): {
+  name: string | null;
   author: string | null;
   license: string | null;
   version: string | null;
@@ -35,7 +36,7 @@ export function declaredSkillMetadata(files: readonly PackageFile[]): {
   const pinnedVersion = versionText && isPackageVersion(versionText) ? versionText : null;
   const version = get('version');
   if (pinnedVersion && version && version !== pinnedVersion) throw new Error('Conflicting skill version declarations');
-  return { author: get('author'), license: get('license'), version: pinnedVersion ?? version };
+  return { name: get('name'), author: get('author'), license: get('license'), version: pinnedVersion ?? version };
 }
 
 export function detectLicense(bytes: Uint8Array): string | undefined {
