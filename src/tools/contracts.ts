@@ -48,6 +48,8 @@ export type ToolDispatchEvent = {
   /** One-based position of this call in the turn. */
   readonly callIndex: number;
   readonly toolName?: string;
+  /** Digest of the operator-approved generation for a skill_view call. */
+  readonly skillDigest?: string;
   readonly attempts: number;
   readonly durationMs: number;
   readonly truncated: boolean;

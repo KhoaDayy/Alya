@@ -14,6 +14,7 @@ export type ExternalSkillLock = {
   readonly verdict: 'clean' | 'suspicious' | 'blocked' | 'failed';
   readonly allowedCapabilities: readonly string[];
   readonly intentProfile: string;
+  readonly alias?: string | null;
 };
 
 export type ExternalSkillSource = {
@@ -50,7 +51,7 @@ const safeAlias = /^[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*$/u;
 
 function isReferencePath(path: string): boolean {
   return path !== 'SKILL.md' && path.normalize('NFC') === path &&
-    path.split('/').every(segment => segment && !/[<>:"\\|?*%\p{Cc}\p{Cf}\p{Cs}]/u.test(segment) &&
+    path.split('/').every(segment => segment && !/[<>:"\\|?*\p{Cc}\p{Cf}\p{Cs}]/u.test(segment) &&
       !/[. ]$/.test(segment) && !/[. ]$/.test(segment.normalize('NFKC')) && !/[/:\\]/.test(segment.normalize('NFKC')));
 }
 
@@ -63,20 +64,24 @@ export function selectExternalSkill(
 ) {
   const { source, profiles } = config;
   try {
+    const matchedProfiles = profiles.filter(profile =>
+      (explicitAlias === undefined || profile.alias === explicitAlias) &&
+      (profile.matches?.(text, scope) ?? (explicitAlias !== undefined)));
+    if (!matchedProfiles.length) return;
     const locks = source.snapshot(scope);
-    const candidates = profiles.flatMap(profile => {
+    const candidates = matchedProfiles.flatMap(profile => {
       const { alias, id, canonicalId, rawManifestSha256, requiredTools, optionalTools = [] } = profile;
       if (!safeAlias.test(alias) || alias.normalize('NFKC').toLowerCase() !== alias || [...alias].length > 64 ||
-          !sha256Hex.test(rawManifestSha256) || (explicitAlias !== undefined && alias !== explicitAlias) ||
-          !(profile.matches?.(text, scope) ?? (explicitAlias !== undefined))) return [];
+          !sha256Hex.test(rawManifestSha256)) return [];
       const description = skillIndexDescription(profile.description);
       if (!description) return [];
       const matches = locks.filter(lock => lock.canonicalId === canonicalId && lock.rawManifestSha256 === rawManifestSha256 &&
-        lock.intentProfile === id && lock.verdict === 'clean');
+        lock.intentProfile === id && lock.verdict === 'clean' && (lock.alias === undefined || lock.alias === alias));
       const [lock] = matches;
       if (matches.length !== 1 || !lock || !source.isActive(scope, lock)) return [];
       const allowedTools = new Set([...requiredTools, ...optionalTools].filter(name =>
-        runtimeTools.includes(name) && lock.allowedCapabilities.includes(name) && toolAvailable(name)));
+        runtimeTools.includes(name) &&
+        lock.allowedCapabilities.includes(name === 'search_recent_messages' ? 'search_history' : name) && toolAvailable(name)));
       if (!requiredTools.every(name => allowedTools.has(name))) return [];
       const references = new Set((profile.references ?? []).filter(isReferencePath));
       const files = new Map(lock.files.map(file => [file.path, file]));
@@ -89,7 +94,7 @@ export function selectExternalSkill(
           return false;
         }
       };
-      return [{ alias, description, requiredTools: new Set<string>(requiredTools), allowedTools: new Set<string>(allowedTools),
+      return [{ alias, description, rawManifestSha256, requiredTools: new Set<string>(requiredTools), allowedTools: new Set<string>(allowedTools),
         isActive, canReadReference,
         read(filePath?: string) {
           if (filePath !== undefined && !canReadReference(filePath)) return;

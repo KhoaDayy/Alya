@@ -59,6 +59,9 @@ export function createToolTrace(db: Database.Database, now = Date.now) {
         guildId, channelId, tool, outcome: outcomes[resultCode], durationMs, occurredAt,
         turnId, callId, callIndex, resultCode, attempts, truncated: Number(truncated),
       });
+      if (tool === 'skill_view' && typeof event.skillDigest === 'string' && /^[a-f0-9]{64}$/.test(event.skillDigest)) {
+        console.info('Nhật ký gói skill', { turnId, callId, digest: event.skillDigest, resultCode, durationMs });
+      }
     },
     recent({ guildId, channelId }: ChannelScope, limit = RECENT_TOOL_RUN_LIMIT) {
       const cutoff = now() - retentionMs;

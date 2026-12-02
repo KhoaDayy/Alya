@@ -116,7 +116,8 @@ export function createChatResponder(options: ChatResponseOptions) {
     const source = imagesByMessage.has(message.id)
       ? message
       : (!guard || refersToImage) ? replyChain.find(entry => imagesByMessage.has(entry.id)) : undefined;
-    const turn = { guildId: message.guildId, userId: message.author.id, isAllowed: channelAllowed };
+    let skillAllowed = () => true;
+    const turn = { guildId: message.guildId, userId: message.author.id, isAllowed: () => channelAllowed() && skillAllowed() };
     const preparedImages = source && await vision.prepare(source.id, imagesByMessage.get(source.id) ?? [], turn, true, Boolean(guard));
     if (preparedImages?.blocked) return refuse('attachment');
     const route = await guard?.route({
@@ -142,8 +143,9 @@ export function createChatResponder(options: ChatResponseOptions) {
       console.warn('Lỗi tìm ký ức:', errorSummary(error));
     }) : undefined;
     let blockedTool = false;
-    const research = options.routerTools && guard && route
-      ? createResearchTools(options.routerTools, guard, vision, turn, text, route, () => { blockedTool = true; })
+    const researchRouter = options.routerTools;
+    const research = researchRouter && guard && route
+      ? createResearchTools(researchRouter, guard, vision, turn, text, route, () => { blockedTool = true; })
       : undefined;
     const inspectImages = hasImagesToInspect ? {
       enabled: vision.enabled,
@@ -184,16 +186,38 @@ export function createChatResponder(options: ChatResponseOptions) {
     if (explicit) permissions.add('remember_current_message');
     if (heartbeatTool) permissions.add('manage_heartbeat');
     const registry = createToolRegistry('discord', tools, permissions);
-    const skills = createTurnSkills(registry.names(), undefined, options.externalSkills && {
-      config: options.externalSkills, scope, text, toolAvailable: name => registry.status(name) === 'available',
-    });
+    const skills = createTurnSkills(registry.names(), undefined, !heartbeatAction && options.externalSkills ? {
+      config: options.externalSkills, scope, text,
+      toolAvailable(name) {
+        if (registry.status(name) !== 'available') return false;
+        switch (name) {
+          case 'search_history':
+          case 'recent_history': return canReadArchive();
+          case 'search_recent_messages': return canReadDiscordHistory();
+          case 'remember': return canRemember();
+          case 'web_search': return options.routerTools === researchRouter && Boolean(researchRouter?.canSearch);
+          case 'web_extract': return options.routerTools === researchRouter && Boolean(researchRouter?.canFetch);
+          case 'image_generate': return options.routerTools === researchRouter && Boolean(researchRouter?.canGenerate);
+          default: return true;
+        }
+      },
+    } : undefined);
     const external = skills?.external;
+    if (external) {
+      let active = true;
+      skillAllowed = () => (active &&= external.isActive());
+    }
     if (skills) registry.register(skills.tool);
     const loadedSkill = skills?.loadFor(text);
-    const canContinue = () => channelAllowed() && (external?.isActive() ?? true);
-    const researchToolNames = research?.candidates.map(tool => tool.definition.function.name).filter(name => registry.get(name));
+    const canContinue = turn.isAllowed;
+    const researchToolNames = research?.candidates.map(tool => tool.definition.function.name)
+      .filter(name => registry.get(name) && (!external || external.allowsTool(name)));
+    const promptRoute = route && external ? {
+      ...route, canSearchHistory: external.allowsTool('search_history') || external.allowsTool('search_recent_messages'),
+    } : route;
     const messages = buildChatPrompt(message, alyaId, soul, history, imagesByMessage, preparedImages, canInspectImages,
-      !external && canReadArchive() && recalled ? recalled : undefined, Boolean(memory), Boolean(explicit), route,
+      !external && canReadArchive() && recalled ? recalled : undefined, Boolean(memory),
+      Boolean(explicit && (!external || external.allowsTool('remember'))), promptRoute,
       heartbeatTool ? heartbeatAction : undefined, researchToolNames,
       skills && { index: skills.index, loadedSkill, externalAlias: external?.alias }, replyChain.map(entry => entry.id));
     const useVision = Boolean(preparedImages?.primaryUrl);
@@ -224,7 +248,8 @@ export function createChatResponder(options: ChatResponseOptions) {
         if (event.toolName === 'remember' && event.status === 'error' && event.code === 'execution_unknown') {
           rememberInterrupted = true;
         }
-        options.trace?.record(scope, event);
+        options.trace?.record(scope, external && event.toolName === 'skill_view'
+          ? { ...event, skillDigest: external.digest } : event);
       },
     });
     if (!canContinue()) return;
@@ -238,7 +263,7 @@ export function createChatResponder(options: ChatResponseOptions) {
       if (content) content = research.renderAnswer(content);
       sources = research.citations();
     }
-    if (explicit && (result?.status === 'ok' || result?.status === 'clarified') && (!external || attempt)) {
+    if (explicit && (result?.status === 'ok' || result?.status === 'clarified')) {
       if (!attempt && !external) {
         await remember().catch(error => console.warn('Lỗi ghi ký ức:', errorSummary(error)));
         if (saved && result.status === 'ok') content = 'Ừ, tớ nhớ rồi.';
@@ -250,13 +275,13 @@ export function createChatResponder(options: ChatResponseOptions) {
         content = result.status === 'clarified' && content ? `${content}\n\n${notice}` : notice;
       }
     }
-    if (external && result?.status === 'ok' && !research?.question() && !external.canAnswer()) {
+    if (external && (result?.status === 'ok' || generated) && !research?.question() && !external.canAnswer()) {
       content = 'Tớ chưa mở được skill hoặc chưa xác minh được kết quả công cụ cho yêu cầu này.';
       generated = undefined;
       sources = [];
     }
     if (guard && content) {
-      const outcome = await guard.screen(content, 'reply', { ...turn, isAllowed: canContinue });
+      const outcome = await guard.screen(content, 'reply', turn);
       if (!canContinue()) return;
       if (outcome === 'blocked') return refuse('reply');
       if (outcome === 'limit') return send(limitReply, false);

@@ -71,6 +71,7 @@ function createExternalTurnSkill(input: {
   const { config, scope, text, toolAvailable } = input;
   const normalized = requestText(text);
   const explicit = explicitSkill.exec(normalized);
+  if (explicit && /^[^`\s:,.!?]/u.test(normalized.slice(explicit[0].length))) return;
   const intent = explicit ? normalized.slice(explicit[0].length).replace(/^[`\s:,.]+/u, '') : normalized;
   const skill = selectExternalSkill(config, scope, intent, explicit?.[1]?.toLowerCase(), toolAvailable);
   if (!skill) return;
@@ -109,7 +110,9 @@ function createExternalTurnSkill(input: {
     }),
     external: {
       alias: skill.alias,
+      digest: skill.rawManifestSha256,
       isActive: skill.isActive,
+      allowsTool: (name: string) => skill.allowedTools.has(name),
       isToolAllowed: (name: string) => name === 'skill_view' || (opened() && skill.allowedTools.has(name) && toolAvailable(name)),
       format,
       onDispatch(event: ToolDispatchEvent) {
