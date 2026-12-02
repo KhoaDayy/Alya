@@ -4,8 +4,13 @@ import { sourceLink, sourceListIntro } from './reply-presentation.js';
 
 type Evidence = WebSource & { source_id: string };
 
+export const webUrlToken = String.raw`https?:\/\/(?:[^\s<>"\x60()\[\]]|\([^\s<>"\x60()]*\)|\[[^\s<>"\x60\[\]]*\])+`;
+const markdownLink = new RegExp(String.raw`\[([^\]\n]+)\]\(<?(${webUrlToken})>?\)`, 'gi');
+const bareUrl = new RegExp(`<?(${webUrlToken})>?`, 'gi');
+
 export function createResearchEvidence() {
   const sources = new Map<string, Evidence>();
+  const searchUrls = new Set<string>();
   let citedSources: WebSource[] = [];
   let webAttempted = false;
 
@@ -18,7 +23,11 @@ export function createResearchEvidence() {
 
   return {
     add,
-    has: (url: string) => sources.has(url),
+    addSearchHit<T extends WebSource>(source: T) {
+      searchUrls.add(source.url);
+      return add(source);
+    },
+    hasSearchUrl: (url: string) => searchUrls.has(url),
     markAttempted: () => { webAttempted = true; },
     citations: () => citedSources,
     renderAnswer(content: string): string {
@@ -30,8 +39,11 @@ export function createResearchEvidence() {
         return source ? `[${source.source_id}]` : '';
       };
       const text = content
-        .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/gi, (_, label: string, url: string) => markerForUrl(url) || label)
-        .replace(/<?https?:\/\/[^\s<>\])]+>?/gi, url => markerForUrl(url.replace(/^<|>$/g, '')));
+        .replace(markdownLink, (_, label: string, url: string) => markerForUrl(url) || label)
+        .replace(bareUrl, (_, url: string) => {
+          const address = url.replace(/[.,;!?]+$/, '');
+          return markerForUrl(url) || markerForUrl(address) + url.slice(address.length);
+        });
       const used = new Map<string, Evidence>();
       const rendered = text.replace(/\[(S\d+)\]/gi, (_, id: string) => {
         const source = byId.get(id.toUpperCase());

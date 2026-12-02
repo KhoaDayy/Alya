@@ -154,7 +154,7 @@ test('weather uses wttr.in and falls back to a localized three-day Open-Meteo fo
       },
     });
   };
-  const forecast = await lookupWeather('Hà Nội', send);
+  const { data: forecast } = await lookupWeather('Hà Nội', send);
   assert.deepEqual(requests.map(url => url.hostname), ['wttr.in', 'geocoding-api.open-meteo.com', 'api.open-meteo.com']);
   assert.equal(requests[0].searchParams.get('format'), 'j1');
   assert.equal(requests[1].searchParams.get('name'), 'Hà Nội');
@@ -163,7 +163,10 @@ test('weather uses wttr.in and falls back to a localized three-day Open-Meteo fo
   assert.equal(forecast.location, 'Hà Nội, Việt Nam');
   assert.deepEqual(forecast.days[1], { date: '2026-12-03', lowC: 23, highC: 27, maxPrecipitationProbabilityPct: 30 });
 
-  const primary = await lookupWeather('Hà Nội', async url => {
+  const { data: primary } = await lookupWeather('Hà Nội', async url => {
+    if (url.hostname === 'geocoding-api.open-meteo.com') {
+      return Response.json({ results: [{ name: 'Hà Nội', country: 'Việt Nam', latitude: 21, longitude: 105 }] });
+    }
     assert.equal(url.hostname, 'wttr.in');
     return Response.json({
       nearest_area: [{ areaName: [{ value: 'Hanoi' }], region: [{ value: 'Hanoi' }], country: [{ value: 'Vietnam' }] }],

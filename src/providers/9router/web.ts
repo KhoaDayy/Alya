@@ -3,8 +3,10 @@ import { z } from 'zod';
 import { picosPerUsd } from '../../budget/pricing.js';
 import { toolRate } from '../../budget/tool-pricing.js';
 import type { RouterToolRequest, ToolScope } from './tool-request.js';
+import { missingResearchData } from '../research-http.js';
 
 export type WebSource = { url: string; title: string };
+type SearchHit = WebSource & { snippet?: string; publishedAt?: string };
 
 const webResponse = z.object({ provider: z.string(), usage: z.unknown().optional() });
 const searchHits = z.object({ results: z.array(z.unknown()) });
@@ -55,17 +57,28 @@ export function createRouterWebEndpoints(config: { searchModel?: string; fetchMo
       }, data => {
         const cost = webCost(data, 'search', config.searchModel);
         const parsed = searchHits.safeParse(data);
-        const value = parsed.success ? parsed.data.results.slice(0, 5).flatMap(item => {
+        if (!parsed.success) return { cost };
+        const results: SearchHit[] = [];
+        const seen = new Set<string>();
+        let missing = false;
+        for (const item of parsed.data.results.slice(0, 5)) {
           const row = hit.safeParse(item);
-          if (!row.success) return [];
-          const url = publicWebUrl(row.data.url);
-          if (!url) return [];
-          return [{
-            url, title: row.data.title?.slice(0, 180) || new URL(url).hostname,
+          const url = row.success ? publicWebUrl(row.data.url) : undefined;
+          if (!url || !row.success) {
+            missing = true;
+            continue;
+          }
+          if (seen.has(url)) continue;
+          seen.add(url);
+          results.push({
+            url, title: row.data.title?.trim().slice(0, 180) || new URL(url).hostname,
             snippet: row.data.snippet?.slice(0, 550), publishedAt: row.data.published_at?.slice(0, 64),
-          }];
-        }) : undefined;
-        return { cost, value };
+          });
+        }
+        return {
+          cost, value: results.length || !missing ? results : undefined,
+          issues: missing ? [missingResearchData] : undefined,
+        };
       });
     },
     fetch(url: string, scope: ToolScope) {
