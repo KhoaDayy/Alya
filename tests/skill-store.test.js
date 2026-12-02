@@ -106,6 +106,29 @@ test('scanner blocks duplicate YAML, unsupported requirements and registry flags
   }
 });
 
+test('a registry warning invalidates earlier previews for the same pin across profiles', t => {
+  const { store } = fixture(t);
+  const cleanPackage = bundle();
+  const changedPackage = bundle({ text: clean + 'Revised text.' });
+  const otherProfile = { alias: 'other' };
+  assert.equal(prepare(store, 'install', cleanPackage).status, 'staged');
+  assert.equal(prepare(store, 'install', changedPackage, otherProfile).status, 'staged');
+
+  const flagged = bundle({ registryVerdict: 'suspicious' });
+  assert.equal(prepare(store, 'install', flagged).status, 'quarantined');
+  assert.throws(() => approve(store, 'install', cleanPackage), /quarantined/);
+  assert.throws(() => approve(store, 'install', changedPackage, otherProfile), /matching preview/);
+  assert.equal(store.readActive(id), undefined);
+});
+
+test('scanner counts a preserved BOM toward the entrypoint result budget', t => {
+  const { store } = fixture(t);
+  const available = 16 * 1024 - Buffer.byteLength(JSON.stringify({ content: clean.slice(1) }));
+  const preview = prepare(store, 'install', bundle({ text: clean + 'x'.repeat(available) }));
+  assert.equal(preview.status, 'quarantined');
+  assert.ok(preview.scan.findings.some(({ code }) => code === 'skill_too_large'));
+});
+
 test('declared capabilities must be explicitly approved and tools outside Alya stay blocked', t => {
   const { store } = fixture(t);
   const body = clean.replace('description: Fixture', 'description: Fixture\r\nrequires_tools: [web_fetch]');
@@ -114,6 +137,7 @@ test('declared capabilities must be explicitly approved and tools outside Alya s
   const profile = { allowedCapabilities: ['web_extract'] };
   assert.deepEqual(prepare(store, 'install', pkg, profile).scan.requiredCapabilities, ['web_extract']);
   approve(store, 'install', pkg, profile);
+  assert.deepEqual(store.list().map(({ requiredCapabilities }) => requiredCapabilities), [['web_extract']]);
   const write = bundle({ version: '2.0.0', text: body.replace('web_fetch', 'terminal') });
   assert.equal(prepare(store, 'update', write, profile).status, 'quarantined');
 });
@@ -127,6 +151,7 @@ test('two concurrent install or update processes can publish only one preview fr
     const codes = await Promise.all(pkgs.map(pkg => activateChild(path, operation, pkg)));
     assert.deepEqual(codes.sort(), [0, 2]);
     assert.ok(candidates.includes(store.readActive(id).lock.resolvedVersion));
+    assert.deepEqual(store.list().map(item => item.status), ['active']);
   }
 });
 

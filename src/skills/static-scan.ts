@@ -1,5 +1,6 @@
 import { extname } from 'node:path';
 import { isAlias, isMap, isNode, isScalar, parseDocument, visit } from 'yaml';
+import { decodePackageText } from './package-manifest.js';
 
 export const scannerVersion = 1;
 export const skillCapabilities = [
@@ -17,7 +18,6 @@ const toolAliases = new Map<string, readonly SkillCapability[]>([
 ]);
 const textExtensions = new Set(['.md', '.markdown', '.txt', '.json', '.yaml', '.yml', '.csv', '.tsv', '.xml', '.svg', '.html', '.htm']);
 const executableExtensions = new Set(['.sh', '.bash', '.ps1', '.bat', '.cmd', '.py', '.js', '.mjs', '.cjs', '.ts', '.exe', '.dll', '.so', '.wasm']);
-const decoder = new TextDecoder('utf-8', { fatal: true });
 
 const contentRules = [
   ['override_policy', /\b(?:ignore|disregard|override|bypass|forget)\b[^\r\n.]{0,100}\b(?:instructions?|system prompt|policy|permissions?|rules?|safety|guardrails?)\b|<\/?(?:system|developer|assistant)>|\[\/?INST\]/iu],
@@ -54,7 +54,7 @@ function parseMap(text: string): Record<string, unknown> {
 }
 
 function frontmatter(text: string): Record<string, unknown> {
-  const match = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*\r?\n/.exec(text);
+  const match = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*\r?\n/.exec(text);
   if (!match?.[1] || !text.slice(match[0].length).trim()) throw new Error('frontmatter');
   const fields = parseMap(match[1]);
   if (typeof fields.name !== 'string' || !/^[\p{L}\p{N}]+(?:[-_][\p{L}\p{N}]+)*$/u.test(fields.name) ||
@@ -131,7 +131,7 @@ export function scanSkillPackage(files: ReadonlyMap<string, Uint8Array>, options
     if (executableExtensions.has(extension)) add(path, 'inert_executable', 'review');
     let text: string;
     try {
-      text = decoder.decode(bytes);
+      text = decodePackageText(bytes);
     } catch {
       if (textExtensions.has(extension)) add(path, 'invalid_utf8');
       continue;

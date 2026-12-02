@@ -154,6 +154,8 @@ Mức giữ dựa trên giá và giới hạn token của DeepInfra Hy4-flash. N
 
 Sau `npm run build`, chạy `npm run skills -- --help` từ shell của tài khoản vận hành. `ALYA_SKILLS_STORE` chỉ định đường dẫn tới kho SQLite riêng, mặc định là `data/skills-store.sqlite`. Cấp quyền ghi thư mục kho và cơ sở dữ liệu cho tài khoản vận hành. Tiến trình đọc kho chỉ cần quyền đọc. CLI chạy độc lập với tiến trình Discord.
 
+Để tải gói từ nguồn, bản build cần adapter tại `dist/skills/sources/index.js`. Lệnh kích hoạt dùng lại bytes đã lưu trong staging.
+
 ```powershell
 npm run skills -- install clawhub:tobeyrebecca/toby-translate --version 1.0.0
 npm run skills -- install clawhub:tobeyrebecca/toby-translate --version 1.0.0 --activate --expect-sha256 '<sha256-đã-xem>'

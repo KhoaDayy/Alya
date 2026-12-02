@@ -21,7 +21,7 @@ function bundle({ version = '1.0.0', source = 'clawhub', canonicalId = id, commi
   return { manifest, files };
 }
 
-function fixture(t, fetchPackage = async request => bundle({ version: request.version })) {
+function fixture(t, resolveSkillPackage = async request => bundle({ version: request.version })) {
   const directory = mkdtempSync(join(tmpdir(), 'alya-operator-cli-'));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const storePath = join(directory, 'skills.sqlite');
@@ -30,7 +30,7 @@ function fixture(t, fetchPackage = async request => bundle({ version: request.ve
     let stdout = '';
     let stderr = '';
     const code = await runSkillsCli(args, { storePath, stdout: line => { stdout += line; }, stderr: line => { stderr += line; },
-      fetchPackage: async request => { requests.push(request); return fetchPackage(request); } });
+      resolveSkillPackage: async request => { requests.push(request); return resolveSkillPackage(request); } });
     return { code, stdout, stderr, json: () => JSON.parse(stdout) };
   }
   return { run, requests, directory, storePath };
@@ -45,6 +45,36 @@ test('help at the actual operator entry point does not open the bot or create a 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /npm run skills/);
   assert.equal(existsSync(storePath), false);
+});
+
+test('the operator entry point resolves a pinned package through the P1 adapter contract', t => {
+  const { storePath } = fixture(t);
+  const cli = new URL('../dist/skills/cli.js', import.meta.url);
+  const adapterEntry = new URL('./sources/index.js', cli).href;
+  const { manifest } = bundle();
+  const moduleUrl = source => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
+  const adapter = moduleUrl(`
+    export async function resolveSkillPackage(request) {
+      if (JSON.stringify(request) !== ${JSON.stringify(JSON.stringify({ id, version: '1.0.0' }))}) {
+        throw new Error('Unexpected adapter request');
+      }
+      return { manifest: ${JSON.stringify(manifest)}, files: [{ path: 'SKILL.md', bytes: Buffer.from(${JSON.stringify(entrypoint)}) }] };
+    }
+  `);
+  const loader = moduleUrl(`
+    export function resolve(specifier, context, nextResolve) {
+      if (specifier === ${JSON.stringify(adapterEntry)}) return { url: ${JSON.stringify(adapter)}, shortCircuit: true };
+      return nextResolve(specifier, context);
+    }
+  `);
+  const preload = moduleUrl(`import { register } from 'node:module'; register(${JSON.stringify(loader)});`);
+  const result = spawnSync(process.execPath, ['--import', preload, fileURLToPath(cli), 'install', id, '--version', '1.0.0'], {
+    encoding: 'utf8', env: { ...process.env, ALYA_SKILLS_STORE: storePath },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const preview = JSON.parse(result.stdout);
+  assert.equal(preview.status, 'staged');
+  assert.equal(preview.sha256, manifest.rawManifestSha256);
 });
 
 test('empty list is read-only and malformed argument combinations are rejected before fetching', async t => {
@@ -74,8 +104,8 @@ test('install previews the pin once, then activates the staged digest without fe
   const result = await run(...args, '--activate', '--expect-sha256', preview.json().sha256);
   assert.equal(result.code, 0, result.stderr);
   assert.equal(result.json().status, 'active');
-  assert.deepEqual(requests, [{ source: 'clawhub', id, version: '1.0.0' }]);
-  assert.deepEqual((await run('list', '--json')).json(), [result.json()]);
+  assert.deepEqual(requests, [{ id, version: '1.0.0' }]);
+  assert.deepEqual((await run('list', '--json')).json(), [{ ...result.json(), requiredCapabilities: [] }]);
 });
 
 test('Git sources require the same full commit in the request and the returned manifest', async t => {
@@ -86,7 +116,7 @@ test('Git sources require the same full commit in the request and the returned m
   const clean = await run('install', canonicalId, '--commit', commit);
   assert.equal(clean.code, 0, clean.stderr);
   assert.equal(clean.json().commit, commit);
-  assert.deepEqual(requests[1], { source: 'hermes', id: canonicalId, commit });
+  assert.deepEqual(requests[1], { id: canonicalId, commit });
 });
 
 test('operator profile and pinned updates support preview, rollback and revocation', async t => {

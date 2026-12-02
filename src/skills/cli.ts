@@ -29,17 +29,32 @@ Sources: clawhub:<owner>/<slug>, skills-sh:<owner>/<repo>/<slug>, hermes:[option
 Store: ALYA_SKILLS_STORE (default data/skills-store.sqlite)
 `;
 
-export type SkillSourceRequest =
-  | { source: 'clawhub'; id: string; version: string }
-  | { source: 'skills-sh' | 'hermes'; id: string; commit: string };
+type SkillSourceRequest = { id: string } & (
+  { version: string; commit?: never } | { version?: never; commit: string }
+);
+type SkillPackageResolver = (request: SkillSourceRequest) => Promise<SkillPackage>;
 type CliDependencies = {
-  fetchPackage: (request: SkillSourceRequest) => Promise<SkillPackage>;
+  resolveSkillPackage?: SkillPackageResolver;
   storePath?: string;
   stdout?: (text: string) => void;
   stderr?: (text: string) => void;
 };
 
 class UsageError extends Error {}
+
+async function loadSourceResolver(): Promise<SkillPackageResolver> {
+  const entry = new URL('./sources/index.js', import.meta.url);
+  try {
+    const adapter: { resolveSkillPackage: SkillPackageResolver } = await import(entry.href);
+    return adapter.resolveSkillPackage;
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'ERR_MODULE_NOT_FOUND' &&
+        'url' in error && error.url === entry.href) {
+      throw new SkillStoreError('Skill source adapters are unavailable in this build.');
+    }
+    throw error;
+  }
+}
 
 function parseCommand(args: readonly string[]) {
   try {
@@ -96,7 +111,7 @@ function safeJson(value: unknown, indent?: number): string {
   });
 }
 
-export async function runSkillsCli(args: readonly string[], dependencies: CliDependencies): Promise<number> {
+export async function runSkillsCli(args: readonly string[], dependencies: CliDependencies = {}): Promise<number> {
   const out = dependencies.stdout ?? (line => process.stdout.write(line));
   const err = dependencies.stderr ?? (line => process.stderr.write(line));
   const path = dependencies.storePath ?? skillStorePath();
@@ -115,7 +130,9 @@ export async function runSkillsCli(args: readonly string[], dependencies: CliDep
         positionals.length !== (command === 'list' ? 1 : 2)) throw new UsageError('Invalid command arguments. Use --help for usage.');
     if (command === 'list') {
       if (storeExists(path)) store = openSkillStore(path, { readonly: true });
-      const items = (store?.list() ?? []).map(({ lock, status }) => summary(lock, status));
+      const items = (store?.list() ?? []).map(({ lock, status, requiredCapabilities }) => ({
+        ...summary(lock, status), requiredCapabilities,
+      }));
       out(values.json ? `${safeJson(items)}\n` : items.length ? `${items.map(item => safeJson(item)).join('\n')}\n` : 'No skill generations.\n');
       return 0;
     }
@@ -137,34 +154,36 @@ export async function runSkillsCli(args: readonly string[], dependencies: CliDep
       if (!values.version || !isPackageVersion(values.version) || values.commit !== undefined) {
         throw new UsageError('ClawHub requires --version with an exact semver.');
       }
-      request = { source, id: id!, version: values.version };
+      request = { id: id!, version: values.version };
     } else {
       if (!values.commit || !sha1.test(values.commit) || values.version !== undefined) {
         throw new UsageError('Git sources require --commit with a full lowercase commit SHA.');
       }
-      request = { source, id: id!, commit: values.commit };
+      request = { id: id!, commit: values.commit };
     }
     if (Boolean(values.activate) !== Boolean(expected)) throw new UsageError('--activate and --expect-sha256 must be supplied together.');
     const profile = readProfile(values.profile);
-    store = openSkillStore(path);
     const operation = command as 'install' | 'update';
-    const pin = request.source === 'clawhub' ? request.version : request.commit;
+    const pin = request.version ?? request.commit;
     if (expected) {
+      store = openSkillStore(path);
       const lock = store.activate(operation, request.id, pin, expected, profile);
       out(`${safeJson(summary(lock, 'active'))}\n`);
       return 0;
     }
 
+    const resolvePackage = dependencies.resolveSkillPackage ?? await loadSourceResolver();
+    store = openSkillStore(path);
     const change = store.beginChange(operation, request.id);
     let pkg: SkillPackage;
     try {
-      pkg = await dependencies.fetchPackage(request);
+      pkg = await resolvePackage(request);
     } catch {
       throw new SkillStoreError('Could not fetch or verify the pinned skill from its source.');
     }
     const manifest = pkg.manifest;
     if (manifest.source !== source || manifest.canonicalId !== request.id ||
-        (request.source === 'clawhub' ? manifest.resolvedVersion : manifest.commit) !== pin) {
+        (source === 'clawhub' ? manifest.resolvedVersion : manifest.commit) !== pin) {
       throw new SkillStoreError('Resolved skill source or pin does not match the request.');
     }
     const { lock, scan, changes, status } = store.stage(change, pkg, profile);
@@ -181,7 +200,5 @@ export async function runSkillsCli(args: readonly string[], dependencies: CliDep
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  process.exitCode = await runSkillsCli(process.argv.slice(2), {
-    async fetchPackage() { throw new Error('Skill source adapters unavailable'); },
-  });
+  process.exitCode = await runSkillsCli(process.argv.slice(2));
 }

@@ -24,7 +24,11 @@ type Revision = { key: string; digest: string; lock: string; scan: string };
 type Audit = { seq: number; id: string; at: string; action: string; key: string; revokedDigest: string | null; checksum: string };
 type FileRow = { path: string; bytes: Buffer };
 type VerifiedSkill = { lock: SkillGenerationLock; files: ReadonlyMap<string, Buffer> };
-type SkillStatus = { lock: SkillGenerationLock; status: 'active' | 'staged' | 'quarantined' | 'removed' | 'revoked' };
+type SkillStatus = {
+  lock: SkillGenerationLock;
+  requiredCapabilities: readonly string[];
+  status: 'active' | 'staged' | 'quarantined' | 'removed' | 'revoked';
+};
 
 const revisionPolicy = skillProfileSchema.required().extend({
   scannerVersion: z.string().regex(/^alya-static-v[1-9]\d*$/),
@@ -91,7 +95,7 @@ function verifyAudit(entry: Audit): Audit {
   return entry;
 }
 
-function decodeRevision(row: Revision): { lock: SkillGenerationLock; manifest: PackageManifest } {
+function decodeRevision(row: Revision) {
   try {
     if (revisionKey(row.lock, row.scan) !== row.key) throw new Error('checksum');
     const { alias, category, scannerVersion, verdict, allowedCapabilities, intentProfile, ...fields } = JSON.parse(row.lock);
@@ -99,17 +103,18 @@ function decodeRevision(row: Revision): { lock: SkillGenerationLock; manifest: P
     const policy = revisionPolicy.parse({ alias, category, scannerVersion, verdict, allowedCapabilities, intentProfile });
     const scan = scanSchema.parse(JSON.parse(row.scan));
     if (manifest.rawManifestSha256 !== row.digest || (verdict === 'clean') !== (scan.verdict === 'passed')) throw new Error('lock');
-    return { manifest, lock: { ...manifest, ...policy } };
+    return { manifest, lock: { ...manifest, ...policy }, scan };
   } catch {
     throw new SkillStoreError('Stored skill lock checksum or format is invalid.');
   }
 }
 
 export function openSkillStore(path: string, options: { readonly?: boolean } = {}) {
-  if (!options.readonly) mkdirSync(dirname(path), { recursive: true, mode: 0o750 });
-  const db = new Database(path, { readonly: options.readonly, fileMustExist: options.readonly, timeout: 5000 });
+  const readOnly = options.readonly ?? false;
+  if (!readOnly) mkdirSync(dirname(path), { recursive: true, mode: 0o750 });
+  const db = new Database(path, { readonly: readOnly, fileMustExist: readOnly, timeout: 5000 });
   try {
-    if (!options.readonly) {
+    if (!readOnly) {
       db.pragma('foreign_keys = ON');
       db.pragma('synchronous = FULL');
       db.transaction(() => db.exec(schema)).immediate();
@@ -173,8 +178,7 @@ export function openSkillStore(path: string, options: { readonly?: boolean } = {
       return new Map(rows.map(({ path, bytes }) => [path, bytes]));
     }
 
-    function readGeneration(id: string, key: string): VerifiedSkill {
-      const { lock, manifest } = getCheckedRevision(id, key);
+    function verifyGeneration({ lock, manifest }: ReturnType<typeof getCheckedRevision>): VerifiedSkill {
       if (lock.verdict !== 'clean' || lock.scannerVersion !== currentScanner || isRevoked(lock.rawManifestSha256)) {
         throw new SkillStoreError('Stored skill generation is quarantined, revoked, or needs a new scan.');
       }
@@ -196,8 +200,9 @@ export function openSkillStore(path: string, options: { readonly?: boolean } = {
     const readActive = db.transaction((id: string): VerifiedSkill | undefined => {
       const current = headFor(id);
       if (!current || current.action === 'remove' || current.action === 'revoke') return;
-      if (isRevoked(getCheckedRevision(id, current.key).lock.rawManifestSha256)) return;
-      return readGeneration(id, current.key);
+      const revision = getCheckedRevision(id, current.key);
+      if (isRevoked(revision.lock.rawManifestSha256)) return;
+      return verifyGeneration(revision);
     });
 
     const reader = {
@@ -207,7 +212,11 @@ export function openSkillStore(path: string, options: { readonly?: boolean } = {
       close: () => db.close(),
     };
 
-    if (options.readonly) db.pragma('query_only = ON');
+    if (readOnly) db.pragma('query_only = ON');
+
+    function clearStages(id: string) {
+      db.prepare('DELETE FROM stages WHERE id = ?').run(id);
+    }
 
     function audit(id: string, action: string, key: string, revokedDigest: string | null = null) {
       const at = new Date().toISOString();
@@ -247,6 +256,10 @@ export function openSkillStore(path: string, options: { readonly?: boolean } = {
       const scanText = JSON.stringify(scan);
       const key = revisionKey(lockText, scanText);
       const policyKey = profileKey(policy);
+      // A new registry warning invalidates any outstanding review of this source pin.
+      if (scan.findings.some(finding => finding.code === 'registry_flag')) {
+        db.prepare('DELETE FROM stages WHERE id = ? AND pin = ?').run(change.id, pin);
+      }
       const previous = getStage.get(change.id, pin, digest, policyKey);
       if (previous && previous.revision !== key) {
         throw new SkillStoreError('A conflicting review exists for this pin and digest.');
@@ -278,13 +291,13 @@ export function openSkillStore(path: string, options: { readonly?: boolean } = {
       const entry = getStage.get(id, pin, digestSchema.parse(digest), policyKey);
       if (!entry || entry.operation !== operation) throw new SkillStoreError('Expected digest has no matching preview.');
       checkBase({ operation, id, base: entry.base });
-      const { lock } = readGeneration(id, entry.revision);
+      const { lock } = verifyGeneration(getCheckedRevision(id, entry.revision));
       if (lock.rawManifestSha256 !== digest || manifestPin(lock) !== pin) throw new SkillStoreError('Staged skill pointer is invalid.');
       if (profileKey(skillProfileSchema.parse({ alias: lock.alias, category: lock.category, intentProfile: lock.intentProfile,
         allowedCapabilities: lock.allowedCapabilities })) !== policyKey) throw new SkillStoreError('Staged skill profile is invalid.');
       checkAlias(lock);
       audit(id, operation, entry.revision);
-      db.prepare('DELETE FROM stages WHERE id = ? AND pin = ? AND digest = ? AND profile = ?').run(id, pin, digest, policyKey);
+      clearStages(id);
       return lock;
     });
 
@@ -295,6 +308,7 @@ export function openSkillStore(path: string, options: { readonly?: boolean } = {
       }
       const { lock } = getCheckedRevision(id, head.key);
       audit(id, revoke ? 'revoke' : 'remove', head.key, revoke ? lock.rawManifestSha256 : null);
+      clearStages(id);
       return lock;
     });
 
@@ -303,27 +317,29 @@ export function openSkillStore(path: string, options: { readonly?: boolean } = {
       const previous = head && latestRollback.get(id, head.seq, digestSchema.parse(digest));
       if (!previous || previous.key === head?.key) throw new SkillStoreError('Expected digest has no previous approved generation.');
       verifyAudit(previous);
-      const { lock } = readGeneration(id, previous.key);
+      const { lock } = verifyGeneration(getCheckedRevision(id, previous.key));
       if (lock.rawManifestSha256 !== digest) throw new SkillStoreError('Rollback digest does not match its lock.');
       checkAlias(lock);
       audit(id, 'rollback', previous.key);
+      clearStages(id);
       return lock;
     });
 
     const list = db.transaction((): SkillStatus[] => {
       const heads = getHeads.all().map((entry): SkillStatus => {
         const { id, action, key } = verifyAudit(entry);
-        const { lock } = getCheckedRevision(id, key);
-        if (isRevoked(lock.rawManifestSha256)) return { lock, status: 'revoked' };
-        if (action === 'remove' || action === 'revoke') return { lock, status: 'removed' };
-        readGeneration(id, key);
-        return { lock, status: 'active' };
+        const revision = getCheckedRevision(id, key);
+        const metadata = { lock: revision.lock, requiredCapabilities: revision.scan.requiredCapabilities };
+        if (isRevoked(revision.lock.rawManifestSha256)) return { ...metadata, status: 'revoked' };
+        if (action === 'remove' || action === 'revoke') return { ...metadata, status: 'removed' };
+        verifyGeneration(revision);
+        return { ...metadata, status: 'active' };
       });
       const stages = getStages.all().map(({ id, digest, revision }): SkillStatus => {
-        const { lock } = getCheckedRevision(id, revision);
+        const { lock, scan } = getCheckedRevision(id, revision);
         if (lock.rawManifestSha256 !== digest) throw new SkillStoreError('Stored preview digest does not match its lock.');
         const status = isRevoked(digest) ? 'revoked' : lock.verdict === 'clean' ? 'staged' : 'quarantined';
-        return { lock, status };
+        return { lock, status, requiredCapabilities: scan.requiredCapabilities };
       });
       return [...heads, ...stages];
     });
