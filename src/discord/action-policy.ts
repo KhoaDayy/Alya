@@ -4,7 +4,7 @@ import type { Client, RESTGetAPIChannelMessageResult, RESTGetAPIChannelResult, R
 import type { DiscordActionRule } from '../config.js';
 import type { DiscordAction } from '../tools/contracts.js';
 import { resolveDiscordActionTarget } from './action-targets.js';
-import type { DiscordActionContext, DiscordActionRequest, DiscordActionTarget } from './action-targets.js';
+import type { DiscordActionConfirmationBinding, DiscordActionContext, DiscordActionRequest, DiscordActionTarget } from './action-targets.js';
 
 const { ViewChannel, ReadMessageHistory, PinMessages, ManageThreads, UseApplicationCommands, Administrator } = PermissionFlagsBits;
 const pinPermissions = ViewChannel | ReadMessageHistory | PinMessages;
@@ -175,9 +175,27 @@ export function createDiscordActionPolicy({ reader, allowedGuildIds, actionRules
   ): Promise<DiscordActionDecision> {
     const target = resolveDiscordActionTarget(context, request);
     if (!context || !target) return deny('invalid_context_or_target');
-    const { guildId, channelId, actorId, source } = context;
-    const { action } = request;
-    const audience = source === 'message' ? 'channel' : 'requester';
+    return authorizeTarget(context, request.action, target, context.source === 'message' ? 'channel' : 'requester', isActive);
+  }
+
+  // Recovery can read the stored target under current permissions without recreating a write-capable context.
+  async function observeMessageState(
+    binding: Pick<DiscordActionConfirmationBinding, 'actorId' | 'guildId' | 'channelId' | 'messageId' | 'action'>,
+    isActive: () => boolean = () => true,
+  ): Promise<boolean | undefined> {
+    const { guildId, channelId, messageId, action } = binding;
+    if (action !== 'discord_pin_message' && action !== 'discord_unpin_message') return;
+    const result = await authorizeTarget(binding, action, { kind: 'message', guildId, channelId, messageId }, 'requester', isActive);
+    if (result.status === 'allowed' && result.target.kind === 'message' && isActive()) return result.target.pinned;
+  }
+
+  async function authorizeTarget(
+    { guildId, channelId, actorId }: Pick<DiscordActionContext, 'guildId' | 'channelId' | 'actorId'>,
+    action: DiscordAction,
+    target: DiscordActionTarget,
+    audience: 'channel' | 'requester',
+    isActive: () => boolean,
+  ): Promise<DiscordActionDecision> {
     const rule = actionPolicy[action];
     if (rule.target !== target.kind || (rule.risk === 'confirmed_write' && audience !== 'requester')) {
       return deny('invalid_context_or_target');
@@ -221,7 +239,7 @@ export function createDiscordActionPolicy({ reader, allowedGuildIds, actionRules
       const botPermissions = channelPermissions(guild, bot, permissionChannel);
       if (!requesterPermissions || !botPermissions) return deny('unverified_discord_data');
       const required = rule.permissions;
-      if (!requesterPermissions.has(required | (source === 'message' ? 0n : UseApplicationCommands))) {
+      if (!requesterPermissions.has(required | (audience === 'channel' ? 0n : UseApplicationCommands))) {
         return deny('requester_permissions');
       }
       if (!botPermissions.has(required)) return deny('bot_permissions');
@@ -272,7 +290,7 @@ export function createDiscordActionPolicy({ reader, allowedGuildIds, actionRules
     }
   }
 
-  return { authorize };
+  return { authorize, observeMessageState };
 }
 
 export type DiscordActionPolicy = ReturnType<typeof createDiscordActionPolicy>;
