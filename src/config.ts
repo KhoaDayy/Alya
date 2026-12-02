@@ -40,7 +40,7 @@ const jevSchema = z.object({
 const toolSchema = z.object({
   AI_WEB_SEARCH_MODEL: z.enum(['', ...searchModels]).default(''),
   AI_WEB_FETCH_MODEL: z.enum(['', fetchModel]).default(''),
-  AI_IMAGE_MODEL: z.enum(['', imageModel]).default(''),
+  AI_IMAGE_MODEL: z.enum(['', imageModel]).default(imageModel),
 });
 
 export class ConfigurationError extends Error {}

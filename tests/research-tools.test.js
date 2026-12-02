@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { MessageFlags } from 'discord.js';
+import sharp from 'sharp';
 import { createUsageLedger } from '../dist/budget/ledger.js';
 import { picosPerUsd } from '../dist/budget/pricing.js';
 import { imageModel } from '../dist/budget/tool-pricing.js';
@@ -18,7 +19,7 @@ const config = { baseURL: 'http://127.0.0.1:20128/v1', apiKey: 'test-key', searc
 const route = { needsWeb: true, wantsImage: true, uncertain: false, canSearchHistory: false };
 const safeGuard = { screen: async () => 'safe', screenImagePrompt: async () => 'safe' };
 const vision = { enabled: true, prepare: async () => ({ images: [{ caption: 'Một ô màu.' }] }) };
-const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aLRwAAAAASUVORK5CYII=';
+const png = (await sharp({ create: { width: 1, height: 1, channels: 3, background: 'red' } }).png().toBuffer()).toString('base64');
 const lookup = (research, name) => createToolRegistry('discord', research.candidates).get(name);
 
 test('web tools use provider IDs, restrict extract to user/search URLs, and attach source citations', async t => {
