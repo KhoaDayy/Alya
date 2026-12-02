@@ -7,6 +7,8 @@ const retentionMs = 90 * 24 * 60 * 60_000;
 export type ChannelScope = { guildId: string; channelId: string };
 export type MemberScope = ChannelScope & { userId: string };
 export type ArchiveMessage = MemberScope & { messageId: string; createdAt: number; content: string };
+type HistoryCursor = Pick<ArchiveMessage, 'createdAt' | 'messageId'>;
+type HistoryScope = ChannelScope & { cutoff: number; before: number };
 export type Review = ChannelScope & { fromAt: number; lastAt: number };
 export type Purge = { kind: 'member' | 'channel' | 'message'; guildId: string; targetId: string };
 
@@ -18,6 +20,14 @@ const messages = `
   FROM message_archive a LEFT JOIN memory_members m USING (guild_id, user_id)
 `;
 const visible = 'COALESCE(m.disabled, 0) = 0';
+const readableHistory = `
+  a.guild_id = @guildId AND a.channel_id = @channelId
+  AND a.created_at >= @cutoff AND a.created_at < @before
+  AND ${visible} AND a.created_at > COALESCE(m.fresh_after, 0)
+  AND NOT EXISTS (SELECT 1 FROM memory_purges WHERE kind = 'channel' AND guild_id = @guildId AND target_id = @channelId)
+  AND NOT EXISTS (SELECT 1 FROM memory_purges WHERE kind = 'member' AND guild_id = a.guild_id AND target_id = a.user_id)
+  AND NOT EXISTS (SELECT 1 FROM memory_purges WHERE kind = 'message' AND guild_id = '' AND target_id = a.message_id)
+`;
 
 export function createArchive(db: Database.Database, now = Date.now) {
   const state = db.prepare<{ guildId: string; userId: string }, { disabled: number; freshAfter: number; notified: number }>(`
@@ -35,13 +45,29 @@ export function createArchive(db: Database.Database, now = Date.now) {
   const eraseChannel = db.prepare('DELETE FROM message_archive WHERE guild_id = ? AND channel_id = ?');
   const trim = db.prepare('DELETE FROM message_archive WHERE created_at <= ?');
   const lookup = db.prepare<[string], ArchiveMessage>(`${messages} WHERE a.message_id = ? AND ${visible}`);
-  const find = db.prepare<ChannelScope & { query: string; cutoff: number; before: number }, ArchiveMessage>(`
+  const find = db.prepare<HistoryScope & { query: string }, ArchiveMessage>(`
     ${messages}
     JOIN archive_search f ON f.rowid = a.rowid
-    WHERE archive_search MATCH @query AND a.guild_id = @guildId AND a.channel_id = @channelId
-      AND a.created_at >= @cutoff AND a.created_at < @before AND ${visible}
+    WHERE archive_search MATCH @query AND ${readableHistory}
     ORDER BY f.rank, a.created_at DESC LIMIT 5
   `);
+  const historyAnchor = db.prepare<HistoryScope & HistoryCursor, ArchiveMessage>(`
+    ${messages}
+    WHERE a.message_id = @messageId AND a.created_at = @createdAt AND ${readableHistory}
+  `);
+  const adjacent = (comparison: '<' | '>', order: 'ASC' | 'DESC') =>
+    db.prepare<HistoryScope & HistoryCursor, ArchiveMessage>(`
+      ${messages}
+      WHERE ${readableHistory} AND (a.created_at, a.message_id) ${comparison} (@createdAt, @messageId)
+      ORDER BY a.created_at ${order}, a.message_id ${order} LIMIT 3
+    `);
+  const preceding = adjacent('<', 'DESC');
+  const following = adjacent('>', 'ASC');
+  const readExcerpt = db.transaction((cursor: HistoryScope & HistoryCursor) => {
+    const anchor = historyAnchor.get(cursor);
+    if (!anchor) return;
+    return [...preceding.all(cursor).reverse(), anchor, ...following.all(cursor)];
+  });
   const readReview = db.prepare<Review, ArchiveMessage>(`
     ${messages}
     WHERE a.guild_id = @guildId AND a.channel_id = @channelId AND a.created_at BETWEEN @fromAt AND @lastAt
@@ -153,6 +179,14 @@ export function createArchive(db: Database.Database, now = Date.now) {
         ...scope, query: terms.map(term => `"${term}"`).join(' AND '),
         before: Math.min(before, range.until ?? before), cutoff: Math.max(now() - retentionMs + 1, range.since ?? 0),
       });
+    },
+    historyMessage(scope: ChannelScope, anchor: HistoryCursor, before: number) {
+      const { messageId, createdAt } = anchor;
+      return historyAnchor.get({ ...scope, messageId, createdAt, before, cutoff: now() - retentionMs + 1 });
+    },
+    excerpt(scope: ChannelScope, anchor: HistoryCursor, before: number) {
+      const { messageId, createdAt } = anchor;
+      return readExcerpt({ ...scope, messageId, createdAt, before, cutoff: now() - retentionMs + 1 });
     },
     recent(scope: ChannelScope, since: number, before: number) {
       return recent.all({ ...scope, since: Math.max(since, now() - retentionMs), before }).reverse();
