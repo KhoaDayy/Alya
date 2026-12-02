@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { resolve } from 'node:path';
 import { test } from 'node:test';
 import { z } from 'zod';
 import { createChatResponder } from '../dist/discord/chat-response.js';
 import { createTurnSkills } from '../dist/discord/turn-skills.js';
 import { runChatTurn } from '../dist/llm/agent-turn.js';
 import { skillIndexDescription } from '../dist/skills/catalog.js';
+import { openExternalSkills } from '../dist/skills/external-store.js';
 import { defineTool } from '../dist/tools/definition.js';
 import { createToolRegistry } from '../dist/tools/registry.js';
 
@@ -86,6 +88,56 @@ function chat(t, externalSkills, steps, extras = {}) {
     },
   };
 }
+
+test('the P2 reader opens readonly and rechecks the active lock, capability changes and revocation', async t => {
+  const { config, bytes } = fixture();
+  const [lock] = config.source.snapshot(scope);
+  const profile = config.profiles[0];
+  let active = { lock, files: bytes };
+  let revoked = false;
+  const openStore = t.mock.fn(() => ({
+    listActive: () => active ? [active] : [],
+    readActive(id) {
+      assert.equal(id, profile.canonicalId);
+      return active;
+    },
+    isRevoked(digest) {
+      assert.equal(digest, profile.rawManifestSha256);
+      return revoked;
+    },
+    close: t.mock.fn(),
+  }));
+  const path = 'fixtures/skills-store.sqlite';
+  const store = await openExternalSkills([profile], { path, openStore });
+  assert.deepEqual(openStore.mock.calls[0].arguments, [resolve(path), { readonly: true }]);
+  assert.deepEqual(store.source.snapshot(scope), [lock]);
+  assert.equal(store.source.isActive(scope, lock), true);
+  assert.deepEqual(store.source.readFile(scope, lock, 'SKILL.md'), Buffer.from(markdown));
+
+  active = { ...active, lock: { ...lock, allowedCapabilities: ['skill_view'] } };
+  assert.equal(store.source.isActive(scope, lock), false);
+  assert.equal(store.source.readFile(scope, lock, 'SKILL.md'), undefined);
+  active = { lock, files: bytes };
+  revoked = true;
+  assert.equal(store.source.isActive(scope, lock), false);
+  assert.equal(store.source.readFile(scope, lock, 'SKILL.md'), undefined);
+  store.close();
+  assert.equal(openStore.mock.calls[0].result.close.mock.callCount(), 1);
+});
+
+test('no approved profiles or a missing readonly store leave the bundled catalog usable', async t => {
+  const { config } = fixture();
+  const warn = t.mock.method(console, 'warn', () => {});
+  const openStore = t.mock.fn(() => { throw new Error('Unexpected private path'); });
+  assert.equal(await openExternalSkills([], { openStore }), undefined);
+  assert.equal(openStore.mock.callCount(), 0);
+  assert.equal(await openExternalSkills(config.profiles, { openStore }), undefined);
+  assert.equal(openStore.mock.callCount(), 1);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.doesNotMatch(JSON.stringify(warn.mock.calls[0].arguments), /Unexpected private path/);
+  const text = 'Dịch sang tiếng Việt đoạn này';
+  assert.equal(createTurnSkills(new Set(['web_extract'])).loadFor(text).name, 'dich');
+});
 
 test('Discord indexes only the scoped intent and delivers the uppercase ClawHub fixture once byte for byte', async t => {
   const { config, reads } = fixture({ policy: { matches: text => /^dịch sang/iu.test(text) } });
