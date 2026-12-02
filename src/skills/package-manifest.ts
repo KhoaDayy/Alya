@@ -18,7 +18,7 @@ const sha256Hex = z.string().regex(/^[a-f0-9]{64}$/);
 const commitHex = z.string().regex(/^[a-f0-9]{40}$/);
 const displayText = z.string().min(1).max(256).refine(value => !/[\p{Cc}\p{Cf}\p{Cs}]/u.test(value) && value.trim() === value);
 const semver = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][A-Za-z0-9-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][A-Za-z0-9-]*))*)?(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?$/;
-const repoName = /^[a-z\d][a-z\d-]{0,38}\/[a-z\d_][a-z\d_.-]{0,99}$/i;
+const repoName = /^[a-z\d][a-z\d-]{0,38}\/[a-z\d_.-]{1,100}$/i;
 const sourceFields = {
   source: z.enum(['clawhub', 'skills-sh', 'hermes']),
   canonicalId: z.string().max(256),
@@ -123,10 +123,12 @@ function checkProvenance(provenance: PackageProvenance): void {
   const { source, canonicalId, resolvedVersion, repo, commit, subdir, artifactSha256, registryVerdict } = provenance;
   const idPattern = {
     clawhub: /^clawhub:[a-z\d][a-z\d-]*\/[a-z\d][a-z\d-]*$/,
-    'skills-sh': /^skills-sh:[a-z\d][a-z\d-]*\/[a-z\d_][a-z\d_.-]*\/[a-z\d][a-z\d_-]*$/,
+    'skills-sh': /^skills-sh:[a-z\d][a-z\d-]*\/[a-z\d_.-]+\/[a-z\d][a-z\d_-]*$/,
     hermes: /^hermes:(?:optional\/)?[a-z\d][a-z\d_-]*\/[a-z\d][a-z\d_-]*$/,
   };
-  if (!idPattern[source].test(canonicalId) || (subdir !== null && normalizePackagePath(subdir) !== subdir)) {
+  if (!idPattern[source].test(canonicalId) ||
+    (subdir !== null && subdir !== '.' && normalizePackagePath(subdir) !== subdir) ||
+    (repo !== null && normalizePackagePath(repo) !== repo)) {
     throw new Error('Invalid canonical skill package source');
   }
   const gitPin = repo !== null && commit !== null && subdir !== null;
