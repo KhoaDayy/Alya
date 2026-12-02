@@ -18,7 +18,7 @@ export type ToolMetadata = {
 };
 
 export type ToolErrorCode = 'invalid_args' | 'denied' | 'unavailable' | 'timeout' | 'cancelled'
-  | 'rate_limited' | 'blocked' | 'execution_failed';
+  | 'rate_limited' | 'blocked' | 'execution_failed' | 'execution_unknown';
 
 export type ToolFailure = {
   readonly code: ToolErrorCode;
@@ -32,6 +32,12 @@ export type ToolResult<Data = unknown> =
   | { readonly status: 'ok'; readonly data: Data }
   | { readonly status: 'partial'; readonly data: Data; readonly issues: readonly ToolFailure[] }
   | ({ readonly status: 'error' } & ToolFailure);
+
+export type ToolExecutionContext = {
+  readonly signal: AbortSignal;
+  /** Recheck before making another request or committing a side effect after an await. */
+  readonly isAllowed: () => boolean;
+};
 
 /** Dispatch metadata suitable for tracing. Include only a known, registered name. */
 export type ToolDispatchEvent = {

@@ -1,7 +1,10 @@
 import type { ChatCompletionFunctionTool } from 'openai/resources/chat/completions';
 import { z } from 'zod';
-import { errorSummary } from '../logging.js';
-import type { ToolMetadata } from './contracts.js';
+import type { ToolExecutionContext, ToolFailure, ToolMetadata } from './contracts.js';
+
+type PreparedTool =
+  | { status: 'ok'; args: unknown; run: (context?: ToolExecutionContext) => unknown }
+  | ({ status: 'error' } & ToolFailure);
 
 type ToolOptions = Omit<ToolMetadata, 'availability'> & Partial<Pick<ToolMetadata, 'availability'>>;
 
@@ -10,6 +13,7 @@ export type ChatTool = {
   readonly schema: z.ZodType;
   readonly metadata: ToolMetadata;
   readonly execute: (args: string) => Promise<string>;
+  readonly prepare: (args: string) => PreparedTool;
 };
 
 export function defineTool<Schema extends z.ZodType>(
@@ -17,27 +21,40 @@ export function defineTool<Schema extends z.ZodType>(
   description: string,
   schema: Schema,
   options: ToolOptions,
-  run: (args: z.output<Schema>) => unknown,
+  run: (args: z.output<Schema>, context?: ToolExecutionContext) => unknown,
 ): ChatTool {
   const parameters = z.toJSONSchema(schema, { target: 'draft-7', io: 'input' });
   delete parameters.$schema;
+  function prepare(args: string): PreparedTool {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(args);
+    } catch {
+      return { status: 'error', code: 'invalid_args', message: 'Tham số phải là JSON hợp lệ.' };
+    }
+    const validated = schema.safeParse(parsed);
+    if (!validated.success) {
+      const fields = [...new Set(validated.error.issues
+        .map(issue => issue.path[0])
+        .filter((field): field is string => typeof field === 'string' && Object.hasOwn(parameters.properties ?? {}, field)))]
+        .slice(0, 4);
+      const message = fields.length ? `Tham số không đúng schema. Kiểm tra ${fields.join(', ')}.` : 'Tham số không đúng schema.';
+      return { status: 'error', code: 'invalid_args', message };
+    }
+    return { status: 'ok', args: validated.data, run: context => run(validated.data, context) };
+  }
   return {
     definition: { type: 'function', function: { name, description, parameters } },
     schema,
     metadata: { ...options, availability: options.availability ?? { status: 'available' } },
+    prepare,
     async execute(args) {
-      let parsed: unknown;
       try {
-        parsed = JSON.parse(args);
+        const prepared = prepare(args);
+        if (prepared.status === 'error') return JSON.stringify({ error: prepared.message });
+        return JSON.stringify(await prepared.run());
       } catch {
-        return JSON.stringify({ error: 'Tham số phải là JSON hợp lệ.' });
-      }
-      const validated = schema.safeParse(parsed);
-      if (!validated.success) return JSON.stringify({ error: 'Tham số không đúng schema.' });
-      try {
-        return JSON.stringify(await run(validated.data));
-      } catch (error) {
-        console.warn(`Lỗi công cụ ${name}:`, errorSummary(error));
+        console.warn(`Lỗi công cụ ${name}.`);
         return JSON.stringify({ error: 'Công cụ không lấy được kết quả.' });
       }
     },

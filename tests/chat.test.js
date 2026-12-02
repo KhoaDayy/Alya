@@ -318,6 +318,29 @@ test('interleaved replies identify the correct clarification and a standalone qu
   assert.match(requests[2].body.messages[0].content, /trả lời câu mới/);
 });
 
+test('chat replies to the triggering message with clarify and skips later tools in the batch', async t => {
+  const search = t.mock.fn();
+  const routerTools = { canSearch: true, canFetch: false, canGenerate: false, search };
+  const question = 'Cậu muốn tìm sự kiện ở thành phố nào?';
+  const { makeMessage, expectReply, requests } = await setup(t, 200, (_round, body) => {
+    if (body.response_format) {
+      const { questions } = JSON.parse(body.messages[1].content);
+      const scores = Object.fromEntries(Object.keys(questions).map(key => [key, key === 'needs_search' ? 0.95 : 0.01]));
+      return { content: JSON.stringify(scores) };
+    }
+    return { tool_calls: [
+      { id: 'clarify', type: 'function', function: { name: 'clarify', arguments: JSON.stringify({ question }) } },
+      { id: 'later', type: 'function', function: { name: 'web_search', arguments: '{"query":"sự kiện"}' } },
+    ] };
+  }, true, true, routerTools);
+  const trigger = makeMessage('30', 'linh', 'Linh', '<@alya> Tìm sự kiện hôm nay giúp tớ.', { mentioned: true });
+  const reply = await expectReply(trigger);
+  assert.equal(reply.content, question);
+  assert.equal(reply.failIfNotExists, true);
+  assert.equal(search.mock.callCount(), 0);
+  assert.equal(requests.filter(({ body }) => !body.response_format).length, 1);
+});
+
 test('web lookup keeps verified search evidence when extraction fails mid-turn', async t => {
   const routerTools = {
     canSearch: true, canFetch: true, canGenerate: false,
