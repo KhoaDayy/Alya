@@ -10,7 +10,7 @@ import { openDatabase } from '../dist/db/database.js';
 import { buildDiscordReply } from '../dist/discord/reply-presentation.js';
 import { createResearchTools } from '../dist/discord/research-tools.js';
 import { createTurnSkills } from '../dist/discord/turn-skills.js';
-import { dispatchTool, identityToolFormatter } from '../dist/llm/tool-dispatch.js';
+import { dispatchTool, safeToolResult } from '../dist/llm/tool-dispatch.js';
 import { createRouterTools } from '../dist/providers/9router/tools.js';
 import { createToolRegistry } from '../dist/tools/registry.js';
 
@@ -106,7 +106,7 @@ for (const [status, code] of [[401, 'denied'], [403, 'denied'], [429, 'rate_limi
     const { result, attempts } = await dispatch();
     assert.equal(result.code, code);
     assert.equal(attempts, 1);
-    assert.doesNotMatch(identityToolFormatter({ result }).content, /private|quota|123/i);
+    assert.doesNotMatch(JSON.stringify(safeToolResult(result)), /private|quota|123/i);
     assert.equal(requests.mock.callCount(), 1);
     assert.equal(ledger.summary().reserved, 0);
     assert.equal(ledger.summary().spent, 0);
@@ -172,7 +172,7 @@ test('reaching the local image quota never discloses usage or calls the provider
   }
   const { result } = await dispatch();
   assert.equal(result.code, 'rate_limited');
-  assert.doesNotMatch(identityToolFormatter({ result }).content, /quota|hạn mức|USD|0\.015/i);
+  assert.doesNotMatch(JSON.stringify(safeToolResult(result)), /quota|hạn mức|USD|0\.015/i);
   assert.equal(requests.mock.callCount(), 0);
 });
 

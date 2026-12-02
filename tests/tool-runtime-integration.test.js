@@ -1,0 +1,528 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createUsageLedger } from '../dist/budget/ledger.js';
+import { deepInfraChatRoute, jevModel } from '../dist/budget/pricing.js';
+import { createChannelWhitelist } from '../dist/db/channel-whitelist.js';
+import { openDatabase } from '../dist/db/database.js';
+import { createChannelIncidents } from '../dist/db/channel-incidents.js';
+import { createToolTrace } from '../dist/db/tool-trace.js';
+import { createChatResponder } from '../dist/discord/chat-response.js';
+import { createHeartbeatManager } from '../dist/heartbeat/manage.js';
+import { createHeartbeatReports } from '../dist/heartbeat/report.js';
+import { createGuard } from '../dist/llm/guard.js';
+import { createArchive } from '../dist/memory/archive.js';
+import { createMemoryService } from '../dist/memory/memory.js';
+import { createRouterClient } from '../dist/providers/9router/client.js';
+import { createRouterTools } from '../dist/providers/9router/tools.js';
+import { createJev } from '../dist/providers/jev.js';
+
+const router = { baseURL: 'https://router.invalid/v1', apiKey: 'ROUTER_SECRET',
+  chatModel: deepInfraChatRoute, visionEnabled: false };
+const scope = { guildId: 'guild', channelId: '111111111111111111', userId: 'admin' };
+const time = Date.parse('2026-12-01T17:05:00Z');
+const route = { status: 'ok', canSearchHistory: true, needsWeb: true, wantsImage: false, uncertain: false };
+const safeGuard = { route: async () => route, screen: async () => 'safe' };
+const allowed = () => true;
+
+function setup(t) {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  return { db, ledger: createUsageLedger(db, () => new Date(time)), trace: createToolTrace(db, () => time) };
+}
+
+function message(content, id = '30', previous = []) {
+  const replies = [];
+  const channel = {
+    permissionsFor: () => ({ has: () => true }),
+    messages: { fetch: async () => new Map(previous.map(entry => [entry.id, entry])) },
+    isSendable: () => true,
+    isThread: () => false,
+  };
+  const member = { id: scope.userId, displayName: 'Linh' };
+  return { replies, input: {
+    ...scope, id, channel, author: member, member, content: `<@alya> ${content}`,
+    createdTimestamp: time, attachments: new Map(),
+    reply: async data => { replies.push(data); return { createdTimestamp: time + 1 }; },
+  } };
+}
+
+const call = (id, name, args = {}) =>
+  ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+const completion = message => Response.json({
+  model: 'tencent/Hy4-flash', usage: { prompt_tokens: 500, completion_tokens: 20 }, choices: [{ message }],
+});
+const results = request => request.messages.filter(({ role }) => role === 'tool');
+const parsedResult = ({ content }) => JSON.parse(content);
+const traceCodes = trace => trace.recent(scope).reverse().map(row => [row.tool, row.resultCode, row.attempts, row.truncated]);
+
+function deferred() {
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+const waitForAbort = signal => new Promise((_, reject) =>
+  signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+
+test('Discord through Jev and 9router keeps truncated partial arXiv evidence scoped to each turn', async t => {
+  const { db, ledger, trace } = setup(t);
+  const urls = [
+    'https://arxiv.org/abs/2601.12345', 'https://arxiv.org/abs/2601.12346',
+    'https://arxiv.org/abs/2601.12347', 'https://arxiv.org/abs/2601.12348',
+    'https://arxiv.org/abs/2601.12349', 'https://arxiv.org/abs/2601.12350',
+  ];
+  const nextUrl = 'https://example.org/tin-moi';
+  const requests = [];
+  const fetched = [];
+  const screened = [];
+  const body = 'BODY_SECRET ' + 'ế'.repeat(5_000);
+  const send = t.mock.method(globalThis, 'fetch', async (input, options) => {
+    const url = new URL(input);
+    const request = JSON.parse(options.body);
+    const headers = new Headers(options.headers);
+    if (url.host === 'jev.invalid') {
+      assert.equal(url.pathname, '/v1/systemone');
+      assert.equal(headers.get('authorization'), 'Bearer JEV_SECRET');
+      screened.push(request.state);
+      return Response.json({ model: jevModel, usage: { input_tokens: 150 }, answers: Object.fromEntries(
+        Object.keys(request.questions).map(key => [key, { type: 'noul', noul: key === 'needs_search' ? 0.95 : 0.01 }]),
+      ) });
+    }
+    assert.equal(url.host, 'router.invalid');
+    assert.equal(headers.get('authorization'), 'Bearer ROUTER_SECRET');
+    assert.equal(headers.get('x-9router-token-saver'), 'off');
+    assert.ok(options.signal instanceof AbortSignal);
+    if (url.pathname === '/v1/web/fetch') {
+      fetched.push(request.url);
+      if (request.url === urls[5]) return new Response('PROVIDER_BODY_SECRET quota 29385', { status: 504 });
+      return Response.json({ provider: 'exa', url: request.url, title: 'Bài đã duyệt', content: body });
+    }
+    assert.equal(url.pathname, '/v1/chat/completions');
+    assert.equal(request.response_format, undefined);
+    requests.push(request);
+    const steps = [
+      () => ({ tool_calls: [call('arxiv', 'skill_view', { name: 'tra-arxiv' })] }),
+      () => ({ tool_calls: [call('first-pages', 'web_extract', { urls: urls.slice(0, 3) })] }),
+      () => ({ tool_calls: [call('partial-pages', 'web_extract', { urls: urls.slice(3) })] }),
+      () => ({ content: 'Phần đọc được từ bài thứ tư [S4].' }),
+      () => ({ tool_calls: [call('new-page', 'web_extract', { urls: [urls[3], nextUrl] })] }),
+      () => ({ content: 'Chi tiết trong tin hiện tại [S1].' }),
+    ];
+    return completion(steps[requests.length - 1]());
+  });
+  const guard = createGuard(createRouterClient(router), ledger, router.chatModel,
+    createJev({ baseURL: 'https://jev.invalid/v1', apiKey: 'JEV_SECRET' }, ledger));
+  const respond = createChatResponder({
+    ledger, trace, guard, router, captionCache: {}, soul: 'PROMPT_SECRET',
+    routerTools: createRouterTools({ ...router, fetchModel: 'exa' }, ledger),
+  });
+  const first = message(`Đọc các bài arXiv PRIVATE_ARGS ${urls.join(' ')}`);
+  await respond(first.input, 'alya', undefined, allowed);
+  assert.equal(requests.length, 4);
+  const firstTranscript = results(requests[3]);
+  assert.deepEqual(firstTranscript.map(item => item.tool_call_id), ['arxiv', 'first-pages', 'partial-pages']);
+  assert.equal(parsedResult(firstTranscript[0]).data.name, 'tra-arxiv');
+  assert.ok(firstTranscript.reduce((sum, item) => sum + Buffer.byteLength(item.content), 0) <= 64 * 1024);
+  const partial = parsedResult(firstTranscript[2]);
+  assert.equal(partial.status, 'partial');
+  assert.equal(partial.truncated, true);
+  assert.equal(partial.issues[0].code, 'timeout');
+  assert.deepEqual(partial.data.pages.slice(0, 2).map(item => item.source_id), ['S4', 'S5']);
+  assert.match(first.replies[0].content, /arxiv\.org\/abs\/2601\.12348/);
+
+  const second = message(`Tin mới, đọc giúp link này ${nextUrl}`, '31', [first.input]);
+  await respond(second.input, 'alya', undefined, allowed);
+  assert.equal(requests.length, 6);
+  const secondPrompt = JSON.parse(requests[4].messages[1].content);
+  assert.match(secondPrompt.message.content, /Tin mới/);
+  assert.match(secondPrompt.history[0].content, /arXiv/);
+  assert.equal(results(requests[4]).length, 0);
+  const next = parsedResult(results(requests[5])[0]);
+  assert.equal(next.status, 'partial');
+  assert.equal(next.issues[0].code, 'denied');
+  assert.deepEqual(next.data.pages.slice(1).map(({ source_id, url }) => [source_id, url]), [['S1', nextUrl]]);
+  assert.deepEqual(fetched, [...urls, nextUrl]);
+  assert.match(second.replies[0].content, /example\.org\/tin-moi/);
+  assert.doesNotMatch(JSON.stringify([first.replies, second.replies]), /quota|29385|PROVIDER_BODY_SECRET/);
+  assert.equal(screened.filter(state => state.source === 'tool result').length, 6);
+  assert.equal(send.mock.callCount(), 23);
+  const rows = db.prepare('SELECT * FROM tool_runs ORDER BY id').all();
+  assert.equal(new Set(rows.map(row => row.turn_id)).size, 2);
+  assert.deepEqual(traceCodes(trace), [
+    ['skill_view', 'ok', 1, false], ['web_extract', 'ok', 1, false],
+    ['web_extract', 'partial', 1, true], ['web_extract', 'partial', 1, false],
+  ]);
+  assert.ok(rows.every(row => row.duration_ms >= 0 && row.call_id === `${row.turn_id}:${row.call_index}`));
+  assert.doesNotMatch(JSON.stringify(rows), /SECRET|PRIVATE_ARGS|partial-pages|arxiv\.org|ế/);
+  assert.ok(ledger.summary().spent > 0);
+  assert.ok(ledger.summary().reserved > 0); // The 504 leaves the unknown upstream charge reserved.
+});
+
+test('Discord asks about ambiguous weather and stops the whole batch after screening the options', async t => {
+  const { ledger, trace } = setup(t);
+  let prompts = 0;
+  const screened = [];
+  t.mock.method(globalThis, 'fetch', async input => {
+    const url = new URL(input);
+    if (url.host === 'router.invalid') {
+      assert.equal(++prompts, 1);
+      return completion({ tool_calls: [
+        call('weather', 'weather_forecast', { location: 'Springfield' }),
+        call('later', 'web_search', { query: 'Springfield' }),
+      ] });
+    }
+    if (url.host === 'wttr.in') return new Response(null, { status: 503 });
+    assert.equal(url.host, 'geocoding-api.open-meteo.com');
+    return Response.json({ results: ['Illinois', 'Massachusetts'].map(admin1 => ({
+      name: 'Springfield', admin1, latitude: 40, longitude: -80,
+    })) });
+  });
+  const guard = { ...safeGuard, screen: async (content, source) => { screened.push([source, content]); return 'safe'; } };
+  const respond = createChatResponder({
+    ledger, trace, guard, router, captionCache: {}, soul: 'Alya',
+    routerTools: createRouterTools({ ...router, searchModel: 'brave' }, ledger),
+  });
+  const { input, replies } = message('Thời tiết Springfield hôm nay thế nào?');
+  await respond(input, 'alya', undefined, allowed);
+  assert.equal(prompts, 1);
+  assert.equal(replies.length, 1);
+  assert.match(replies[0].content, /địa điểm nào\?\n1\. Springfield, Illinois\n2\. Springfield, Massachusetts/);
+  assert.deepEqual(screened.map(([source]) => source), ['tool result', 'reply']);
+  assert.deepEqual(traceCodes(trace), [
+    ['weather_forecast', 'ok', 1, false], ['web_search', 'cancelled', 0, false],
+  ]);
+});
+
+test('Discord keeps an explicit remember request when an earlier weather call asks for clarification', async t => {
+  const { db, ledger } = setup(t);
+  const archive = createArchive(db, () => time);
+  const channels = createChannelWhitelist(db);
+  channels.add(scope.guildId, scope.channelId);
+  archive.markNotice(scope);
+  const quote = 'tớ thích trồng sen đá';
+  const text = `Nhớ giúp tớ là ${quote}, rồi xem thời tiết ở Springfield giúp tớ.`;
+  const writes = [];
+  const store = { add: async (source, _scope, messageId, fact) => {
+    writes.push({ messageId, fact, original: source.content });
+    return messageId === '30';
+  } };
+  let prompts = 0;
+  t.mock.method(globalThis, 'fetch', async (input, options) => {
+    const url = new URL(input);
+    if (url.host === 'wttr.in') return new Response(null, { status: 503 });
+    if (url.host === 'geocoding-api.open-meteo.com') return Response.json({ results: [
+      { name: 'Springfield', admin1: 'Illinois', latitude: 39.78, longitude: -89.65 },
+      { name: 'Springfield', admin1: 'Massachusetts', latitude: 42.10, longitude: -72.59 },
+    ] });
+    assert.equal(url.pathname, '/v1/chat/completions');
+    const request = JSON.parse(options.body);
+    if (request.tools) {
+      prompts++;
+      return completion({ tool_calls: [
+        call('weather', 'weather_forecast', { location: 'Springfield' }), call('remember', 'remember'),
+      ] });
+    }
+    assert.equal(JSON.parse(request.messages[1].content).explicit, 'personal');
+    return completion({ content: JSON.stringify({ facts: [{ row: 0, scope: 'personal', quote }] }) });
+  });
+  const memory = createMemoryService({
+    archive, store, channels, allowedGuildIds: new Set([scope.guildId]), ledger,
+    router: createRouterClient(router), model: router.chatModel,
+  });
+  const respond = createChatResponder({
+    ledger, memory, router, guard: safeGuard, captionCache: {}, soul: 'Alya', routerTools: createRouterTools(router, ledger),
+  });
+  const question = 'Cậu muốn xem thời tiết ở địa điểm nào?\n1. Springfield, Illinois\n2. Springfield, Massachusetts';
+  for (const [id, expected] of [
+    ['30', question], ['31', `${question}\n\nTớ chưa ghi được điều này vào bộ nhớ.`],
+  ]) {
+    const { input, replies } = message(text, id);
+    archive.upsert({ ...scope, messageId: id, createdAt: time, content: text });
+    await respond(input, 'alya', undefined, allowed);
+    assert.deepEqual(replies.map(reply => reply.content), [expected]);
+  }
+  assert.equal(prompts, 2);
+  assert.deepEqual(writes, ['30', '31'].map(messageId => ({ messageId, fact: quote, original: text })));
+});
+
+test('both 9router HTTP paths receive abort signals and Discord discards the late result', { timeout: 5_000 }, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { ledger, trace } = setup(t);
+  const webStarted = deferred();
+  const synthesisStarted = deferred();
+  const timeout = new AbortController();
+  const nativeTimeout = AbortSignal.timeout;
+  t.mock.method(AbortSignal, 'timeout', ms => ms === 15_000 ? timeout.signal : nativeTimeout(ms));
+  let prompts = 0;
+  const send = t.mock.method(globalThis, 'fetch', async (input, options) => {
+    const { pathname } = new URL(input);
+    if (pathname === '/v1/search') {
+      const pending = waitForAbort(options.signal);
+      webStarted.resolve(options.signal);
+      return pending;
+    }
+    assert.equal(pathname, '/v1/chat/completions');
+    if (++prompts === 1) return completion({ tool_calls: [call('search', 'web_search', { query: 'tin mới' })] });
+    assert.equal(prompts, 2);
+    const [result] = results(JSON.parse(options.body));
+    assert.equal(result.tool_call_id, 'search');
+    assert.equal(parsedResult(result).code, 'timeout');
+    const pending = waitForAbort(options.signal);
+    synthesisStarted.resolve(options.signal);
+    return pending;
+  });
+  const respond = createChatResponder({
+    ledger, trace, router, guard: safeGuard, captionCache: {}, soul: 'Alya',
+    routerTools: createRouterTools({ ...router, searchModel: 'brave' }, ledger),
+  });
+  const { input, replies } = message('Tìm giúp tớ tin mới.');
+  const running = respond(input, 'alya', undefined, allowed);
+  const webSignal = await webStarted.promise;
+  timeout.abort(new DOMException('PRIVATE_PROVIDER_TIMEOUT', 'TimeoutError'));
+  const modelSignal = await synthesisStarted.promise;
+  assert.equal(webSignal.aborted, true);
+  assert.equal(modelSignal.aborted, false);
+  t.mock.timers.tick(25_000);
+  await running;
+  assert.equal(modelSignal.aborted, true);
+  assert.equal(send.mock.callCount(), 3);
+  assert.deepEqual(replies, []);
+  assert.deepEqual(traceCodes(trace), [['web_search', 'timeout', 1, false]]);
+  assert.ok(ledger.summary().spent > 0);
+  assert.ok(ledger.summary().reserved > 0);
+});
+
+test('Discord permits repeat heartbeat reads and stops a timed-out write before late channel verification', { timeout: 5_000 }, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { ledger, trace } = setup(t);
+  const requestedWrite = deferred();
+  const lateChannel = deferred();
+  const { input, replies } = message('Tạo lịch heartbeat mỗi 2 phút tóm tắt kênh.');
+  input.guild = { members: { me: { id: 'alya' } }, channels: {
+    fetch: async () => {
+      if (++verifications <= 2) return input.channel;
+      requestedWrite.resolve();
+      return lateChannel.promise;
+    },
+  } };
+  let verifications = 0;
+  const list = t.mock.fn(() => []);
+  const create = t.mock.fn(() => assert.fail('Late verification must not commit a schedule'));
+  const heartbeat = createHeartbeatManager({ list, create }, { has: allowed }, new Set([scope.userId]));
+  const args = { action: 'create', cron: '*/2 * * * *', instruction: 'Tóm tắt kênh' };
+  let prompts = 0;
+  t.mock.method(globalThis, 'fetch', async (_input, options) => {
+    const request = JSON.parse(options.body);
+    if (++prompts === 1) return completion({ tool_calls: ['list-1', 'list-2'].map(id =>
+      call(id, 'heartbeat_manage', { action: 'list' })) });
+    if (prompts === 2) {
+      assert.deepEqual(results(request).map(item => parsedResult(item).data.schedules), [[], []]);
+      return completion({ tool_calls: ['create', 'replay'].map(id => call(id, 'heartbeat_manage', args)) });
+    }
+    assert.equal(prompts, 3);
+    assert.equal(request.tools, undefined);
+    assert.deepEqual(results(request).slice(2).map(item => [item.tool_call_id, parsedResult(item).code]),
+      [['create', 'execution_unknown'], ['replay', 'cancelled']]);
+    return completion({ content: 'Cần kiểm tra trạng thái lịch.', tool_calls: [call('try-again', 'heartbeat_manage', args)] });
+  });
+  const respond = createChatResponder({ ledger, trace, router, heartbeat, captionCache: {}, soul: 'Alya' });
+  const running = respond(input, 'alya', undefined, allowed);
+  await requestedWrite.promise;
+  t.mock.timers.tick(130_000);
+  await running;
+  lateChannel.resolve(input.channel);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(list.mock.callCount(), 2);
+  assert.equal(create.mock.callCount(), 0);
+  assert.equal(verifications, 3);
+  assert.equal(replies[0].content, 'Cần kiểm tra trạng thái lịch.');
+  assert.deepEqual(traceCodes(trace), [
+    ['heartbeat_manage', 'ok', 1, false], ['heartbeat_manage', 'ok', 1, false],
+    ['heartbeat_manage', 'execution_unknown', 1, false], ['heartbeat_manage', 'cancelled', 0, false],
+  ]);
+});
+
+test('Discord reports an unacknowledged remember as uncertain with one write and no replay', { timeout: 5_000 }, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { ledger, trace } = setup(t);
+  const started = deferred();
+  const acknowledgement = deferred();
+  const writes = [];
+  const memory = {
+    archive: { participated() {} }, canAccess: allowed, canRemember: allowed,
+    remember: t.mock.fn(async (source, canWrite) => {
+      assert.equal(canWrite(), true);
+      writes.push(source);
+      started.resolve(canWrite);
+      return acknowledgement.promise;
+    }),
+    notice: () => assert.fail('An unacknowledged write has no success notice'),
+  };
+  let prompts = 0;
+  t.mock.method(globalThis, 'fetch', async (_input, options) => {
+    const request = JSON.parse(options.body);
+    if (++prompts === 1) return completion({ tool_calls: ['remember', 'replay'].map(id => call(id, 'remember')) });
+    assert.equal(prompts, 2);
+    assert.equal(request.tools, undefined);
+    assert.deepEqual(results(request).map(item => parsedResult(item).code), ['execution_unknown', 'cancelled']);
+    return completion({ content: 'Tớ nhớ rồi.' });
+  });
+  const respond = createChatResponder({ ledger, trace, router, memory, captionCache: {}, soul: 'Alya' });
+  const { input, replies } = message('Nhớ giúp tớ là tớ thích trồng sen đá.');
+  const running = respond(input, 'alya', undefined, allowed);
+  const canWrite = await started.promise;
+  t.mock.timers.tick(130_000);
+  await running;
+  assert.equal(canWrite(), false);
+  acknowledgement.resolve(true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(memory.remember.mock.callCount(), 1);
+  assert.deepEqual(writes.map(write => [write.messageId, write.content]), [['30', 'Nhớ giúp tớ là tớ thích trồng sen đá.']]);
+  assert.equal(replies.length, 1);
+  assert.match(replies[0].content, /chưa xác định được/);
+  assert.deepEqual(traceCodes(trace), [['remember', 'execution_unknown', 1, false], ['remember', 'cancelled', 0, false]]);
+});
+
+test('Discord gates history permission before reading and screens results from authorized reads', async t => {
+  const { db, ledger, trace } = setup(t);
+  const match = message('PRIVATE_HISTORY_BODY', '25');
+  const { input, replies } = message('Tìm lại tin có ghi PRIVATE_HISTORY_BODY.');
+  let canRead = false;
+  input.channel.permissionsFor = () => ({ has: () => canRead });
+  const read = t.mock.method(input.channel.messages, 'fetch', async ({ limit }) =>
+    limit === 100 ? new Map([[match.input.id, match.input]]) : new Map());
+  let prompts = 0;
+  t.mock.method(globalThis, 'fetch', async (_input, options) => {
+    const request = JSON.parse(options.body);
+    if (++prompts === 2) {
+      assert.deepEqual(results(request).map(item => parsedResult(item).code), ['denied']);
+      return completion({ content: 'Kênh này chưa đủ quyền tìm lại tin.' });
+    }
+    assert.ok([1, 3].includes(prompts));
+    return completion({ tool_calls: [call('history', 'search_recent_messages', { query: 'PRIVATE_HISTORY_BODY' })] });
+  });
+  const screen = t.mock.fn(async (content, source) => {
+    if (source === 'reply') return 'safe';
+    assert.match(content, /PRIVATE_HISTORY_BODY/);
+    return 'blocked';
+  });
+  const respond = createChatResponder({
+    ledger, trace, router, captionCache: {}, soul: 'Alya', guard: { ...safeGuard, screen },
+  });
+  await respond(input, 'alya', undefined, allowed);
+  assert.equal(read.mock.calls.filter(({ arguments: [query] }) => query.limit === 100).length, 0);
+  canRead = true;
+  await respond(input, 'alya', undefined, allowed);
+  assert.equal(read.mock.calls.filter(({ arguments: [query] }) => query.limit === 100).length, 1);
+  assert.deepEqual(screen.mock.calls.map(({ arguments: [, source] }) => source), ['reply', 'tool result']);
+  assert.deepEqual(traceCodes(trace), [
+    ['search_recent_messages', 'denied', 1, false], ['search_recent_messages', 'blocked', 1, false],
+  ]);
+  assert.equal(replies.length, 2);
+  assert.doesNotMatch(JSON.stringify([replies, db.prepare('SELECT * FROM tool_runs').all()]), /PRIVATE_HISTORY_BODY/);
+});
+
+test('Discord cites an Open-Meteo fallback with the forecast’s local date and units', async t => {
+  const { ledger, trace } = setup(t);
+  const paths = [];
+  let prompts = 0;
+  t.mock.method(globalThis, 'fetch', async (input, options) => {
+    const url = new URL(input);
+    paths.push(url.host + url.pathname);
+    if (url.host === 'wttr.in') return new Response(null, { status: 503 });
+    if (url.host === 'geocoding-api.open-meteo.com') return Response.json({ results: [
+      { name: 'Hà Nội', latitude: 21.03, longitude: 105.85 },
+    ] });
+    if (url.host === 'api.open-meteo.com') return Response.json({
+      timezone: 'Asia/Ho_Chi_Minh',
+      current: { time: '2026-12-02T00:00', temperature_2m: 20, relative_humidity_2m: 72, wind_speed_10m: 8, weather_code: 1 },
+      daily: { time: ['2026-12-02', '2026-12-03', '2026-12-04'], temperature_2m_min: [18, 19, 18],
+        temperature_2m_max: [23, 22, 24], precipitation_probability_max: [5, 7, 8] },
+    });
+    assert.equal(url.host, 'router.invalid');
+    if (++prompts === 1) return completion({ tool_calls: [call('weather', 'weather_forecast', { location: 'Hà Nội' })] });
+    const [entry] = results(JSON.parse(options.body));
+    const forecast = parsedResult(entry);
+    assert.equal(forecast.status, 'ok');
+    assert.equal(forecast.data.localDate, '2026-12-02');
+    assert.equal(forecast.data.units.temperature, '°C');
+    assert.equal(forecast.data.days[0].maxPrecipitationProbabilityPct, 5);
+    assert.equal(forecast.data.source.source_id, 'S1');
+    return completion({ content: 'Hà Nội hiện 20 °C [S1].' });
+  });
+  const respond = createChatResponder({
+    ledger, trace, router, guard: safeGuard, captionCache: {}, soul: 'Alya', routerTools: createRouterTools(router, ledger),
+  });
+  const { input, replies } = message('Thời tiết Hà Nội bây giờ thế nào?');
+  await respond(input, 'alya', undefined, allowed);
+  assert.equal(prompts, 2);
+  assert.deepEqual(paths, ['router.invalid/v1/chat/completions', 'wttr.in/H%C3%A0%20N%E1%BB%99i',
+    'geocoding-api.open-meteo.com/v1/search', 'api.open-meteo.com/v1/forecast', 'router.invalid/v1/chat/completions']);
+  assert.match(replies[0].content, /20 °C.*api\.open-meteo\.com/);
+  assert.deepEqual(traceCodes(trace), [['weather_forecast', 'ok', 1, false]]);
+});
+
+test('Discord classifies a local web budget refusal and keeps ledger details out of the reply', async t => {
+  const { ledger, trace } = setup(t);
+  const reserveTool = t.mock.method(ledger, 'reserveTool', () => ({ status: 'limit' }));
+  let prompts = 0;
+  t.mock.method(globalThis, 'fetch', async (input, options) => {
+    assert.equal(new URL(input).pathname, '/v1/chat/completions');
+    if (++prompts === 1) return completion({ tool_calls: [call('budget', 'web_search', { query: 'tin mới' })] });
+    const [entry] = results(JSON.parse(options.body));
+    assert.equal(entry.tool_call_id, 'budget');
+    assert.equal(parsedResult(entry).code, 'rate_limited');
+    assert.doesNotMatch(entry.content, /quota|USD|hạn mức/i);
+    return completion({ content: 'Chưa có dữ liệu.' });
+  });
+  const respond = createChatResponder({
+    ledger, trace, router, guard: safeGuard, captionCache: {}, soul: 'Alya',
+    routerTools: createRouterTools({ ...router, searchModel: 'brave' }, ledger),
+  });
+  const { input, replies } = message('Tra tin mới giúp tớ.');
+  await respond(input, 'alya', undefined, allowed);
+  assert.equal(prompts, 2);
+  assert.equal(reserveTool.mock.callCount(), 1);
+  assert.equal(replies[0].content, 'Tớ chưa lấy được nguồn để xác minh câu này.');
+  assert.deepEqual(traceCodes(trace), [['web_search', 'rate_limited', 1, false]]);
+});
+
+test('heartbeat screens permitted history and denies a forged Discord write at dispatch', async t => {
+  const { db, ledger, trace } = setup(t);
+  const archive = {
+    recent: t.mock.fn(() => [{ createdAt: time - 500, content: 'PRIVATE_ARCHIVE_BODY' }]),
+    search: () => assert.fail('No archive search requested'),
+  };
+  let prompts = 0;
+  t.mock.method(globalThis, 'fetch', async (_input, options) => {
+    const request = JSON.parse(options.body);
+    if (++prompts === 1) {
+      assert.deepEqual(request.tools.map(item => item.function.name), ['search_history', 'recent_history', 'heartbeat_activity']);
+      return completion({ tool_calls: [call('history', 'recent_history'), call('forged', 'remember')] });
+    }
+    assert.equal(prompts, 2);
+    const toolMessages = results(request);
+    assert.deepEqual(toolMessages.map(item => [item.tool_call_id, parsedResult(item).code]),
+      [['history', 'blocked'], ['forged', 'denied']]);
+    assert.doesNotMatch(JSON.stringify(toolMessages), /PRIVATE_ARCHIVE_BODY|quota/);
+    return completion({ content: 'Chưa có dữ liệu có thể đưa vào báo cáo.' });
+  });
+  const screen = t.mock.fn(async (content, source) => {
+    if (source === 'reply') return 'safe';
+    assert.match(content, /PRIVATE_ARCHIVE_BODY/);
+    return 'blocked';
+  });
+  const report = createHeartbeatReports({
+    ledger, trace, router: createRouterClient(router), soul: 'Alya', model: router.chatModel,
+    now: () => time, store: { previousRunAt: () => undefined }, incidents: createChannelIncidents(db), archive,
+    guard: { route: async () => ({ status: 'ok' }), screen },
+  });
+  const verifyAccess = t.mock.fn(async () => true);
+  const run = { heartbeat: { ...scope, ownerId: scope.userId, instruction: 'Tóm tắt tin mới.' }, scheduledAt: time };
+  assert.deepEqual(await report(run, allowed, verifyAccess),
+    { status: 'ready', content: 'Chưa có dữ liệu có thể đưa vào báo cáo.' });
+  assert.equal(verifyAccess.mock.callCount(), 1);
+  assert.equal(archive.recent.mock.callCount(), 1);
+  assert.equal(screen.mock.callCount(), 2);
+  assert.deepEqual(traceCodes(trace), [['recent_history', 'blocked', 1, false], ['unregistered', 'denied', 0, false]]);
+});

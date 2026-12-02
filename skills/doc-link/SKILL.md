@@ -1,7 +1,8 @@
 ---
 name: doc-link
-requires_tool: web_extract
-description: Đọc, tóm tắt hoặc trả lời câu hỏi về một URL người dùng gửi trong tin hiện tại.
+description: Trích nội dung trang web để tóm tắt hoặc trả lời câu hỏi về trang. Dùng khi người dùng gửi URL trong tin hiện tại và yêu cầu đọc, tóm tắt hoặc giải thích nội dung.
+metadata:
+  requires_tool: web_extract
 ---
 
 1. Gọi `web_extract` với URL người dùng vừa gửi. Nếu họ gửi nhiều URL, chỉ chọn những trang cần cho câu hỏi.

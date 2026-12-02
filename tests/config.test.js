@@ -57,7 +57,7 @@ test('an unsupported image route disables only image generation and warns withou
   assert.ok(!warning.includes(unsupported));
 });
 
-test('startup reaches Discord login with the documented legacy Gemini image model', () => {
+test('startup reaches Discord login with the legacy Gemini image model', () => {
   const legacyImageModel = 'gemini/gemini-2.5-flash-image';
   const child = spawnSync(process.execPath, ['--input-type=module', '-e', `
     import { Client } from 'discord.js';

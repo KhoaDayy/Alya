@@ -6,7 +6,6 @@ import { runChatTurn } from '../llm/agent-turn.js';
 import { defineHeartbeatActivityTool } from '../tools/heartbeat-activity.js';
 import { defineReportRecentHistoryTool } from '../tools/recent-history.js';
 import { createToolRegistry } from '../tools/registry.js';
-import { formatToolResult } from '../tools/result-budget.js';
 import { defineHistoryTool } from '../tools/search-history.js';
 import { historyDenied } from '../tools/state-policy.js';
 import { calendarDate, formatMessageTime } from '../discord/local-time.js';
@@ -94,7 +93,7 @@ export function createHeartbeatReports(options: {
       if (outcome === 'safe') return output;
       const code = outcome === 'limit' ? 'rate_limited' : outcome;
       return { code, message: 'Dữ liệu này chưa đủ điều kiện đưa vào báo cáo.' };
-    }, undefined, { formatToolResult, onDispatch: event => options.trace?.record(scope, event) });
+    }, undefined, { onDispatch: event => options.trace?.record(scope, event) });
     if (!isAllowed()) return { status: 'cancelled' };
     if (result?.status === 'limit') return { status: 'limit' };
     if (result?.status !== 'ok' || !result.content) return { status: 'failed' };

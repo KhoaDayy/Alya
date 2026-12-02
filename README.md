@@ -85,22 +85,20 @@ Trong `.env`, đặt `AI_WEB_SEARCH_MODEL=brave` hoặc `exa` để tìm web, v�
 
 Để bật `image_generate`, cấu hình Cloudflare Account ID và Workers AI API token trong provider Cloudflare ở dashboard 9router. Cho phép key `alya` gọi route `cf/@cf/black-forest-labs/flux-2-klein-9b` và đặt `AI_VISION_ENABLED=true` để kiểm duyệt ảnh. Alya kiểm tra prompt trước khi tạo và duyệt ảnh trả về trước khi đính kèm trên Discord. Ledger ghi 0,015 USD cho mỗi ảnh 1024×1024 được provider xác nhận. [Skill tạo ảnh](https://raw.githubusercontent.com/decolua/9router/refs/heads/master/skills/9router-image/SKILL.md) · [Giá Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/#image-model-pricing)
 
-Khi chưa đặt `AI_IMAGE_MODEL`, Alya mặc định dùng `cf/@cf/black-forest-labs/flux-2-klein-9b`. Nếu `.env` đang dùng `gemini/gemini-2.5-flash-image`, hãy chuyển sang route Cloudflare sau khi cấu hình provider. Với model chưa hỗ trợ, Alya ghi cảnh báo lúc khởi động, tắt tạo ảnh và vẫn đăng nhập Discord. Đặt `AI_IMAGE_MODEL=` để chủ động tắt tạo ảnh.
+Khi chưa đặt `AI_IMAGE_MODEL`, Alya mặc định dùng `cf/@cf/black-forest-labs/flux-2-klein-9b`. Với model chưa hỗ trợ, Alya ghi cảnh báo lúc khởi động, tắt tạo ảnh và vẫn đăng nhập Discord. Sau khi cấu hình provider Cloudflare, bỏ biến này hoặc đặt nó thành route mặc định để bật lại tạo ảnh. Đặt `AI_IMAGE_MODEL=` để chủ động tắt tạo ảnh.
 
 `clarify` cho Alya hỏi lại một câu khi thiếu dữ kiện. `search_history` hỗ trợ giới hạn theo ngày Việt Nam trong kênh hiện tại. Hạn mức nội bộ dùng chung giữa tìm và đọc web, còn tạo ảnh có hạn mức theo ngày riêng.
 
-Alya đọc `skills/*/SKILL.md` khi khởi động. Mỗi lượt, system prompt chỉ chứa tên và mô tả của những skill dùng được với công cụ Jev đã định tuyến. Model gọi `skill_view` để đọc hướng dẫn khi cần cho tin hiện tại. Khi thêm skill, đặt `name` trùng với tên thư mục, thêm `description` một dòng và `requires_tool` nếu skill cần một công cụ cụ thể. [Hermes Skills System](https://hermes-agent.nousresearch.com/docs/user-guide/features/skills)
+Alya đọc `skills/*/SKILL.md` vào danh mục cục bộ khi khởi động và lọc danh mục theo các công cụ được cấp cho từng lượt. Khi tin nhắn khớp rõ với một skill hoặc người dùng yêu cầu dùng một skill theo tên, Alya nạp toàn bộ phần thân `SKILL.md` vào ngữ cảnh ngay từ lần gọi model đầu tiên. Model có thể gọi `skill_view` theo tên để lấy phần thân của skill có trong danh mục của lượt.
 
-Các skill chuyển thể từ ClawHub dùng công cụ sẵn có của Alya.
+Khi thêm skill, đặt `name` trùng tên thư mục, viết `description` nêu công dụng và khi nào dùng, rồi khai báo yêu cầu công cụ trong `metadata` bằng `requires_tool`, `requires_all` hoặc `requires_any` nếu cần. Các skill chuyển thể từ ClawHub ghi nguồn và phiên bản trong frontmatter. Phần đầu thân bài hướng dẫn cách áp dụng bằng các công cụ Alya cung cấp.
 
 | Skill | Ví dụ | Công cụ |
 | --- | --- | --- |
 | [Dịch](https://clawhub.ai/ivangdavila/skills/translate) | `Dịch sang tiếng Anh: Hẹn cậu ngày mai` | Model chat |
-| [Thời tiết](https://clawhub.ai/steipete/skills/weather) | `Mai ở Hà Nội có mưa không?` | `weather_forecast` dùng wttr.in, dự phòng Open-Meteo |
+| [Thời tiết](https://clawhub.ai/steipete/skills/weather) | `Xem dự báo mưa ở Hà Nội ngày mai` | `weather_forecast` dùng wttr.in, dự phòng Open-Meteo |
 | [Tra arXiv](https://clawhub.ai/ractorrr/skills/arxiv) | `Tìm bài arXiv về speculative decoding` | `web_search`, đọc bài bằng `web_extract` khi khả dụng |
-| [Tạo ảnh](https://clawhub.ai/bustes01/skills/text-to-image-free) | `Vẽ một chú mèo du hành vũ trụ theo kiểu màu nước` | `image_generate` qua 9router khi đã cấu hình model ảnh |
-
-Phiên bản nguồn của từng bản chuyển thể nằm trong `SKILL.md`.
+| [Tạo ảnh](https://clawhub.ai/bustes01/skills/text-to-image-free) | `Vẽ một chú mèo du hành vũ trụ theo kiểu màu nước` | `image_generate` qua 9router khi đã bật tạo ảnh và kiểm duyệt ảnh |
 
 Chat và tổng kết dùng tin nhắn chữ. Với nhiều nguồn, Alya gắn số nguồn bấm được ngay cạnh từng ý và tắt xem trước liên kết. Ảnh tạo mới dùng Media Gallery của Components V2. Khi người dùng reply vào một tin có Components V2, Alya đọc được phần chữ trong tin của mình. [Discord Component Reference](https://docs.discord.com/developers/components/reference)
 
@@ -128,9 +126,13 @@ Alya lấy mốc ngày giờ từ thời điểm Discord ghi nhận tin nhắn v
 - `remember` ghi lại lời dặn rõ ràng từ chính người gửi. Ví dụ, “Alya nhớ giúp tớ là tớ thích trồng sen đá”.
 - `inspect_message_images` đọc ảnh của một tin cũ có trong ngữ cảnh đã tải khi người dùng nhắc đến ảnh đó.
 
-Mỗi lượt chat chạy tối đa bốn lời gọi công cụ. Bot kiểm tra tham số, gửi kết quả công cụ riêng cho model và tính chi phí cho từng lượt gọi 9router. Prompt phân biệt persona, quy tắc trả lời, thời điểm Discord ghi nhận và hội thoại. Cách dựng prompt và xử lý công cụ dựa trên các mẫu của Hermes. [Prompt builder của Hermes](https://github.com/NousResearch/hermes-agent/blob/main/agent/system_prompt.py) · [Vòng gọi công cụ của Hermes](https://hermes-agent.nousresearch.com/docs/developer-guide/tools-runtime)
+### Kiến trúc tool runtime
 
-`/alya trace` gửi riêng cho người có quyền **Quản lý máy chủ** tối đa 20 lượt gọi công cụ gần đây trong kênh hiện tại. SQLite giữ tên công cụ, trạng thái và thời gian chạy trong bảy ngày.
+Chat Discord và báo cáo heartbeat dùng chung `runChatTurn`. Registry chọn công cụ theo loại lượt, quyền và trạng thái provider. Dispatcher kiểm tra schema và quyền ở lúc gọi, chạy tuần tự với deadline, rồi sàng lọc dữ liệu trước khi gửi lại cho model. Một lượt có tối đa bốn lời gọi công cụ và năm yêu cầu model, trong đó có một yêu cầu tổng hợp cuối khi chạm giới hạn. Runtime chỉ thử lại thao tác thuần đọc khi adapter xác nhận có thể thử lại. Khi thao tác ghi hoặc tính phí đã bắt đầu mà bị ngắt, trace báo `execution_unknown` và runtime dừng các thao tác còn chờ. Câu hỏi làm rõ địa danh hoặc yêu cầu được gửi thẳng về Discord và kết thúc lượt. [Prompt builder của Hermes](https://github.com/NousResearch/hermes-agent/blob/main/agent/system_prompt.py) · [Vòng gọi công cụ của Hermes](https://hermes-agent.nousresearch.com/docs/developer-guide/tools-runtime)
+
+Formatter trả JSON với trạng thái `ok`, `partial` hoặc `error` và giữ nguyên `tool_call_id`. Giới hạn tính theo byte UTF-8 cho từng công cụ và tối đa 64 KiB cho toàn lượt. Runtime dành chỗ cho kết quả của các call còn được phép chạy trong lượt, kể cả ở vòng model sau, và đánh dấu `truncated` khi rút gọn. Khi đủ chỗ, formatter giữ ID nguồn và mã lỗi để model trích dẫn phần dữ liệu dùng được. Mỗi lượt chat có danh sách nguồn riêng. Ảnh đã duyệt đi qua attachment Discord Components V2.
+
+`/alya trace` gửi riêng cho người có quyền **Quản lý máy chủ** tối đa 20 lượt gọi công cụ gần đây trong kênh hiện tại. SQLite giữ metadata trong bảy ngày, gồm mã lượt và vị trí call, tên công cụ, trạng thái, mã lỗi, số lần thử, thời lượng và cờ rút gọn. Ledger theo dõi chi phí trong `/alya usage`.
 
 `/alya usage` gửi riêng cho người có quyền **Quản lý máy chủ** số liệu chi phí và số tiền đang giữ của mọi server dùng chung bot. Hạn mức là 5 USD mỗi tháng theo giờ Việt Nam, bao gồm cả lượt chat từ `check:router` khi dùng chung file SQLite. Ledger giữ tối đa khoảng 0,074 USD trước mỗi lượt Hy4-flash và chốt lại theo `usage` khi có phản hồi. Nếu request lỗi hoặc thiếu usage, khoản giữ vẫn được tính vào ngân sách. [Giá và giới hạn Hy4-flash](https://deepinfra.com/tencent/Hy4-flash)
 

@@ -28,6 +28,7 @@ export function researchError(failure: ToolFailure) {
 
 export function webFailure(result: { status: string; failure?: ToolFailure }): ToolFailure {
   if (result.status === 'cancelled') return cancelledResearch;
+  if (result.status === 'limit') return { code: 'rate_limited', message: researchUnavailable };
   return result.failure ?? { code: 'unavailable', message: researchUnavailable };
 }
 
