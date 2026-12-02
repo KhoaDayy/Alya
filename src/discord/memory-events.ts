@@ -80,9 +80,14 @@ export function registerMemoryEvents(client: Client, memory: MemoryService) {
         }
         const guild = client.guilds.cache.get(review.guildId);
         const channel = guild?.channels.cache.get(review.channelId);
-        const me = guild?.members.me;
-        if (!channel?.isSendable() || !me ||
-            !channel.permissionsFor(me)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory])) {
+        const canRead = () => {
+          const current = guild?.channels.cache.get(review.channelId);
+          const me = guild?.members.me;
+          return !!current?.isSendable() && !!me && Boolean(
+            current.permissionsFor(me)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory]),
+          );
+        };
+        if (!channel?.isSendable() || !canRead()) {
           archive.finishReview(review);
           continue;
         }
@@ -92,7 +97,7 @@ export function registerMemoryEvents(client: Client, memory: MemoryService) {
             content: `<@${userId}> ${memoryNotice}`,
             allowedMentions: { users: [userId], parse: [] },
           });
-        });
+        }, canRead);
         archive.finishReview(review);
       } catch (error) {
         // Keep the idle conversation eligible if the router or database is temporarily unavailable.

@@ -13,15 +13,16 @@ export function createChatTools(
   trigger: Message<true>,
   alyaId: string,
   inspectImages?: { enabled: boolean; run: (messageId: string) => unknown },
-  memory?: { search: (query: string, range: HistoryRange) => unknown; remember?: () => unknown },
+  memory?: { search: (query: string, range: HistoryRange) => unknown; remember?: () => unknown; canRead?: () => boolean },
+  discordHistory?: { canRead: () => boolean; canReadAuthor: (userId: string) => boolean },
 ): ChatTool[] {
   const tools = [defineCalendarDateTool(trigger.createdTimestamp)];
   if (asksForCurrentTime(trigger.content)) tools.push(defineLocalTimeTool(trigger.createdTimestamp));
   if (memory) {
-    tools.push(defineHistoryTool(memory.search));
+    tools.push(defineHistoryTool(memory.search, memory.canRead));
     if (memory.remember) tools.push(defineRememberTool(memory.remember));
   } else {
-    tools.push(defineDiscordHistoryTool(trigger, alyaId));
+    tools.push(defineDiscordHistoryTool(trigger, alyaId, discordHistory?.canRead, discordHistory?.canReadAuthor));
   }
   if (inspectImages) tools.push(defineInspectImagesTool(inspectImages.run, inspectImages.enabled));
   return tools;

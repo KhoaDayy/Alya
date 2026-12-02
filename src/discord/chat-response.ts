@@ -13,6 +13,7 @@ import type { GeneratedImage, RouterTools, WebSource } from '../providers/9route
 import type { ToolPermission } from '../tools/contracts.js';
 import { defineRecentHistoryTool } from '../tools/recent-history.js';
 import { createToolRegistry } from '../tools/registry.js';
+import { historyDenied, stateToolError } from '../tools/state-policy.js';
 import { imagesIn } from '../vision/attachments.js';
 import type { DiscordImage } from '../vision/attachments.js';
 import type { CaptionCache } from '../vision/caption-cache.js';
@@ -56,9 +57,13 @@ export function createChatResponder(options: ChatResponseOptions) {
     channelAllowed: () => boolean,
   ): Promise<void> {
     const scope = { guildId: message.guildId, channelId: message.channelId, userId: message.author.id };
+    const historyPermissions = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory];
     const canReadHistory = () => !!message.member &&
-      !!message.channel.permissionsFor(message.member)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory]);
-    const memory = options.memory && canReadHistory() ? options.memory : undefined;
+      !!message.channel.permissionsFor(message.member)?.has(historyPermissions);
+    const canReadArchive = () => channelAllowed() && Boolean(options.memory?.canAccess(scope)) && canReadHistory();
+    const canReadDiscordHistory = () => channelAllowed() && (options.memory?.canAccess(scope) ?? true) &&
+      (typeof message.channel.permissionsFor !== 'function' || canReadHistory());
+    const memory = options.memory && canReadArchive() ? options.memory : undefined;
     const text = memoryText(message, alyaId);
     const send = async (chunk: string, participated = true, image?: GeneratedImage) => {
       if (!channelAllowed()) return;
@@ -80,12 +85,16 @@ export function createChatResponder(options: ChatResponseOptions) {
     }
     const heartbeatTool = heartbeatAction && heartbeat?.tool(message, heartbeatAction);
     const explicit = memory && rememberRequest(text);
+    const currentSource = { ...scope, messageId: message.id, createdAt: message.createdTimestamp, content: text };
+    const canRemember = () => canReadArchive() && Boolean(memory?.canRemember(currentSource));
     let saved = false;
     let attempt: Promise<boolean> | undefined;
     const remember = async () => {
-      if (!memory || !canReadHistory()) return { saved: false };
-      attempt ??= memory.remember(message.id, text);
-      saved = await attempt;
+      if (!memory || !canRemember()) return stateToolError('denied', 'Không có quyền ghi nhớ tin nhắn này.');
+      attempt ??= memory.remember(currentSource, canReadArchive);
+      const written = await attempt;
+      if (!canRemember()) return stateToolError('denied', 'Không còn quyền ghi nhớ tin nhắn này.');
+      saved = written;
       return { saved };
     };
     const triggerImages = imagesIn(message);
@@ -125,7 +134,7 @@ export function createChatResponder(options: ChatResponseOptions) {
     const canSearchHistory = route?.canSearchHistory ?? true;
     const hasImagesToInspect = [...imagesByMessage.keys()].some(id => id !== message.id && id !== source?.id);
     const canInspectImages = vision.enabled && hasImagesToInspect;
-    const recalled = !explicit && memory ? await memory.search(scope, text, canReadHistory).catch(error => {
+    const recalled = !explicit && memory ? await memory.search(scope, text, canReadArchive).catch(error => {
       console.warn('Lỗi tìm ký ức:', errorSummary(error));
     }) : undefined;
     let blockedTool = false;
@@ -149,17 +158,21 @@ export function createChatResponder(options: ChatResponseOptions) {
     } : undefined;
     const tools = createChatTools(message, alyaId, inspectImages, memory && {
       search: (query, range) => ({
-        matches: channelAllowed() && canReadHistory() ? memory.archive.search(scope, query, message.createdTimestamp, range)
-          .map(({ messageId, userId, createdAt, content }) => ({ messageId, senderId: userId, createdAt, content: content.slice(0, 360) })) : [],
+        matches: memory.archive.search(scope, query, message.createdTimestamp, range)
+          .map(({ messageId, userId, createdAt, content }) => ({ messageId, senderId: userId, createdAt, content: content.slice(0, 360) })),
       }),
+      canRead: canReadArchive,
       remember: explicit ? remember : undefined,
+    }, {
+      canRead: canReadDiscordHistory,
+      canReadAuthor: userId => !options.memory?.archive.state({ ...scope, userId }).disabled,
     }).filter(tool => canSearchHistory || !['search_history', 'search_recent_messages'].includes(tool.definition.function.name));
     if (heartbeatTool) tools.push(heartbeatTool);
     if (memory && asksForChannelRecap(text)) {
       tools.push(defineRecentHistoryTool((since, before) => ({
-        messages: channelAllowed() && canReadHistory() ? memory.archive.recent(scope, since, before)
-          .map(({ messageId, createdAt, content }) => ({ messageId, createdAt, content: content.slice(0, 360) })) : [],
-      }), message.createdTimestamp));
+        messages: memory.archive.recent(scope, since, before)
+          .map(({ messageId, createdAt, content }) => ({ messageId, createdAt, content: content.slice(0, 360) })),
+      }), message.createdTimestamp, canReadArchive));
     }
     if (research) tools.push(...research.candidates);
     const permissions = new Set<ToolPermission>();
@@ -171,7 +184,7 @@ export function createChatResponder(options: ChatResponseOptions) {
     if (skills) registry.register(skills.tool);
     const researchToolNames = research?.candidates.map(tool => tool.definition.function.name).filter(name => registry.get(name));
     const messages = buildChatPrompt(message, alyaId, soul, history, imagesByMessage, preparedImages, canInspectImages,
-      recalled || undefined, Boolean(memory), Boolean(explicit), route, heartbeatTool ? heartbeatAction : undefined,
+      canReadArchive() && recalled ? recalled : undefined, Boolean(memory), Boolean(explicit), route, heartbeatTool ? heartbeatAction : undefined,
       researchToolNames, skills?.index, replyChain.map(entry => entry.id));
     const useVision = Boolean(preparedImages?.primaryUrl);
     const result = await runChatTurn(router, ledger, {
@@ -182,7 +195,11 @@ export function createChatResponder(options: ChatResponseOptions) {
       userId: message.author.id,
     }, registry, () => channelAllowed() && !blockedTool && !research?.question(), guard && (async (tool, output) => {
       if (blockedTool || !['search_history', 'search_recent_messages', 'recent_history', 'inspect_message_images'].includes(tool)) return output;
-      const outcome = await guard.screen(output, 'tool result', turn);
+      const canRead = tool === 'search_recent_messages' ? canReadDiscordHistory :
+        tool === 'inspect_message_images' ? channelAllowed : canReadArchive;
+      if (!canRead()) return JSON.stringify(historyDenied());
+      const outcome = await guard.screen(output, 'tool result', { ...turn, isAllowed: canRead });
+      if (!canRead()) return JSON.stringify(historyDenied());
       if (outcome === 'safe') return output;
       if (outcome === 'blocked') blockedTool = true;
       return JSON.stringify({ error: 'Không thể cung cấp nội dung từ công cụ này.' });

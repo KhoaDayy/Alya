@@ -7,6 +7,7 @@ import { defineHeartbeatActivityTool } from '../tools/heartbeat-activity.js';
 import { defineReportRecentHistoryTool } from '../tools/recent-history.js';
 import { createToolRegistry } from '../tools/registry.js';
 import { defineHistoryTool } from '../tools/search-history.js';
+import { historyDenied } from '../tools/state-policy.js';
 import { calendarDate, formatMessageTime } from '../discord/local-time.js';
 import type { Guard } from '../llm/guard.js';
 import type { Archive, ArchiveMessage } from '../memory/archive.js';
@@ -33,26 +34,36 @@ export function createHeartbeatReports(options: {
 }) {
   const { incidents, archive, store, router, ledger, guard, model, soul, now = Date.now } = options;
 
-  return async function report(run: HeartbeatRun, isAllowed: () => boolean): Promise<Report> {
+  return async function report(run: HeartbeatRun, canUse: () => boolean, verifyAccess?: () => Promise<boolean>): Promise<Report> {
+    let accessLost = false;
+    const isAllowed = () => !accessLost && canUse();
+    const canRead = async () => {
+      if (!isAllowed()) return false;
+      if (verifyAccess && !await verifyAccess()) accessLost = true;
+      return isAllowed();
+    };
     if (!isAllowed()) return { status: 'cancelled' };
     const { heartbeat, scheduledAt } = run;
     const { guildId, channelId, ownerId, instruction } = heartbeat;
     const timestamp = now();
     const scope = { guildId, channelId, userId: ownerId, isAllowed };
     const triage = await guard.route({ message: instruction, replyContext: [], imageDescriptions: [] }, scope);
+    if (!isAllowed()) return { status: 'cancelled' };
     if (triage.status !== 'ok') return { status: triage.status === 'unavailable' ? 'failed' : triage.status };
     const today = Date.parse(`${calendarDate(timestamp).date}T00:00:00+07:00`);
     const start = (hours?: number) => hours === undefined ? today : timestamp - hours * hourMs;
     const previous = store.previousRunAt(run);
     const registry = createToolRegistry('heartbeat', [
-      defineHistoryTool((query, range) => ({ matches: isAllowed() ? archive.search(scope, query, timestamp, range).map(reportExcerpt) : [] })),
-      defineReportRecentHistoryTool(since => ({
-        messages: isAllowed() ? archive.recent(scope, since, timestamp).map(reportExcerpt) : [],
-      }), start, previous),
+      defineHistoryTool(async (query, range) => await canRead() ? {
+        matches: archive.search(scope, query, timestamp, range).map(reportExcerpt),
+      } : historyDenied(), isAllowed),
+      defineReportRecentHistoryTool(async since => await canRead() ? {
+        messages: archive.recent(scope, since, timestamp).map(reportExcerpt),
+      } : historyDenied(), start, previous, isAllowed),
       defineHeartbeatActivityTool(isAllowed, start, since => ({
         ...incidents.countsSince(scope, since),
         heartbeatErrors: store.failuresSince(scope, since),
-      })),
+      }), canRead),
     ], new Set(['read_archive', 'read_heartbeat_activity']));
     const result = await runChatTurn(router, ledger, {
       ...scope, model,
@@ -75,7 +86,10 @@ export function createHeartbeatReports(options: {
       ],
     }, registry, isAllowed, async (tool, output) => {
       if (tool === 'heartbeat_activity') return output;
-      return await guard.screen(output, 'tool result', scope) === 'safe'
+      if (!isAllowed()) return JSON.stringify(historyDenied());
+      const verdict = await guard.screen(output, 'tool result', scope);
+      if (!isAllowed()) return JSON.stringify(historyDenied());
+      return verdict === 'safe'
         ? output : JSON.stringify({ error: 'Dữ liệu này chưa đủ điều kiện đưa vào báo cáo.' });
     }, item => options.trace?.record(scope, item));
     if (!isAllowed()) return { status: 'cancelled' };
@@ -83,6 +97,7 @@ export function createHeartbeatReports(options: {
     if (result?.status !== 'ok' || !result.content) return { status: 'failed' };
     if (result.content === emptyReply) return { status: 'quiet' };
     const verdict = await guard.screen(result.content, 'reply', scope);
+    if (!isAllowed()) return { status: 'cancelled' };
     if (verdict !== 'safe') return { status: verdict === 'unavailable' ? 'failed' : verdict };
     return { status: 'ready', content: result.content };
   };

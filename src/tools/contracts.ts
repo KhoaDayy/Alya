@@ -11,6 +11,8 @@ export type ToolMetadata = {
   /** Extra grants for this tool. The caller checks channel access throughout the turn. */
   readonly permissions: readonly ToolPermission[];
   readonly effects: readonly [ToolEffect, ...ToolEffect[]];
+  /** Narrow the declared effects for a call with schema-validated arguments. */
+  readonly effectsForArgs?: (args: unknown) => ToolMetadata['effects'];
   readonly resultLimitBytes: number;
   readonly availability: ToolAvailability;
 };
