@@ -14,7 +14,7 @@ import { createHeartbeatReports } from '../dist/heartbeat/report.js';
 import { createHeartbeatScheduler } from '../dist/heartbeat/scheduler.js';
 import { createHeartbeatStore } from '../dist/heartbeat/store.js';
 import { embeddingDimensions } from '../dist/llm/embedding.js';
-import { createArchive } from '../dist/memory/archive.js';
+import { createArchive, idleMs } from '../dist/memory/archive.js';
 import { createMemoryStore } from '../dist/memory/mem0.js';
 import { createMemoryService } from '../dist/memory/memory.js';
 import { defineRecentHistoryTool } from '../dist/tools/recent-history.js';
@@ -91,15 +91,20 @@ test('live history discards foreign messages and opted-out authors and checks pe
   assert.equal(calls, 2);
 });
 
-function setupMemory(t, store, onExtract = () => {}) {
+const favorite = 'tớ thích trồng sen đá';
+
+function setupMemory(t, store, onExtract = () => {}, quotes = [favorite, favorite]) {
   const db = inMemoryDb(t);
   const archive = createArchive(db, () => now);
   const channels = createChannelWhitelist(db);
   channels.add(scope.guildId, scope.channelId);
-  const quote = 'tớ thích trồng sen đá';
-  const source = { ...scope, messageId: 'remember-message', createdAt: now, content: `Nhớ rằng ${quote}` };
+  const [quote] = quotes;
+  const source = {
+    ...scope, messageId: 'remember-message', createdAt: now,
+    content: `Nhớ rằng ${[...new Set(quotes)].join(' và ')}`,
+  };
   archive.upsert(source);
-  const fact = { row: 0, scope: 'personal', quote };
+  const facts = quotes.map(quote => ({ row: 0, scope: 'personal', quote }));
   const makeService = (guard) => createMemoryService({
     archive, store, channels, allowedGuildIds: new Set([scope.guildId]),
     ledger: createUsageLedger(db, () => new Date(now)), model, guard,
@@ -107,14 +112,14 @@ function setupMemory(t, store, onExtract = () => {}) {
       onExtract(JSON.parse(request.messages[1].content));
       return {
         model: 'tencent/Hy4-flash', usage: { prompt_tokens: 20, completion_tokens: 15 },
-        choices: [{ message: { content: JSON.stringify({ facts: [fact, fact] }) } }],
+        choices: [{ message: { content: JSON.stringify({ facts }) } }],
       };
     } } } },
   });
   return { db, archive, source, quote, makeService };
 }
 
-test('remember combines concurrent calls and recognizes a saved source from a new service instance', async t => {
+test('remember combines concurrent calls and deduplicates the same fact across service instances', async t => {
   let embeddings = 0;
   const vector = Array(embeddingDimensions).fill(0);
   vector[0] = 1;
@@ -127,17 +132,91 @@ test('remember combines concurrent calls and recognizes a saved source from a ne
   const approve = { memoryCandidates: async () => new Set([0, 1]) };
   const memory = makeService(approve);
   assert.deepEqual(await Promise.all([memory.remember(source, () => true), memory.remember(source, () => true)]), [true, true]);
+  const extracted = { explicit: 'personal', rows: [{ row: 0, text: quote }] };
+  assert.deepEqual(seen, [extracted]);
   assert.equal(await makeService(approve).remember(source, () => true), true);
   assert.equal(embeddings, 1);
-  assert.deepEqual(seen, [{ explicit: 'personal', rows: [{ row: 0, text: quote }] }]);
+  assert.deepEqual(seen, [extracted, extracted]);
   assert.deepEqual((await store.list(scope)).map(item => item.memory), [quote]);
+});
+
+test('remember retries unsaved facts after a partial write without writing the saved fact twice', async t => {
+  const vector = Array(embeddingDimensions).fill(0);
+  vector[0] = 1;
+  const embedded = [];
+  const persisted = await createMemoryStore(':memory:', async text => {
+    embedded.push(text);
+    return vector;
+  });
+  const second = 'tớ thích đạp xe';
+  const saveError = new Error('Second write failed');
+  let fail = true;
+  const store = {
+    ...persisted,
+    async add(source, placement, messageId, quote, isAllowed) {
+      if (fail && quote === second) throw saveError;
+      return persisted.add(source, placement, messageId, quote, isAllowed);
+    },
+  };
+  const { source, makeService } = setupMemory(t, store, undefined, [favorite, second]);
+  const guard = { memoryCandidates: async () => new Set([0, 1]) };
+  await assert.rejects(makeService(guard).remember(source, () => true), error => error === saveError);
+  assert.deepEqual((await persisted.list(scope)).map(item => item.memory), [favorite]);
+  fail = false;
+  assert.equal(await makeService(guard).remember(source, () => true), true);
+  assert.deepEqual(new Set((await persisted.list(scope)).map(item => item.memory)), new Set([favorite, second]));
+  assert.deepEqual(embedded, [favorite, second]);
+});
+
+test('idle review notifies the author of a saved fact when new chat interrupts the remaining writes', async t => {
+  const db = inMemoryDb(t);
+  const channels = createChannelWhitelist(db);
+  channels.add(scope.guildId, scope.channelId);
+  let time = now;
+  const archive = createArchive(db, () => time);
+  const second = 'tớ thích đạp xe';
+  archive.upsert({ ...scope, messageId: 'idle-source', createdAt: time, content: `${favorite} và ${second}` });
+  archive.participated(scope, time, time);
+  time += idleMs;
+  const [review] = archive.due();
+  const written = [];
+  const store = {
+    async add(_source, _placement, _messageId, quote, isAllowed) {
+      if (quote === second) {
+        archive.touch(scope, time);
+        archive.upsert({ ...scope, messageId: 'new-chat', createdAt: time, content: 'Mình vừa về tới nhà.' });
+        assert.equal(isAllowed(), false);
+        return false;
+      }
+      assert.equal(isAllowed(), true);
+      written.push(quote);
+      return true;
+    },
+  };
+  const memory = createMemoryService({
+    archive, store, channels, allowedGuildIds: new Set([scope.guildId]),
+    ledger: createUsageLedger(db, () => new Date(now)), model,
+    guard: { worthReviewing: async () => true, memoryCandidates: async () => new Set([0, 1]) },
+    router: { chat: { completions: { create: async () => ({
+      model: 'tencent/Hy4-flash', usage: { prompt_tokens: 20, completion_tokens: 15 },
+      choices: [{ message: { content: JSON.stringify({
+        facts: [favorite, second].map(quote => ({ row: 0, scope: 'personal', quote })),
+      }) } }],
+    }) } } },
+  });
+  const notified = [];
+  await memory.review(review, async userId => { notified.push(userId); });
+  assert.deepEqual(written, [favorite]);
+  assert.equal(archive.reviewIsCurrent(review), false);
+  assert.deepEqual(notified, [scope.userId]);
+  assert.equal(archive.state(scope).notified, 1);
 });
 
 test('remember rejects a forged source, opt-out, and permission loss during moderation', async t => {
   let extractions = 0;
   let writes = 0;
   let allowed = true;
-  const store = { hasSource: async () => false, add: async () => { writes++; return true; } };
+  const store = { add: async () => { writes++; return true; } };
   const { archive, source, makeService } = setupMemory(t, store, () => { extractions++; });
   const memory = makeService({ memoryCandidates: async () => {
     allowed = false;
@@ -163,7 +242,6 @@ test('remember rejects a forged source, opt-out, and permission loss during mode
 test('chat remembers only the current approved message when the model calls remember twice', async t => {
   const written = [];
   const store = {
-    hasSource: async () => false,
     add: async (source, scope, messageId, quote) => { written.push({ source, scope, messageId, quote }); return true; },
   };
   const { db, source, quote, makeService } = setupMemory(t, store);

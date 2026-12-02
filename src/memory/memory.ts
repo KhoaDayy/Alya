@@ -52,11 +52,15 @@ export function createMemoryService(options: {
     archive.finishPurge(job);
   }
 
-  async function save(rows: ArchiveMessage[], isAllowed: () => boolean, explicit?: ReturnType<typeof rememberRequest>) {
+  async function save(
+    rows: ArchiveMessage[],
+    isAllowed: () => boolean,
+    savedUsers: Set<string>,
+    explicit?: ReturnType<typeof rememberRequest>,
+  ) {
     const facts = await extract(rows, () => isAllowed() && rows.every(isLive), explicit);
-    const saved = new Set<string>();
     const first = rows[0];
-    if (facts.length === 0 || !first) return saved;
+    if (facts.length === 0 || !first) return;
     const approved = await guard?.memoryCandidates(facts.map(fact => fact.quote), {
       guildId: first.guildId,
       userId: explicit ? first.userId : null,
@@ -72,10 +76,9 @@ export function createMemoryService(options: {
       const stillAllowed = () => isAllowed() && isLive(source);
       if (await mutations(async () => stillAllowed() && store.add(source, fact.scope, source.messageId, fact.quote, stillAllowed))) {
         written.add(key);
-        saved.add(source.userId);
+        savedUsers.add(source.userId);
       }
     }
-    return saved;
   }
 
   async function notice(scope: MemberScope, send: () => Promise<void>) {
@@ -101,12 +104,10 @@ export function createMemoryService(options: {
       if (!explicit || looksSensitive(source.content) || !isAllowed()) return false;
       let attempt = remembering.get(source.messageId);
       if (!attempt) {
-        attempt = (async () => {
-          const previous = await store.hasSource(source);
-          if (!isAllowed()) return false;
-          if (previous) return true;
-          return (await save([source], isAllowed, explicit)).size > 0;
-        })().finally(() => { remembering.delete(source.messageId); });
+        const savedUsers = new Set<string>();
+        attempt = save([source], isAllowed, savedUsers, explicit)
+          .then(() => savedUsers.size > 0)
+          .finally(() => { remembering.delete(source.messageId); });
         remembering.set(source.messageId, attempt);
       }
       return await attempt && isAllowed();
@@ -119,10 +120,15 @@ export function createMemoryService(options: {
       if (guard && !await guard.worthReviewing(rows.map(row => row.content.slice(0, 400)), {
         guildId: review.guildId, userId: null, isAllowed: () => stillIdle() && rows.every(isLive),
       })) return;
-      const saved = await save(rows, stillIdle);
-      for (const userId of saved) {
-        if (!stillIdle()) return;
-        await notice({ ...review, userId }, () => notify(userId));
+      const savedUsers = new Set<string>();
+      try {
+        await save(rows, stillIdle, savedUsers);
+      } finally {
+        // New chat can end the review while previously committed facts still need a notice.
+        for (const userId of savedUsers) {
+          if (!canRead()) break;
+          await notice({ ...review, userId }, () => notify(userId));
+        }
       }
     },
     async search(scope: MemberScope, query: string, canRead = () => true) {

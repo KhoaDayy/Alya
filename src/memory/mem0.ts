@@ -45,16 +45,6 @@ export async function createMemoryStore(dbPath: string, embed: Embedding) {
     request.run({ ...scope, vectors: new Map() }, fn);
 
   return {
-    async hasSource(scope: MemberScope & { messageId: string }) {
-      for (const kind of ['personal', 'shared'] as const) {
-        const { results } = await memory.getAll({
-          filters: { user_id: owner(scope), agent_id: placement(scope, kind), run_id: scope.messageId },
-          topK: 1,
-        });
-        if (results.length) return true;
-      }
-      return false;
-    },
     async add(scope: MemberScope, kind: Placement, messageId: string, fact: string, isAllowed: () => boolean) {
       const userId = owner(scope);
       const agentId = placement(scope, kind);
