@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { Collection, Events, MessageFlags, PermissionFlagsBits, PermissionsBitField } from 'discord.js';
 import { createUsageLedger } from '../dist/budget/ledger.js';
@@ -26,8 +27,15 @@ test('trace is ephemeral and limited to the authorized current channel', async t
   const guildId = 'server-test';
   const channelId = '123456789012345678';
   channels.add(guildId, channelId);
-  trace.record({ guildId, channelId }, { tool: 'web_search', outcome: 'ok', durationMs: 143 });
-  trace.record({ guildId, channelId: 'elsewhere' }, { tool: 'private_tool', outcome: 'ok', durationMs: 95 });
+  function record(channelId, toolName, durationMs) {
+    const turnId = randomUUID();
+    trace.record({ guildId, channelId }, {
+      turnId, turnKind: 'discord', callId: `${turnId}:1`, callIndex: 1, toolName,
+      status: 'ok', attempts: 1, durationMs, truncated: false,
+    });
+  }
+  record(channelId, 'web_search', 143);
+  record('elsewhere', 'private_tool', 95);
   const replies = [];
   const interaction = {
     commandName: 'alya', guildId, channelId, inGuild: () => true, isChatInputCommand: () => true,

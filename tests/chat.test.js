@@ -251,7 +251,7 @@ test('Alya phrases the weekday using current Discord clock data across local mid
     const result = body.messages.find(message => message.role === 'tool');
     if (!result) return { tool_calls: [{ id: 'clock', type: 'function', function: { name: 'get_local_time', arguments: '{}' } }] };
     const facts = JSON.parse(result.content);
-    assert.deepEqual(facts, { date: '2026-12-01', weekday: 'Thứ Ba', timeZone: 'Asia/Ho_Chi_Minh', time: '00:05:00' });
+    assert.deepEqual(facts, { status: 'ok', data: { date: '2026-12-01', weekday: 'Thứ Ba', timeZone: 'Asia/Ho_Chi_Minh', time: '00:05:00' } });
     return { content: 'Qua nửa đêm rồi, thứ Ba nha cậu!' };
   });
   makeMessage('20', 'alya', 'Alya', 'Hôm nay là thứ Sáu, 19/9/2025.', { bot: true });
@@ -284,11 +284,11 @@ test('chat runs only registered tools with valid args and charges every completi
   const toolMessages = requests[1].body.messages.filter(({ role }) => role === 'tool');
   assert.deepEqual(toolMessages.map(message => message.tool_call_id), ['calendar', 'search', 'wrong-scope', 'unknown']);
   assert.deepEqual(JSON.parse(toolMessages[0].content), {
-    date: '2026-12-02', weekday: 'Thứ Tư', timeZone: 'Asia/Ho_Chi_Minh',
+    status: 'ok', data: { date: '2026-12-02', weekday: 'Thứ Tư', timeZone: 'Asia/Ho_Chi_Minh' },
   });
-  assert.match(JSON.parse(toolMessages[1].content).matches[0].content, /Ga Mây/);
-  assert.ok(JSON.parse(toolMessages[2].content).error);
-  assert.ok(JSON.parse(toolMessages[3].content).error);
+  assert.match(JSON.parse(toolMessages[1].content).data.matches[0].content, /Ga Mây/);
+  assert.equal(JSON.parse(toolMessages[2].content).code, 'invalid_args');
+  assert.equal(JSON.parse(toolMessages[3].content).code, 'denied');
   assert.deepEqual(fetches.filter(options => options.limit === 100), [
     { before: '30', limit: 100, cache: false },
   ]);
@@ -355,10 +355,10 @@ test('web lookup keeps verified search evidence when extraction fails mid-turn',
     }
     const results = request.messages.filter(message => message.role === 'tool');
     if (!results.length) return call('skill_view', { name: 'tra-tin-moi' });
-    assert.match(JSON.parse(results[0].content).content, /Phân biệt thời điểm sự kiện/);
+    assert.match(JSON.parse(results[0].content).data.content, /Phân biệt thời điểm sự kiện/);
     if (results.length === 1) return call('web_search', { query: 'tin mới', time_range: 'day' });
     if (results.length === 2) return call('web_extract', { urls: ['https://example.com/tin'] });
-    assert.ok(JSON.parse(results[2].content).error);
+    assert.equal(JSON.parse(results[2].content).status, 'error');
     return { content: 'Theo trích đoạn, sự kiện đã diễn ra [S1]. [S99]' };
   }, true, true, routerTools);
   const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tra tin mới hôm nay', { mentioned: true }));
@@ -442,9 +442,9 @@ test('a recent image is sent to the model only when it requests that image', { t
   assert.equal(typeof requests[0].body.messages[1].content, 'string');
   assert.match(requests[1].body.messages[1].content[1].image_url.url, /photo-1\.png/);
   const result = requests[2].body.messages.find(({ role }) => role === 'tool');
-  assert.deepEqual(JSON.parse(result.content), { messageId: '20', images: [
+  assert.deepEqual(JSON.parse(result.content), { status: 'ok', data: { messageId: '20', images: [
     { number: 1, name: 'photo-1.png', status: 'described', caption: 'Một chiếc ô màu đỏ.' },
-  ] });
+  ] } });
 });
 
 test('an unverified vision route receives only text and marks the image unavailable', { timeout: 8_000 }, async (t) => {

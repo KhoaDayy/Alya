@@ -8,6 +8,7 @@ import { createUsageLedger } from '../dist/budget/ledger.js';
 import { createChannelIncidents } from '../dist/db/channel-incidents.js';
 import { createChannelWhitelist } from '../dist/db/channel-whitelist.js';
 import { openDatabase } from '../dist/db/database.js';
+import { createToolTrace } from '../dist/db/tool-trace.js';
 import { createHeartbeatManager, heartbeatRequest } from '../dist/heartbeat/manage.js';
 import { createHeartbeatReports } from '../dist/heartbeat/report.js';
 import { createHeartbeatScheduler } from '../dist/heartbeat/scheduler.js';
@@ -162,7 +163,7 @@ test('heartbeat report tools read target history and incident counts without exp
       message = { tool_calls: ['recent_history', 'heartbeat_activity'].map((name, index) =>
         ({ id: `call-${index}`, type: 'function', function: { name, arguments: '{}' } })) };
     } else {
-      const inputs = request.messages.filter(item => item.role === 'tool').map(item => JSON.parse(item.content));
+      const inputs = request.messages.filter(item => item.role === 'tool').map(item => JSON.parse(item.content).data);
       assert.equal(inputs[0].messages.length, 1);
       assert.match(inputs[0].messages[0].text, /Vườn sen/);
       assert.deepEqual(inputs[1], { blocks: 1, chatErrors: 1, heartbeatErrors: 0 });
@@ -170,14 +171,21 @@ test('heartbeat report tools read target history and incident counts without exp
     }
     return { model: 'tencent/Hy4-flash', usage: { prompt_tokens: 15, completion_tokens: 10 }, choices: [{ message }] };
   } } } };
+  const trace = createToolTrace(db, () => time);
   const report = createHeartbeatReports({
     incidents: createChannelIncidents(db), archive, store, router, ledger, now: () => time, soul: 'Cậu là Alya.',
     model: 'deepinfra/tencent/Hy4-flash',
     guard: { route: async () => ({ status: 'ok' }), screen: async () => 'safe' },
+    trace,
   });
   assert.ok(store.enqueue(heartbeat, 'manual'));
   const run = store.claim();
   assert.deepEqual(await report(run, () => true), { status: 'ready', content: 'Vườn sen mở cửa hôm nay.' });
+  const rows = trace.recent(settings);
+  assert.deepEqual(rows.map(row => [row.tool, row.callIndex, row.resultCode]), [
+    ['heartbeat_activity', 2, 'ok'], ['recent_history', 1, 'ok'],
+  ]);
+  assert.equal(rows[0].turnId, rows[1].turnId);
   assert.equal(ledger.summary().reserved, 0);
   assert.ok(ledger.summary().spent > 0);
 });

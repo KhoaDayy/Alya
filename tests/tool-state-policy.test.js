@@ -261,7 +261,7 @@ test('chat remembers only the current approved message when the model calls reme
         ({ id, type: 'function', function: { name: 'remember', arguments: '{}' } })) };
     } else {
       const toolResults = request.messages.filter(item => item.role === 'tool').map(item => JSON.parse(item.content));
-      assert.deepEqual(toolResults[0], { saved: true });
+      assert.deepEqual(toolResults[0], { status: 'ok', data: { saved: true } });
       assert.equal(toolResults[1]?.code, 'denied');
       message = { content: 'Ừ, tớ nhớ rồi.' };
     }

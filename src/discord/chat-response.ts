@@ -13,6 +13,7 @@ import type { GeneratedImage, RouterTools, WebSource } from '../providers/9route
 import type { ToolPermission } from '../tools/contracts.js';
 import { defineRecentHistoryTool } from '../tools/recent-history.js';
 import { createToolRegistry } from '../tools/registry.js';
+import { formatToolResult } from '../tools/result-budget.js';
 import { historyDenied, stateToolError } from '../tools/state-policy.js';
 import { imagesIn } from '../vision/attachments.js';
 import type { DiscordImage } from '../vision/attachments.js';
@@ -205,7 +206,7 @@ export function createChatResponder(options: ChatResponseOptions) {
       if (outcome === 'blocked') blockedTool = true;
       const code = outcome === 'limit' ? 'rate_limited' : outcome;
       return { code, message: 'Không thể cung cấp nội dung từ công cụ này.' };
-    }), item => options.trace?.record(scope, item));
+    }), undefined, { formatToolResult, onDispatch: event => options.trace?.record(scope, event) });
     if (blockedTool) return refuse('tool');
     if (result?.status === 'limit') return send(limitReply, false);
     content = result?.status === 'ok' ? result.content : undefined;
