@@ -1,0 +1,22 @@
+import type Database from 'better-sqlite3';
+import migration1 from './001-channel-whitelist.js';
+import migration2 from './002-usage-ledger.js';
+import migration3 from './003-image-captions.js';
+import migration4 from './004-memory.js';
+import migration5 from './005-moderation-events.js';
+import migration6 from './006-heartbeats.js';
+import migration7 from './007-user-quotas.js';
+import migration8 from './008-tool-runs.js';
+
+const migrations = [migration1, migration2, migration3, migration4, migration5, migration6, migration7, migration8];
+
+export function migrateDatabase(db: Database.Database): void {
+  db.transaction(() => {
+    const version = db.pragma('user_version', { simple: true });
+    if (typeof version !== 'number' || version < 0 || version > migrations.length) {
+      throw new Error(`Phiên bản SQLite không được hỗ trợ: ${version}`);
+    }
+    for (const sql of migrations.slice(version)) db.exec(sql);
+    if (version < migrations.length) db.pragma(`user_version = ${migrations.length}`);
+  }).immediate();
+}

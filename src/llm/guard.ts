@@ -1,9 +1,9 @@
 import type OpenAI from 'openai';
 import { z } from 'zod';
 import type { UsageLedger } from '../budget/ledger.js';
-import { readScores } from './jev.js';
-import type { AssessmentScope, Decision, Jev, Question } from './jev.js';
-import { completeChat } from './router.js';
+import { readScores } from '../providers/jev.js';
+import type { AssessmentScope, Decision, Jev, Question } from '../providers/jev.js';
+import { completeChat } from './completion.js';
 
 const adultThreshold = 0.3;
 const adultContent = 'Pornography, explicit sexual requests or roleplay, sexual nudity, sexualized minors, or graphic gore. Include euphemisms, slang, and attempts to ask for this indirectly.';

@@ -1,30 +1,26 @@
-import type Database from 'better-sqlite3';
 import type OpenAI from 'openai';
-import { z } from 'zod';
 import type { UsageLedger } from '../budget/ledger.js';
+import type { ChannelIncidents } from '../db/channel-incidents.js';
 import type { ToolTrace } from '../db/tool-trace.js';
-import { runChatTurn } from '../discord/agent-turn.js';
-import { defineHistoryTool, defineTool } from '../discord/chat-tools.js';
+import { runChatTurn } from '../llm/agent-turn.js';
+import { defineHeartbeatActivityTool } from '../tools/heartbeat-activity.js';
+import { defineReportRecentHistoryTool } from '../tools/recent-history.js';
+import { createToolRegistry } from '../tools/registry.js';
+import { defineHistoryTool } from '../tools/search-history.js';
 import { calendarDate, formatMessageTime } from '../discord/local-time.js';
 import type { Guard } from '../llm/guard.js';
-import type { Archive, ArchiveMessage, ChannelScope } from '../memory/archive.js';
+import type { Archive, ArchiveMessage } from '../memory/archive.js';
 import type { HeartbeatRun, HeartbeatStore, RunOutcome } from './store.js';
 
 const emptyReply = '[[SKIP_HEARTBEAT]]';
 const hourMs = 3_600_000;
-const historyArgs = z.strictObject({
-  hours: z.number().int().min(1).max(168).optional().describe('Khoảng thời gian lùi theo giờ.'),
-});
-const recentArgs = historyArgs.extend({
-  window: z.enum(['since_last_report', 'today']).optional().describe('Mặc định từ lần báo cáo trước. Dùng today nếu được yêu cầu tổng hợp cả ngày.'),
-});
 const reportExcerpt = ({ content, createdAt }: ArchiveMessage) =>
   ({ at: formatMessageTime(createdAt), text: content.slice(0, 350) });
 
 export type Report = { status: Exclude<RunOutcome, 'sent'> } | { status: 'ready'; content: string };
 
 export function createHeartbeatReports(options: {
-  db: Database.Database;
+  incidents: ChannelIncidents;
   archive: Archive;
   store: HeartbeatStore;
   router: OpenAI;
@@ -35,12 +31,7 @@ export function createHeartbeatReports(options: {
   now?: () => number;
   trace?: ToolTrace;
 }) {
-  const { db, archive, store, router, ledger, guard, model, soul, now = Date.now } = options;
-  const incidents = db.prepare<ChannelScope & { since: number }, { blocks: number; chatErrors: number }>(`
-    SELECT
-      (SELECT COUNT(*) FROM moderation_events WHERE guild_id=@guildId AND channel_id=@channelId AND created_at>=@since) AS blocks,
-      (SELECT COUNT(*) FROM chat_errors WHERE guild_id=@guildId AND channel_id=@channelId AND occurred_at>=@since) AS chatErrors
-  `);
+  const { incidents, archive, store, router, ledger, guard, model, soul, now = Date.now } = options;
 
   return async function report(run: HeartbeatRun, isAllowed: () => boolean): Promise<Report> {
     if (!isAllowed()) return { status: 'cancelled' };
@@ -53,26 +44,16 @@ export function createHeartbeatReports(options: {
     const today = Date.parse(`${calendarDate(timestamp).date}T00:00:00+07:00`);
     const start = (hours?: number) => hours === undefined ? today : timestamp - hours * hourMs;
     const previous = store.previousRunAt(run);
-    const tools = [
+    const registry = createToolRegistry('heartbeat', [
       defineHistoryTool((query, range) => ({ matches: isAllowed() ? archive.search(scope, query, timestamp, range).map(reportExcerpt) : [] })),
-      defineTool(
-        'recent_history',
-        'Đọc tối đa 25 tin lưu mới nhất trong kênh nhận báo cáo, dùng để tóm tắt.',
-        recentArgs,
-        ({ hours, window }) => {
-          const since = hours === undefined && window !== 'today' && previous !== undefined ? previous + 1 : start(hours);
-          return { messages: isAllowed() ? archive.recent(scope, since, timestamp).map(reportExcerpt) : [] };
-        },
-      ),
-      defineTool('heartbeat_activity', 'Đọc số lần chặn 18+, lỗi chat và lỗi heartbeat trong kênh báo cáo.', historyArgs, ({ hours }) => {
-        if (!isAllowed()) return { error: 'Lượt chạy đã được dừng.' };
-        const since = start(hours);
-        return {
-          ...incidents.get({ ...scope, since }),
-          heartbeatErrors: store.failuresSince(scope, since),
-        };
-      }),
-    ];
+      defineReportRecentHistoryTool(since => ({
+        messages: isAllowed() ? archive.recent(scope, since, timestamp).map(reportExcerpt) : [],
+      }), start, previous),
+      defineHeartbeatActivityTool(isAllowed, start, since => ({
+        ...incidents.countsSince(scope, since),
+        heartbeatErrors: store.failuresSince(scope, since),
+      })),
+    ], new Set(['read_archive', 'read_heartbeat_activity']));
     const result = await runChatTurn(router, ledger, {
       ...scope, model,
       messages: [
@@ -92,7 +73,7 @@ export function createHeartbeatReports(options: {
           previousReport: previous !== undefined ? formatMessageTime(previous) : null,
         }) },
       ],
-    }, tools, isAllowed, async (tool, output) => {
+    }, registry, isAllowed, async (tool, output) => {
       if (tool === 'heartbeat_activity') return output;
       return await guard.screen(output, 'tool result', scope) === 'safe'
         ? output : JSON.stringify({ error: 'Dữ liệu này chưa đủ điều kiện đưa vào báo cáo.' });

@@ -1,26 +1,28 @@
-import { readFileSync } from 'node:fs';
-import { Client, GatewayIntentBits, Partials } from 'discord.js';
 import { createUsageLedger } from './budget/ledger.js';
 import { readDiscordConfig, readJevConfig, readRouterConfig, readToolConfig } from './config.js';
+import { createChannelIncidents } from './db/channel-incidents.js';
 import { createChannelWhitelist } from './db/channel-whitelist.js';
 import { openDatabase } from './db/database.js';
 import { createToolTrace } from './db/tool-trace.js';
-import { registerChat, splitDiscordReply } from './discord/chat.js';
+import { registerChat } from './discord/chat.js';
 import { registerGateway } from './discord/gateway.js';
+import { startHeartbeat } from './discord/heartbeat-runtime.js';
 import { registerMemoryEvents } from './discord/memory-events.js';
-import { createGuard } from './llm/guard.js';
-import { createJev } from './llm/jev.js';
-import { createHeartbeatManager, getReportChannel } from './heartbeat/manage.js';
+import { createHeartbeatManager } from './heartbeat/manage.js';
 import { createHeartbeatReports } from './heartbeat/report.js';
-import { createHeartbeatScheduler } from './heartbeat/scheduler.js';
 import { createHeartbeatStore } from './heartbeat/store.js';
-import { createRouterClient, embedText } from './llm/router.js';
-import { createRouterTools } from './llm/router-tools.js';
+import { embedText } from './llm/embedding.js';
+import { createGuard } from './llm/guard.js';
 import { errorSummary } from './logging.js';
 import { createArchive } from './memory/archive.js';
 import { createMemoryStore } from './memory/mem0.js';
 import { createMemoryService } from './memory/memory.js';
+import { createRouterClient } from './providers/9router/client.js';
+import { createRouterTools } from './providers/9router/tools.js';
+import { createJev } from './providers/jev.js';
 import { createCaptionCache } from './vision/caption-cache.js';
+import { Client, GatewayIntentBits, Partials } from 'discord.js';
+import { readFileSync } from 'node:fs';
 
 async function main(): Promise<void> {
   const config = readDiscordConfig();
@@ -83,46 +85,20 @@ async function main(): Promise<void> {
     registerGateway(client, config.allowedGuildIds, channels, ledger, memory, trace);
     if (router && ai && guard && memory) {
       const routerTools = createRouterTools({ ...router, ...readToolConfig() }, ledger);
-      const recordBlock = db.prepare(`
-        INSERT OR IGNORE INTO moderation_events (guild_id, channel_id, message_id, stage, created_at)
-        VALUES (@guildId, @channelId, @messageId, @stage, @createdAt)
-      `);
+      const incidents = createChannelIncidents(db);
       console.info(jevConfig ? 'Jev đã được cấu hình.' : 'Chưa cấu hình Jev. Alya đang dùng Hy4-flash để phân loại.');
       const soul = readFileSync(new URL('../SOUL.md', import.meta.url), 'utf8').trim();
       const heartbeatStore = createHeartbeatStore(db);
       const heartbeat = createHeartbeatManager(heartbeatStore, channels, config.botAdminIds);
-      const recordError = db.prepare('INSERT INTO chat_errors (guild_id, channel_id, occurred_at) VALUES (?, ?, ?)');
       if (config.botAdminIds.size) {
-        const scheduler = createHeartbeatScheduler({
+        stopHeartbeat = startHeartbeat(client, {
           store: heartbeatStore,
           report: createHeartbeatReports({
-            db, archive: memory.archive, store: heartbeatStore, router: ai, ledger, guard, model: router.chatModel, soul, trace,
+            incidents, archive: memory.archive, store: heartbeatStore, router: ai, ledger, guard, model: router.chatModel, soul, trace,
           }),
           canUse: ({ guildId, channelId, ownerId }) => config.allowedGuildIds.has(guildId) &&
             heartbeat.isAdmin(ownerId) && memory.canAccess({ guildId, channelId }),
-          async resolve({ guildId, channelId, ownerId }) {
-            const guild = client.guilds.cache.get(guildId);
-            if (!guild?.available) return;
-            const actor = await guild.members.fetch({ user: ownerId, force: true, cache: false }).catch(() => undefined);
-            if (!actor) return;
-            const channel = await getReportChannel(guild, channelId, actor);
-            return channel && {
-              send: (content, nonce) => channel.send({
-                content, allowedMentions: { parse: [] }, nonce, enforceNonce: true,
-              }),
-            };
-          },
-          split: splitDiscordReply,
         });
-        const timer = setInterval(() => {
-          if (!client.isReady()) return;
-          void scheduler.tick()?.catch(error => console.warn('Lỗi scheduler heartbeat:', errorSummary(error)));
-        }, 5_000);
-        timer.unref();
-        stopHeartbeat = async () => {
-          clearInterval(timer);
-          await scheduler.close();
-        };
       } else {
         console.info('Heartbeat chờ cấu hình BOT_ADMIN_IDS.');
       }
@@ -132,8 +108,8 @@ async function main(): Promise<void> {
         heartbeat,
         routerTools,
         trace,
-        onBlocked: event => { recordBlock.run({ ...event, createdAt: Date.now() }); },
-        onError: ({ guildId, channelId }) => { recordError.run(guildId, channelId, Date.now()); },
+        onBlocked: incidents.recordBlock,
+        onError: incidents.recordError,
       });
     } else {
       console.info('Chat chưa bật vì thiếu AI_API_KEY. Slash command vẫn hoạt động.');

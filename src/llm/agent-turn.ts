@@ -2,9 +2,9 @@ import type OpenAI from 'openai';
 import type { ChatCompletionMessageFunctionToolCall } from 'openai/resources/chat/completions';
 import type { UsageLedger } from '../budget/ledger.js';
 import type { ToolOutcome } from '../db/tool-trace.js';
-import { completeChat } from '../llm/router.js';
-import type { ChatRequest } from '../llm/router.js';
-import type { ChatTool } from './chat-tools.js';
+import { completeChat } from './completion.js';
+import type { ChatRequest } from './completion.js';
+import type { ToolRegistry } from '../tools/registry.js';
 
 const maxToolCalls = 4;
 
@@ -21,13 +21,12 @@ export async function runChatTurn(
   router: OpenAI,
   ledger: UsageLedger,
   request: Omit<ChatRequest, 'probe' | 'tools'>,
-  tools: ChatTool[],
+  registry: ToolRegistry,
   channelAllowed: () => boolean,
   screenTool?: (toolName: string, content: string) => Promise<string>,
   onToolRun?: (item: ToolOutcome) => void,
 ) {
-  const registry = new Map(tools.map(tool => [tool.definition.function.name, tool]));
-  const definitions = tools.map(tool => tool.definition);
+  const definitions = registry.definitions;
   const messages = [...request.messages];
   let remainingCalls = maxToolCalls;
 

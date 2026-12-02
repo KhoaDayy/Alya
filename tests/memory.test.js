@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { createUsageLedger } from '../dist/budget/ledger.js';
 import { createChannelWhitelist } from '../dist/db/channel-whitelist.js';
 import { openDatabase } from '../dist/db/database.js';
-import { embedText } from '../dist/llm/router.js';
+import { embedText } from '../dist/llm/embedding.js';
 import { createArchive, idleMs } from '../dist/memory/archive.js';
 import { createMemoryStore } from '../dist/memory/mem0.js';
 import { createMemoryService } from '../dist/memory/memory.js';

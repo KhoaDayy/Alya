@@ -5,12 +5,13 @@ import { createUsageLedger } from '../dist/budget/ledger.js';
 import { picosPerUsd } from '../dist/budget/pricing.js';
 import { imageModel } from '../dist/budget/tool-pricing.js';
 import { openDatabase } from '../dist/db/database.js';
-import { defineHistoryTool } from '../dist/discord/chat-tools.js';
+import { createToolRegistry } from '../dist/tools/registry.js';
+import { defineHistoryTool } from '../dist/tools/search-history.js';
 import { createResearchTools } from '../dist/discord/research-tools.js';
 import { buildDiscordReply, compactSourceLinks } from '../dist/discord/reply-presentation.js';
 import { createTurnSkills } from '../dist/discord/turn-skills.js';
-import { lookupWeather } from '../dist/discord/weather.js';
-import { createRouterTools, publicWebUrl } from '../dist/llm/router-tools.js';
+import { lookupWeather } from '../dist/providers/weather.js';
+import { createRouterTools, publicWebUrl } from '../dist/providers/9router/tools.js';
 
 const scope = { guildId: 'guild', userId: 'author', isAllowed: () => true };
 const config = { baseURL: 'http://127.0.0.1:20128/v1', apiKey: 'test-key', searchModel: 'brave', fetchModel: 'exa', imageModel };
@@ -18,7 +19,7 @@ const route = { needsWeb: true, wantsImage: true, uncertain: false, canSearchHis
 const safeGuard = { screen: async () => 'safe', screenImagePrompt: async () => 'safe' };
 const vision = { enabled: true, prepare: async () => ({ images: [{ caption: 'Một ô màu.' }] }) };
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aLRwAAAAASUVORK5CYII=';
-const lookup = (research, name) => research.tools.find(tool => tool.definition.function.name === name);
+const lookup = (research, name) => createToolRegistry('discord', research.candidates).get(name);
 
 test('web tools use provider IDs, restrict extract to user/search URLs, and attach source citations', async t => {
   const db = openDatabase(':memory:');

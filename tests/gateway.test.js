@@ -144,3 +144,22 @@ test('only managers in an allowed guild can change the whitelist', async (t) => 
   assert.match(replies.at(-1).content, /Ngân sách chung.+5\.000000 USD/);
   assert.equal(replies.at(-1).flags, MessageFlags.Ephemeral);
 });
+
+test('the discovered memory command handles interactions and unknown commands are ignored', async t => {
+  const { handlers } = wireGateway(t);
+  const interact = handlers.get(Events.InteractionCreate);
+  const replies = [];
+  const interaction = {
+    commandName: 'memory',
+    guildId: 'server-test',
+    isChatInputCommand: () => true,
+    inGuild: () => true,
+    reply: async response => replies.push(response),
+  };
+  await interact({ ...interaction, commandName: 'unknown' });
+  assert.deepEqual(replies, []);
+
+  await interact(interaction);
+  assert.equal(replies[0].content, 'Bộ nhớ đang chưa hoạt động.');
+  assert.equal(replies[0].flags, MessageFlags.Ephemeral);
+});

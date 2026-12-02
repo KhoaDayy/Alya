@@ -32,12 +32,6 @@ const meteoResult = z.object({
   }),
 });
 
-export const weatherArgs = z.strictObject({
-  location: z.string().trim().min(2).max(100)
-    .regex(/^[\p{L}\p{M}\d][\p{L}\p{M}\d .,'’()-]*$/u)
-    .describe('Tên thành phố hoặc khu vực, kèm tỉnh hay quốc gia nếu cần phân biệt.'),
-});
-
 async function readJson(url: URL, send: typeof fetch): Promise<unknown> {
   try {
     const response = await send(url, { redirect: 'error', signal: AbortSignal.timeout(3_500) });
