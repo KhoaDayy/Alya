@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { isPackageVersion } from './package-manifest.js';
 import type { PackageLock, SkillPackage } from './package-manifest.js';
+import { resolveSkillPackage } from './sources/index.js';
+import type { SkillPackageRequest } from './sources/index.js';
 import { openSkillStore, skillProfileSchema, skillStorePath, SkillStoreError } from './store.js';
 
 const sourceIds = {
@@ -29,32 +31,14 @@ Sources: clawhub:<owner>/<slug>, skills-sh:<owner>/<repo>/<slug>, hermes:[option
 Store: ALYA_SKILLS_STORE (default data/skills-store.sqlite)
 `;
 
-type SkillSourceRequest = { id: string } & (
-  { version: string; commit?: never } | { version?: never; commit: string }
-);
-type SkillPackageResolver = (request: SkillSourceRequest) => Promise<SkillPackage>;
 type CliDependencies = {
-  resolveSkillPackage?: SkillPackageResolver;
+  resolveSkillPackage?: typeof resolveSkillPackage;
   storePath?: string;
   stdout?: (text: string) => void;
   stderr?: (text: string) => void;
 };
 
 class UsageError extends Error {}
-
-async function loadSourceResolver(): Promise<SkillPackageResolver> {
-  const entry = new URL('./sources/index.js', import.meta.url);
-  try {
-    const adapter: { resolveSkillPackage: SkillPackageResolver } = await import(entry.href);
-    return adapter.resolveSkillPackage;
-  } catch (error) {
-    if (error && typeof error === 'object' && 'code' in error && error.code === 'ERR_MODULE_NOT_FOUND' &&
-        'url' in error && error.url === entry.href) {
-      throw new SkillStoreError('Skill source adapters are unavailable in this build.');
-    }
-    throw error;
-  }
-}
 
 function parseCommand(args: readonly string[]) {
   try {
@@ -149,22 +133,24 @@ export async function runSkillsCli(args: readonly string[], dependencies: CliDep
       return 0;
     }
 
-    let request: SkillSourceRequest;
+    let request: SkillPackageRequest;
+    let pin: string;
     if (source === 'clawhub') {
       if (!values.version || !isPackageVersion(values.version) || values.commit !== undefined) {
         throw new UsageError('ClawHub requires --version with an exact semver.');
       }
-      request = { id: id!, version: values.version };
+      pin = values.version;
+      request = { id: id!, version: pin };
     } else {
       if (!values.commit || !sha1.test(values.commit) || values.version !== undefined) {
         throw new UsageError('Git sources require --commit with a full lowercase commit SHA.');
       }
-      request = { id: id!, commit: values.commit };
+      pin = values.commit;
+      request = { id: id!, commit: pin };
     }
     if (Boolean(values.activate) !== Boolean(expected)) throw new UsageError('--activate and --expect-sha256 must be supplied together.');
     const profile = readProfile(values.profile);
     const operation = command as 'install' | 'update';
-    const pin = request.version ?? request.commit;
     if (expected) {
       store = openSkillStore(path);
       const lock = store.activate(operation, request.id, pin, expected, profile);
@@ -172,7 +158,7 @@ export async function runSkillsCli(args: readonly string[], dependencies: CliDep
       return 0;
     }
 
-    const resolvePackage = dependencies.resolveSkillPackage ?? await loadSourceResolver();
+    const resolvePackage = dependencies.resolveSkillPackage ?? resolveSkillPackage;
     store = openSkillStore(path);
     const change = store.beginChange(operation, request.id);
     let pkg: SkillPackage;

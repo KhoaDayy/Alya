@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +8,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { runSkillsCli } from '../dist/skills/cli.js';
 import { buildPackageManifest } from '../dist/skills/package-manifest.js';
+import { openSkillStore } from '../dist/skills/store.js';
 
 const id = 'clawhub:owner/translate';
 const entrypoint = '---\nname: Translate\ndescription: Translate text.\n---\nPreserve formatting.\n';
@@ -47,34 +49,53 @@ test('help at the actual operator entry point does not open the bot or create a 
   assert.equal(existsSync(storePath), false);
 });
 
-test('the operator entry point resolves a pinned package through the P1 adapter contract', t => {
+test('the operator entry point stages and approves a pinned Git root skill through the P1 adapter', t => {
   const { storePath } = fixture(t);
-  const cli = new URL('../dist/skills/cli.js', import.meta.url);
-  const adapterEntry = new URL('./sources/index.js', cli).href;
-  const { manifest } = bundle();
-  const moduleUrl = source => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
-  const adapter = moduleUrl(`
-    export async function resolveSkillPackage(request) {
-      if (JSON.stringify(request) !== ${JSON.stringify(JSON.stringify({ id, version: '1.0.0' }))}) {
-        throw new Error('Unexpected adapter request');
+  const cli = fileURLToPath(new URL('../dist/skills/cli.js', import.meta.url));
+  const canonicalId = 'skills-sh:owner/repo/translate';
+  const commit = 'a'.repeat(40);
+  const tree = 'b'.repeat(40);
+  const bytes = Buffer.from(entrypoint.replace('description: Translate text.', 'description: Translate text.\nlicense: MIT-0'));
+  const blob = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+  const base = 'https://api.github.com/repos/owner/repo/git';
+  const json = {
+    [`${base}/commits/${commit}`]: { sha: commit, tree: { sha: tree } },
+    [`${base}/trees/${tree}?recursive=1`]: {
+      sha: tree, truncated: false, tree: [
+        { path: 'SKILL.md', type: 'blob', mode: '100644', sha: blob, size: bytes.length },
+      ],
+    },
+  };
+  const fetchFixture = `
+    globalThis.fetch = async url => {
+      if (process.argv.includes('--activate')) throw new Error('Activation must use staged bytes');
+      if (url.href === ${JSON.stringify(`${base}/blobs/${blob}`)}) {
+        return new Response(Buffer.from(${JSON.stringify(bytes.toString('base64'))}, 'base64'));
       }
-      return { manifest: ${JSON.stringify(manifest)}, files: [{ path: 'SKILL.md', bytes: Buffer.from(${JSON.stringify(entrypoint)}) }] };
-    }
-  `);
-  const loader = moduleUrl(`
-    export function resolve(specifier, context, nextResolve) {
-      if (specifier === ${JSON.stringify(adapterEntry)}) return { url: ${JSON.stringify(adapter)}, shortCircuit: true };
-      return nextResolve(specifier, context);
-    }
-  `);
-  const preload = moduleUrl(`import { register } from 'node:module'; register(${JSON.stringify(loader)});`);
-  const result = spawnSync(process.execPath, ['--import', preload, fileURLToPath(cli), 'install', id, '--version', '1.0.0'], {
-    encoding: 'utf8', env: { ...process.env, ALYA_SKILLS_STORE: storePath },
-  });
+      const data = ${JSON.stringify(json)}[url.href];
+      if (!data) throw new Error('Unexpected fixture URL');
+      return Response.json(data);
+    };
+  `;
+  const preload = 'data:text/javascript;base64,' + Buffer.from(fetchFixture).toString('base64');
+  const args = ['--import', preload, cli, 'install', canonicalId, '--commit', commit];
+  const options = { encoding: 'utf8', env: { ...process.env, ALYA_SKILLS_STORE: storePath } };
+  const result = spawnSync(process.execPath, args, options);
   assert.equal(result.status, 0, result.stderr);
   const preview = JSON.parse(result.stdout);
   assert.equal(preview.status, 'staged');
-  assert.equal(preview.sha256, manifest.rawManifestSha256);
+  assert.equal(preview.commit, commit);
+  const approved = spawnSync(process.execPath, [...args, '--activate', '--expect-sha256', preview.sha256], options);
+  assert.equal(approved.status, 0, approved.stderr);
+  const reader = openSkillStore(storePath, { readonly: true });
+  try {
+    const { lock, files } = reader.readActive(canonicalId);
+    assert.equal(lock.subdir, '.');
+    assert.equal(lock.rawManifestSha256, preview.sha256);
+    assert.deepEqual(files.get('SKILL.md'), bytes);
+  } finally {
+    reader.close();
+  }
 });
 
 test('empty list is read-only and malformed argument combinations are rejected before fetching', async t => {

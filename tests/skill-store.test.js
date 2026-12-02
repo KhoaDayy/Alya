@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -43,6 +43,21 @@ function inspect(path, callback) {
   const db = new Database(path, { fileMustExist: true });
   try { return callback(db); } finally { db.close(); }
 }
+
+test('the default store is writable and readonly mode requires an existing store', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'alya-operator-store-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, 'operator.sqlite');
+  assert.throws(() => openSkillStore(path, { readonly: true }), { code: 'SQLITE_CANTOPEN' });
+  assert.equal(existsSync(path), false);
+  openSkillStore(path).close();
+  const reader = openSkillStore(path, { readonly: true });
+  try {
+    assert.deepEqual(reader.listActive(), []);
+  } finally {
+    reader.close();
+  }
+});
 
 test('staging keeps original bytes outside the active view and activates only its reviewed digest', t => {
   const { path, store } = fixture(t);
