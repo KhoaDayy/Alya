@@ -101,7 +101,7 @@ test('a translation turn opens dich and receives only its instructions', async t
   const results = second.messages.filter(message => message.role === 'tool');
   assert.equal(results.length, 1);
   assert.equal(results[0].tool_call_id, 'translate');
-  const opened = JSON.parse(results[0].content);
+  const opened = JSON.parse(results[0].content).data;
   assert.equal(opened.name, 'dich');
   assert.match(opened.content, /Giữ nghĩa, sắc thái/);
   assert.ok(!system.includes(opened.content));

@@ -1,9 +1,45 @@
 import { PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import { picosPerUsd } from '../../budget/pricing.js';
+import type { ToolTrace } from '../../db/tool-trace.js';
 import { formatMessageTime } from '../../discord/local-time.js';
 import { buildChannelGroup, handleChannelCommand } from '../alya-channel.js';
 import type { SlashCommand } from '../commands.js';
 import { privateReply } from '../private-reply.js';
+
+type TraceRow = ReturnType<ToolTrace['recent']>[number];
+const legacyStatuses = { ok: 'xong', error: 'lỗi', denied: 'bị từ chối' };
+
+function formatTrace(rows: TraceRow[]): string {
+  const turns = new Map<string | TraceRow, TraceRow[]>();
+  for (const row of rows) {
+    const key = row.turnId ?? row;
+    const turn = turns.get(key) ?? [];
+    turn.push(row);
+    turns.set(key, turn);
+  }
+
+  const blocks: string[] = [];
+  const omitted = '\n… Còn các bước cũ hơn.';
+  let length = 0;
+  for (const turn of turns.values()) {
+    const first = turn[0]!;
+    const time = formatMessageTime(first.occurredAt);
+    const block = first.turnId === null
+      ? `- ${time} · \`${first.tool}\` · ${legacyStatuses[first.outcome]} · ${first.durationMs} ms`
+      : [
+        `**Lượt \`${first.turnId}\`** · ${time}`,
+        ...turn.sort((a, b) => a.callIndex! - b.callIndex!).map(row => {
+          const status = `${row.outcome === 'ok' ? '' : 'lỗi '}\`${row.resultCode}\``;
+          const duration = `${row.durationMs} ms${row.truncated ? ' · đã rút gọn' : ''}`;
+          return `- Bước ${row.callIndex} · \`${row.tool}\` · ${status} · ${row.attempts} lần thử · ${duration}`;
+        }),
+      ].join('\n');
+    length += block.length + Number(blocks.length > 0);
+    if (length > 2_000 - omitted.length) return blocks.join('\n') + omitted;
+    blocks.push(block);
+  }
+  return blocks.join('\n');
+}
 
 const alya = new SlashCommandBuilder()
   .setName('alya')
@@ -53,9 +89,7 @@ const command: SlashCommand = {
         return;
       }
       const rows = trace?.recent({ guildId, channelId }) ?? [];
-      const statuses = { ok: 'xong', error: 'lỗi', denied: 'bị từ chối' };
-      const lines = rows.map(row => `- ${formatMessageTime(row.occurredAt)} · \`${row.tool}\` · ${statuses[row.outcome]} · ${row.durationMs} ms`);
-      await reply(lines.length ? lines.join('\n') : 'Kênh này chưa có lượt gọi công cụ gần đây.');
+      await reply(rows.length ? formatTrace(rows) : 'Kênh này chưa có lượt gọi công cụ gần đây.');
       return;
     }
     await handleChannelCommand(interaction, action, channels, memoryService);

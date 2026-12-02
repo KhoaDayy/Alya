@@ -29,7 +29,7 @@ test('SQLite migrates once and preserves a guild-scoped whitelist across restart
 
     let db = openDatabase(path);
     try {
-      assert.equal(db.pragma('user_version', { simple: true }), 8);
+      assert.equal(db.pragma('user_version', { simple: true }), 9);
       db.exec('CREATE VIRTUAL TABLE temp.fts_probe USING fts5(content)');
       const channels = createChannelWhitelist(db);
       assert.equal(channels.add('guild-1', 'channel-a'), true);
