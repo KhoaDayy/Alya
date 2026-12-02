@@ -106,7 +106,7 @@ test('schema errors and legacy argument checks keep a short correction for the m
   assert.match(results[0][1].message, /cron/);
   assert.doesNotMatch(results[0][1].message, /private/);
   assert.deepEqual(results.slice(1), [
-    ['cron', { status: 'error', code: 'invalid_args', message: 'Lịch cron 5 trường không hợp lệ.' }],
+    ['cron', { status: 'error', code: 'invalid_args', message: 'Cần cron 5 trường hợp lệ, cách ít nhất 15 phút giữa các lượt.' }],
     ['range', { status: 'error', code: 'invalid_args', message: 'Ngày bắt đầu cần sớm hơn hoặc bằng ngày kết thúc.' }],
     ['legacy-validation', { status: 'error', code: 'invalid_args', message: 'Cần nhập mã vùng.' }],
     ['legacy-provider', { status: 'error', code: 'execution_failed', message: 'Công cụ không lấy được kết quả.' }],
@@ -318,7 +318,7 @@ test('deadline reports uncertain heartbeat writes and prevents replay if Discord
     return { ...schedule, id: 1, nextAt: Date.now() };
   });
   const registry = createToolRegistry('discord', [heartbeat], new Set(['manage_heartbeat']));
-  const createArgs = '{"action":"create","cron":"*/2 * * * *","instruction":"Tóm tắt"}';
+  const createArgs = '{"action":"create","cron":"*/15 * * * *","instruction":"Tóm tắt"}';
   const turn = setup(registry, round => round === 1 ? { tool_calls: [
     call('original', 'heartbeat_manage', createArgs), call('batch-replay', 'heartbeat_manage', createArgs),
   ] } : { content: 'Cần kiểm tra lại lịch.', tool_calls: [call('model-replay', 'heartbeat_manage', createArgs)] });
