@@ -1,6 +1,7 @@
 import type { Client } from 'discord.js';
 import { canAccessReportChannel, getReportChannel } from '../heartbeat/channel.js';
 import { createHeartbeatScheduler } from '../heartbeat/scheduler.js';
+import { heartbeatPollMs } from '../heartbeat/store.js';
 import { errorSummary } from '../logging.js';
 import { splitDiscordReply } from './reply-presentation.js';
 
@@ -31,7 +32,7 @@ export function startHeartbeat(client: Client, options: ScheduleOptions): () => 
   const timer = setInterval(() => {
     if (!client.isReady()) return;
     void scheduler.tick()?.catch(error => console.warn('Lỗi scheduler heartbeat:', errorSummary(error)));
-  }, 5_000);
+  }, heartbeatPollMs);
   timer.unref();
   return async () => {
     clearInterval(timer);

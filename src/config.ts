@@ -1,9 +1,17 @@
 import { z } from 'zod';
 import { deepInfraChatRoute, geminiVisionRoute } from './budget/pricing.js';
 import { fetchModel, imageModel, searchModels } from './budget/tool-pricing.js';
+import { discordActionNames } from './tools/contracts.js';
+import type { DiscordAction } from './tools/contracts.js';
 
 const nonempty = z.string().trim().min(1);
 const snowflake = z.string().regex(/^[1-9]\d{16,19}$/);
+
+export type DiscordActionRule = {
+  readonly guildId: string;
+  readonly channelId: string;
+  readonly action: DiscordAction;
+};
 
 const databaseSchema = z.object({
   SQLITE_PATH: nonempty.default('./data/alya.sqlite'),
@@ -17,6 +25,12 @@ const discordSchema = databaseSchema.extend({
   ALLOWED_GUILD_IDS: z.string()
     .transform((value) => value.split(',').map((id) => id.trim()))
     .pipe(z.array(snowflake).min(1)),
+  DISCORD_ACTION_ALLOWLIST: z.string().trim().default('')
+    .transform(value => value ? [...new Set(value.split(',').map(rule => rule.trim()))] : [])
+    .transform(rules => rules.map(rule => rule.split(':')))
+    .pipe(z.array(z.tuple([snowflake, snowflake, z.enum(discordActionNames)]))),
+}).refine(config => config.DISCORD_ACTION_ALLOWLIST.every(([guildId]) => config.ALLOWED_GUILD_IDS.includes(guildId)), {
+  path: ['DISCORD_ACTION_ALLOWLIST'],
 });
 
 const routerSchema = z.object({
@@ -59,6 +73,9 @@ export function readDiscordConfig(env = process.env) {
   return {
     token: config.DISCORD_TOKEN,
     allowedGuildIds: new Set(config.ALLOWED_GUILD_IDS),
+    actionRules: config.DISCORD_ACTION_ALLOWLIST.map(([guildId, channelId, action]): DiscordActionRule => ({
+      guildId, channelId, action,
+    })),
     botAdminIds: new Set(config.BOT_ADMIN_IDS),
     sqlitePath: config.SQLITE_PATH,
   };

@@ -10,17 +10,28 @@ const historyArgs = searchArgs.extend({
   after: z.iso.date().optional().describe('Ngày bắt đầu tìm, tính cả ngày này theo giờ Việt Nam.'),
   before: z.iso.date().optional().describe('Ngày cuối tìm, tính cả ngày này theo giờ Việt Nam.'),
 });
+const excerptArgs = z.strictObject({
+  anchor: z.uuid().describe('Mã anchor từ kết quả search_history trong chính lượt hiện tại.'),
+});
 export type HistoryRange = { since?: number; until?: number };
 
-export function defineHistoryTool(search: (query: string, range: HistoryRange) => unknown, canRead = () => true): ChatTool {
-  return defineTool('search_history', 'Tìm tin lưu trong 90 ngày của đúng kênh hiện tại, có thể giới hạn theo ngày.', historyArgs, {
+export function defineHistoryTool(
+  search: (query: string, range: HistoryRange) => unknown,
+  canRead = () => true,
+  excerpt?: (anchor: string) => unknown,
+): ChatTool {
+  const description = 'Tìm tin lưu trong 90 ngày của đúng kênh hiện tại, có thể giới hạn theo ngày.';
+  const schema = excerpt ? z.union([historyArgs, excerptArgs]) : historyArgs;
+  return defineTool('search_history', excerpt ? `${description} Để đọc các tin liền trước và sau một kết quả, gọi lại chỉ với mã anchor được trả trong lượt này. Khi dẫn tin, dùng URL do công cụ trả.` : description, schema, {
     turns: ['discord', 'heartbeat'],
     permissions: ['read_archive'],
     effects: ['read'],
     resultLimitBytes: 16 * 1024,
   },
-    ({ query, after, before }) => {
+    (args) => {
       if (!canRead()) return historyDenied();
+      if ('anchor' in args) return excerpt?.(args.anchor);
+      const { query, after, before } = args;
       if (after && before && after > before) {
         return stateToolError('invalid_args', 'Ngày bắt đầu cần sớm hơn hoặc bằng ngày kết thúc.');
       }

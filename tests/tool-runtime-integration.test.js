@@ -297,7 +297,7 @@ test('Discord permits repeat heartbeat reads and stops a timed-out write before 
   const { ledger, trace } = setup(t);
   const requestedWrite = deferred();
   const lateChannel = deferred();
-  const { input, replies } = message('Tạo lịch heartbeat mỗi 2 phút tóm tắt kênh.');
+  const { input, replies } = message('Tạo lịch heartbeat mỗi 15 phút tóm tắt kênh.');
   input.guild = { members: { me: { id: 'alya' } }, channels: {
     fetch: async () => {
       if (++verifications <= 2) return input.channel;
@@ -309,7 +309,7 @@ test('Discord permits repeat heartbeat reads and stops a timed-out write before 
   const list = t.mock.fn(() => []);
   const create = t.mock.fn(() => assert.fail('Late verification must not commit a schedule'));
   const heartbeat = createHeartbeatManager({ list, create }, { has: allowed }, new Set([scope.userId]));
-  const args = { action: 'create', cron: '*/2 * * * *', instruction: 'Tóm tắt kênh' };
+  const args = { action: 'create', cron: '*/15 * * * *', instruction: 'Tóm tắt kênh' };
   let prompts = 0;
   t.mock.method(globalThis, 'fetch', async (_input, options) => {
     const request = JSON.parse(options.body);

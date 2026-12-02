@@ -65,7 +65,7 @@ export function buildChatPrompt(
           researchTools.includes('clarify') ? 'Dùng clarify khi thiếu chi tiết thiết yếu khiến cậu chưa thực hiện được yêu cầu. Hỏi đúng một câu ngắn.' : '',
           heartbeatAction ? [
             `Lượt này có heartbeat_manage. Thao tác được yêu cầu ở tin hiện tại là ${heartbeatAction}.`,
-            'Chuyển lịch thành cron 5 trường theo giờ Việt Nam. Mỗi 2 phút là */2 * * * *. Mỗi tối 21:00 là 0 21 * * *. Ghi tách chu kỳ và việc cần làm. Dùng kênh hiện tại nếu người dùng chưa nêu kênh khác.',
+            'Tách thời điểm hoặc chu kỳ khỏi việc cần làm. Chọn đúng một kiểu lịch. Nhắc một lần dùng run_at dạng YYYY-MM-DDTHH:mm theo giờ Việt Nam. Lặp sau mỗi khoảng thời gian dùng interval_minutes, tối thiểu 15 phút. Lịch theo giờ cố định dùng cron 5 trường, ví dụ mỗi tối 21:00 là 0 21 * * *. Lịch gửi tại kênh hiện tại.',
             'Khi đủ dữ liệu hãy gọi tool. Nếu tên hay ID lịch chưa rõ, có thể dùng list hoặc hỏi lại. Chỉ xác nhận đã thay đổi hoặc đưa lịch vào hàng chờ khi kết quả tool báo thành công.',
           ].join(' ') : '',
           canRemember ? 'Tin hiện tại có lời dặn ghi nhớ. Gọi remember trước khi trả lời. Chỉ xác nhận đã ghi nếu công cụ báo saved là true.' : '',

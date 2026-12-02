@@ -68,7 +68,7 @@ test('migration 009 upgrades a v8 file and keeps legacy trace rows readable', as
 
   const db = openDatabase(path);
   try {
-    assert.equal(db.pragma('user_version', { simple: true }), 9);
+    assert.equal(db.pragma('user_version', { simple: true }), 10);
     const trace = createToolTrace(db, () => timestamp);
     assert.deepEqual(trace.recent(scope), [{
       tool: 'get_local_time', outcome: 'denied', durationMs: 15, occurredAt: timestamp - 1,
@@ -87,7 +87,7 @@ test('migration 009 upgrades a v8 file and keeps legacy trace rows readable', as
   const reopened = openDatabase(path);
   try {
     assert.equal(allRows(reopened).length, 2);
-    assert.equal(reopened.pragma('user_version', { simple: true }), 9);
+    assert.equal(reopened.pragma('user_version', { simple: true }), 10);
   } finally {
     reopened.close();
   }
