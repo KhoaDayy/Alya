@@ -6,6 +6,7 @@ import type { DiscordActionConfirmationBinding } from '../discord/action-targets
 const confirmationTtlMs = 120_000;
 const quotaWindowMs = 60_000;
 const retentionMs = 30 * 86_400_000;
+export const discordActionSendTimeoutMs = 15_000;
 // Give an aborting transport time to settle before another process recovers the attempt.
 const recoveryGraceMs = 15_000;
 const proposalQuota = { actor: 6, guild: 30 };
@@ -14,7 +15,7 @@ const claimQuota = { actor: 3, guild: 15 };
 type ActiveStatus = 'proposed' | 'pending' | 'claimed' | 'sending';
 export type DiscordActionOutcome = 'succeeded' | 'denied' | 'no_op' | 'expired' | 'cancelled'
   | 'rate_limited' | 'target_busy' | 'execution_failed' | 'execution_unknown';
-type Reason = Extract<DiscordActionDecision, { status: 'denied' }>['reason']
+type Reason = Extract<DiscordActionDecision, { status: 'denied' }>['reason'] | 'allowed'
   | 'policy_changed' | 'target_changed' | 'already_in_state' | 'claim_quota' | 'target_busy'
   | 'timeout_before_send' | 'timeout_after_send' | 'forbidden' | 'not_found' | 'discord_rate_limit'
   | 'transport_error' | 'interrupted_send';
@@ -95,7 +96,7 @@ export function createDiscordActionStore(db: Database.Database, now = Date.now) 
     const at = now();
     expired(at);
     if (!setPending.run(Number(pinned), at, id, at).changes) return false;
-    audit(id, 'pending', at);
+    audit(id, 'pending', at, 'allowed');
     return true;
   });
 
@@ -131,7 +132,7 @@ export function createDiscordActionStore(db: Database.Database, now = Date.now) 
     const at = now();
     expired(at);
     if (!setSending.run(attemptId, at, id, at).changes) return false;
-    audit(id, 'sending', at);
+    audit(id, 'sending', at, 'allowed');
     return true;
   });
 
@@ -142,8 +143,9 @@ export function createDiscordActionStore(db: Database.Database, now = Date.now) 
     return get.get(id)?.status === 'expired' ? 'expired' : 'unavailable';
   });
 
-  const interrupted = db.prepare<[number, number], { id: string }>(`UPDATE discord_pending_actions
-    SET status = 'execution_unknown', updated_at = ? WHERE status = 'sending' AND expires_at <= ? RETURNING id`);
+  const interrupted = db.prepare<[number, number, number], { id: string }>(`UPDATE discord_pending_actions
+    SET status = 'execution_unknown', updated_at = ?
+    WHERE status = 'sending' AND min(expires_at, updated_at + ?) <= ? RETURNING id`);
   const listUnknown = db.prepare<[], string>(`SELECT id FROM discord_pending_actions
     WHERE status = 'execution_unknown' AND reconciliation_id IS NULL`).pluck();
   const trim = db.prepare(`DELETE FROM discord_pending_actions WHERE updated_at < ?
@@ -151,7 +153,9 @@ export function createDiscordActionStore(db: Database.Database, now = Date.now) 
   const recover = db.transaction(() => {
     const at = now();
     expired(at);
-    for (const { id } of interrupted.all(at, at - recoveryGraceMs)) audit(id, 'execution_unknown', at, 'interrupted_send');
+    for (const { id } of interrupted.all(at, discordActionSendTimeoutMs, at - recoveryGraceMs)) {
+      audit(id, 'execution_unknown', at, 'interrupted_send');
+    }
     trim.run(at - retentionMs);
     return listUnknown.all();
   });

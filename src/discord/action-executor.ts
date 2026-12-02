@@ -1,8 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { request as httpsRequest } from 'node:https';
-import { DiscordAPIError, HTTPError, RateLimitError, REST } from 'discord.js';
+import { RateLimitError, REST } from 'discord.js';
 import type { ButtonInteraction, RequestMethod, RESTOptions } from 'discord.js';
+import { discordActionSendTimeoutMs } from '../db/discord-actions.js';
 import type { DiscordActionObservation, DiscordActionOutcome, DiscordActionStore, StoredDiscordAction } from '../db/discord-actions.js';
 import type { ToolExecutionContext } from '../tools/contracts.js';
 import type { DiscordActionDecision, DiscordActionPolicy } from './action-policy.js';
@@ -55,6 +56,7 @@ export function createDiscordActionTransport(token: string, request: NetworkRequ
   const cooldowns = new Map<string, number>();
   const rest = new REST({
     retries: 0,
+    timeout: discordActionSendTimeoutMs,
     rejectOnRateLimit: () => true,
     async makeRequest(url, init) {
       const state = current.getStore();
@@ -78,7 +80,8 @@ export function createDiscordActionTransport(token: string, request: NetworkRequ
         const seconds = retry === null ? Number((await response.json().catch(() => undefined) as { retry_after?: number } | undefined)?.retry_after)
           : Number(retry);
         const delay = Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds * 1_000) : 1_000;
-        const scope = response.headers.has('X-RateLimit-Global') ? 'global' : write.channelId;
+        const global = response.headers.has('X-RateLimit-Global') || response.headers.get('X-RateLimit-Scope') === 'global';
+        const scope = global ? 'global' : write.channelId;
         const until = Date.now() + delay;
         cooldowns.set(scope, Math.max(until, cooldowns.get(scope) ?? 0));
         state.retryAfterMs = delay;
@@ -101,7 +104,6 @@ export function createDiscordActionTransport(token: string, request: NetworkRequ
         if (state.retryAfterMs !== undefined) return { status: 429, retryAfterMs: state.retryAfterMs };
         if (error instanceof RateLimitError) return { status: 429, retryAfterMs: error.retryAfter };
         if (state.status !== undefined) return { status: state.status };
-        if (error instanceof DiscordAPIError || error instanceof HTTPError) return { status: error.status };
         throw error;
       }
     },
@@ -117,7 +119,7 @@ class StopBeforeSend extends Error {
 type ActionResult = {
   status: DiscordActionOutcome | 'unavailable';
   id?: string;
-  reason?: Denial | 'target_changed';
+  reason?: StopBeforeSend['reason'];
   retryAfterMs?: number;
   observation?: DiscordActionObservation;
 };
@@ -157,7 +159,10 @@ export function createDiscordActionExecutor({ store, policy, transport, routeFor
       const { id, expiresAt } = reservation;
       const decision = await policy.authorize(context, { action }, () => isActive() && now() < expiresAt);
       if (!isActive()) return { id, status: store.finish(id, 'proposed', 'cancelled', 'cancelled') };
-      if (decision.status === 'denied') return { id, status: store.finish(id, 'proposed', 'denied', decision.reason), reason: decision.reason };
+      if (decision.status === 'denied') {
+        const status = store.finish(id, 'proposed', 'denied', decision.reason);
+        return { id, status, reason: status === 'denied' ? decision.reason : undefined };
+      }
       if (decision.target.kind !== 'message') return { id, status: store.finish(id, 'proposed', 'denied', 'invalid_context_or_target') };
       const { pinned } = decision.target;
       if (pinned === desiredPinned(action)) return { id, status: store.finish(id, 'proposed', 'no_op', 'already_in_state') };
@@ -212,7 +217,7 @@ export function createDiscordActionExecutor({ store, policy, transport, routeFor
       } catch (error) {
         if (!started && error instanceof StopBeforeSend) {
           return { id, status: store.finish(id, 'claimed', error.outcome, error.reason),
-            reason: error.outcome === 'denied' ? error.reason as ActionResult['reason'] : undefined };
+            reason: error.reason };
         }
         const timedOut = actionSignal.aborted || (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError'));
         if (!started) return { id, status: store.finish(id, 'claimed', timedOut ? 'cancelled' : 'execution_failed',
@@ -222,13 +227,17 @@ export function createDiscordActionExecutor({ store, policy, transport, routeFor
 
       const expected = started ? 'sending' : 'claimed';
       const { status, retryAfterMs } = delivery;
+      const finish = (outcome: DiscordActionOutcome, reason?: Parameters<DiscordActionStore['finish']>[3]) => {
+        const persisted = store.finish(id, expected, outcome, reason);
+        return started && persisted !== outcome ? 'execution_unknown' : persisted;
+      };
       try {
-        if (status === 429) return { id, status: store.finish(id, expected, 'rate_limited', 'discord_rate_limit'), retryAfterMs };
-        if (!started) return { id, status: store.finish(id, expected, 'execution_failed', 'transport_error') };
-        if (status >= 200 && status < 300) return { id, status: store.finish(id, expected, 'succeeded') };
-        if (status === 403) return { id, status: store.finish(id, expected, 'denied', 'forbidden') };
-        if (status === 404) return { id, status: store.finish(id, expected, 'denied', 'not_found') };
-        if (status >= 400 && status < 500 && status !== 408) return { id, status: store.finish(id, expected, 'execution_failed', 'transport_error') };
+        if (status === 429) return { id, status: finish('rate_limited', 'discord_rate_limit'), retryAfterMs };
+        if (!started) return { id, status: finish('execution_failed', 'transport_error') };
+        if (status >= 200 && status < 300) return { id, status: finish('succeeded') };
+        if (status === 403) return { id, status: finish('denied', 'forbidden') };
+        if (status === 404) return { id, status: finish('denied', 'not_found') };
+        if (status >= 400 && status < 500 && status !== 408) return { id, status: finish('execution_failed', 'transport_error') };
       } catch (error) {
         // The sending row is still durable. Recovery can inspect it after the lease expires.
         if (started) return { id, status: 'execution_unknown' };
