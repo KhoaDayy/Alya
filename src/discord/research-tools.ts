@@ -9,7 +9,7 @@ import { defineWeatherForecastTool } from '../tools/weather-forecast.js';
 import { defineWebExtractTool } from '../tools/web-extract.js';
 import { defineWebSearchTool } from '../tools/web-search.js';
 import type { createVision } from '../vision/vision.js';
-import { createResearchEvidence } from './research-evidence.js';
+import { createResearchEvidence, webUrlToken } from './research-evidence.js';
 
 export function createResearchTools(
   router: RouterTools,
@@ -20,8 +20,8 @@ export function createResearchTools(
   route: { needsWeb: boolean; wantsImage: boolean; uncertain: boolean; canSearchHistory: boolean },
   onBlocked: () => void,
 ) {
-  const inputUrls = new Set((text.match(/https?:\/\/[^\s<>"`]+/gi) ?? [])
-    .flatMap(value => publicWebUrl(value.replace(/[.,;!?)\]]+$/, '')) ?? []));
+  const inputUrls = new Set((text.match(new RegExp(webUrlToken, 'gi')) ?? [])
+    .flatMap(value => publicWebUrl(value.replace(/[.,;!?]+$/, '')) ?? []));
   const usesWeb = route.needsWeb || route.uncertain || inputUrls.size > 0;
   const imageRequested = route.wantsImage || (route.uncertain && /vẽ|tạo (?:một )?ảnh|generate (?:an )?image|draw/iu.test(text));
   const candidates: ChatTool[] = [];
@@ -29,15 +29,16 @@ export function createResearchTools(
   const context = { guard, scope, evidence };
   let image: GeneratedImage | undefined;
   let question: string | undefined;
+  const clarify = (value: string) => { question = value; };
 
-  if (route.needsWeb || route.uncertain) candidates.push(defineWeatherForecastTool(context));
+  if (route.needsWeb || route.uncertain) candidates.push(defineWeatherForecastTool(context, clarify));
   if (usesWeb) candidates.push(defineWebSearchTool(router, context));
   if (usesWeb) candidates.push(defineWebExtractTool(router, context, inputUrls));
   if (imageRequested) {
     candidates.push(defineImageGenerateTool({ router, guard, vision, scope, onBlocked, save: value => { image = value; } }));
   }
   if (candidates.some(tool => tool.metadata.availability.status === 'available') || route.canSearchHistory) {
-    candidates.push(defineClarifyTool(value => { question = value; }));
+    candidates.push(defineClarifyTool(clarify));
   }
 
   return {
