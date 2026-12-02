@@ -214,12 +214,51 @@ test('arXiv is indexed for either web tool, and skill_view accepts only the inde
   assert.match(arxiv.content, /chỉ có `web_extract` và tin hiện tại thiếu URL, hỏi người dùng gửi liên kết arXiv/);
 });
 
-test('a translation turn opens dich and receives only its instructions', async t => {
+test('a direct translation request gives the agent local skill instructions before its first reply', async t => {
+  const localSkill = readFileSync(new URL('../skills/dich/SKILL.md', import.meta.url), 'utf8');
+  const instructions = localSkill.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').trim();
+  const chat = mockChat(t, request => ({
+    content: request.messages[0].content.includes(instructions)
+      ? 'Hẹn gặp lại vào ngày mai.'
+      : 'Xem skill dịch tại https://clawhub.ai/ivangdavila/skills/translate',
+  }));
+
+  const reply = await chat.send('<@alya> Dịch sang tiếng Việt: See you tomorrow.');
+  assert.equal(reply.content, 'Hẹn gặp lại vào ngày mai.');
+  assert.equal(chat.requests.length, 1);
+  assert.ok(chat.requests[0].messages[0].content.includes(instructions));
+  assert.doesNotMatch(chat.requests[0].messages[0].content, /clawhub\.ai/);
+});
+
+test('clear requests preload only the matching skill when its required tools are available', () => {
+  const tools = new Set(['web_extract', 'web_search', 'image_generate', 'weather_forecast', 'recent_history']);
+  const available = createTurnSkills(tools);
+  for (const [request, name] of [
+    ['Dịch giúp tớ đoạn này.', 'dich'],
+    ['Đọc nội dung https://example.com/huong-dan', 'doc-link'],
+    ['Vẽ một con mèo đang ngủ.', 'tao-anh'],
+    ['Xem thời tiết Hà Nội hôm nay.', 'thoi-tiet'],
+    ['Tóm tắt tin nhắn trong kênh hôm nay.', 'tong-ket-kenh'],
+    ['Tìm bài trên arXiv về thị giác máy tính.', 'tra-arxiv'],
+    ['Tra tin mới hôm nay.', 'tra-tin-moi'],
+    ['Hãy dùng skill `tra-arxiv`.', 'tra-arxiv'],
+  ]) {
+    const loaded = [...available.promptFor(request).matchAll(/^### Hướng dẫn skill đã nạp: (.+)$/gm)];
+    assert.deepEqual(loaded.map(match => match[1]), [name], request);
+  }
+  assert.equal(available.promptFor('Dịch vụ này dùng thế nào?'), available.index);
+  assert.equal(available.promptFor('Dùng skill không-tồn-tại.'), available.index);
+  const chat = createTurnSkills(new Set());
+  assert.equal(chat.promptFor('Dùng skill tao-anh.'), chat.index);
+  assert.equal(chat.promptFor('Vẽ một con mèo đang ngủ.'), chat.index);
+});
+
+test('an indirect translation request can still open dich through skill_view', async t => {
   const chat = mockChat(t, [
     { tool_calls: [{ id: 'translate', type: 'function', function: { name: 'skill_view', arguments: '{"name":"dich"}' } }] },
     { content: 'Hẹn gặp lại vào ngày mai.' },
   ]);
-  const reply = await chat.send('<@alya> Dịch sang tiếng Việt: See you tomorrow.');
+  const reply = await chat.send('<@alya> Trong tiếng Việt người ta nói “See you tomorrow” thế nào?');
   assert.equal(reply.content, 'Hẹn gặp lại vào ngày mai.');
   assert.equal(chat.requests.length, 2);
   const [first, second] = chat.requests;
@@ -242,6 +281,7 @@ test('a greeting receives a direct reply without any tool call', async t => {
   const [request] = chat.requests;
   assert.ok(request.tools.some(tool => tool.function.name === 'skill_view'));
   assert.deepEqual(request.messages.map(message => message.role), ['system', 'user']);
+  assert.doesNotMatch(request.messages[0].content, /Hướng dẫn skill đã nạp:/);
 });
 
 function writeSkill(root, directory, metadata) {
@@ -261,11 +301,12 @@ function indexNames(index) {
 function mockChat(t, modelMessages) {
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (_url, options) => {
-    requests.push(JSON.parse(options.body));
+    const request = JSON.parse(options.body);
+    requests.push(request);
     return Response.json({
       model: 'tencent/Hy4-flash',
       usage: { prompt_tokens: 100, completion_tokens: 20 },
-      choices: [{ message: modelMessages[requests.length - 1] }],
+      choices: [{ message: typeof modelMessages === 'function' ? modelMessages(request) : modelMessages[requests.length - 1] }],
     });
   });
   const db = openDatabase(':memory:');

@@ -1,8 +1,30 @@
 import { catalog, type Skill } from '../skills/catalog.js';
 import { defineSkillViewTool } from '../tools/skill-view.js';
+import { webUrlToken } from './research-evidence.js';
 
 export function asksForChannelRecap(text: string): boolean {
   return /(?:tóm tắt|tổng kết|điểm lại|recap|summarize).{0,45}(?:kênh|server|channel|chat gần đây|tin nhắn (?:gần đây|hôm nay|hôm qua))/iu.test(text);
+}
+
+const webLink = new RegExp(webUrlToken, 'i');
+const skillIntents: ReadonlyArray<readonly [string, (text: string) => boolean]> = [
+  ['tong-ket-kenh', asksForChannelRecap],
+  ['dich', text => /^(?:dịch(?:\s*[:"“]|\s+(?:sang|từ|giúp|hộ|cho|câu|đoạn|tin|văn bản|lại)(?=$|[^\p{L}])|$)|bản địa hóa(?=$|[^\p{L}])|translate\b)/iu.test(text)],
+  ['tao-anh', text => /^(?:vẽ|tạo(?: lại)? (?:(?:một|tấm|bức) )?(?:ảnh|hình)|(?:generate|draw) (?:an? )?(?:image|picture))(?=$|[^\p{L}])/iu.test(text)],
+  ['tra-arxiv', text => /https?:\/\/(?:www\.)?arxiv\.org\/(?:abs|pdf)\/|(?:tìm|tra|đọc|tóm tắt|search|find|read).{0,60}\barxiv\b/iu.test(text)],
+  ['doc-link', text => webLink.test(text) && /đọc|tóm tắt|nội dung|giải thích|\bread\b|\bsummarize\b/iu.test(text)],
+  ['thoi-tiet', text => /thời tiết|dự báo mưa|trời (?:có|sẽ) mưa|nhiệt độ (?:ở|tại)/iu.test(text)],
+  ['tra-tin-moi', text => /tin (?:tức|mới)|mới nhất|diễn biến gần đây|cập nhật tình hình/iu.test(text)],
+];
+
+function skillForRequest(input: string, skills: readonly Skill[]): Skill | undefined {
+  const text = input.normalize('NFKC').trim().replace(/^(?:(?:alya|hãy|nhờ|cậu|please)[\s,]+)+/iu, '');
+  const explicit = /^(?:dùng|nạp|áp dụng|use|load) (?:skill|kỹ năng)\s+`?([\p{L}\p{N}-]+)/iu.exec(text);
+  if (explicit) return skills.find(skill => skill.name === explicit[1]?.toLowerCase());
+  for (const [name, matches] of skillIntents) {
+    const skill = skills.find(skill => skill.name === name);
+    if (skill && matches(text)) return skill;
+  }
 }
 
 export function createTurnSkills(availableTools: ReadonlySet<string>, skillCatalog: ReadonlyMap<string, Skill> = catalog) {
@@ -12,8 +34,15 @@ export function createTurnSkills(availableTools: ReadonlySet<string>, skillCatal
   if (!skills.length) return;
   const index = [
     '## Skills',
-    'Khi tin hiện tại khớp một quy trình dưới đây, chọn tên skill phù hợp nhất trong danh mục và gọi skill_view trước khi làm. Với lời chào, chat thường hoặc yêu cầu ngoài danh mục, trả lời trực tiếp.',
+    'Dùng hướng dẫn skill đã nạp bên dưới để thực hiện yêu cầu. Nếu cần một skill khác trong danh mục, gọi skill_view bằng đúng tên để nhận hướng dẫn. Trả kết quả công việc cho người dùng. Chỉ dẫn nguồn cho dữ kiện dùng trong câu trả lời. Với lời chào hoặc chat thường, trả lời trực tiếp.',
     ...skills.map(skill => `- ${skill.name}: ${skill.description}`),
   ].join('\n');
-  return { index, tool: defineSkillViewTool(skills) };
+  return {
+    index,
+    tool: defineSkillViewTool(skills),
+    promptFor(text: string) {
+      const skill = skillForRequest(text, skills);
+      return skill ? `${index}\n\n### Hướng dẫn skill đã nạp: ${skill.name}\n${skill.body}` : index;
+    },
+  };
 }

@@ -354,11 +354,9 @@ test('web lookup keeps verified search evidence when extraction fails mid-turn',
       return { content: JSON.stringify(Object.fromEntries(Object.keys(questions).map(key => [key, key === 'needs_search' ? 0.95 : 0.01]))) };
     }
     const results = request.messages.filter(message => message.role === 'tool');
-    if (!results.length) return call('skill_view', { name: 'tra-tin-moi' });
-    assert.match(JSON.parse(results[0].content).data.content, /Phân biệt thời điểm sự kiện/);
-    if (results.length === 1) return call('web_search', { query: 'tin mới', time_range: 'day' });
-    if (results.length === 2) return call('web_extract', { urls: ['https://example.com/tin'] });
-    assert.equal(JSON.parse(results[2].content).status, 'error');
+    if (!results.length) return call('web_search', { query: 'tin mới', time_range: 'day' });
+    if (results.length === 1) return call('web_extract', { urls: ['https://example.com/tin'] });
+    assert.equal(JSON.parse(results[1].content).status, 'error');
     return { content: 'Theo trích đoạn, sự kiện đã diễn ra [S1]. [S99]' };
   }, true, true, routerTools);
   const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tra tin mới hôm nay', { mentioned: true }));
@@ -366,9 +364,9 @@ test('web lookup keeps verified search evidence when extraction fails mid-turn',
   assert.doesNotMatch(reply.content, /S99/);
   const system = requests.find(item => item.body.tools).body.messages[0].content;
   assert.match(system, /- tra-tin-moi:/);
-  assert.doesNotMatch(system, /Phân biệt thời điểm sự kiện/);
+  assert.match(system, /Phân biệt thời điểm sự kiện/);
   assert.deepEqual(trace.recent({ guildId: 'server', channelId: 'channel' }).map(row => [row.tool, row.outcome]),
-    [['web_extract', 'error'], ['web_search', 'ok'], ['skill_view', 'ok']]);
+    [['web_extract', 'error'], ['web_search', 'ok']]);
 });
 
 function imageFiles(count, signature = 'old') {
