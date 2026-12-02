@@ -120,8 +120,7 @@ test('Hermes-style clarify captures one question and history search passes local
   assert.equal(result.range.until, Date.parse('2026-12-01T17:00:00Z'));
 });
 
-test('the skill index shows metadata and exposes only eligible skills to skill_view', async t => {
-  t.mock.method(globalThis, 'fetch', async () => new Response('Unavailable', { status: 503 }));
+test('the skill index shows metadata and exposes only eligible skills to skill_view', async () => {
   const chat = createTurnSkills(new Set());
   assert.match(chat.index, /- dich:/);
   assert.doesNotMatch(chat.index, /- (thoi-tiet|tao-anh|doc-link):/);
@@ -132,11 +131,11 @@ test('the skill index shows metadata and exposes only eligible skills to skill_v
   for (const skill of ['thoi-tiet', 'tra-arxiv', 'doc-link', 'tra-tin-moi', 'tao-anh', 'tong-ket-kenh']) {
     assert.ok(research.index.includes(`- ${skill}:`));
   }
-  assert.doesNotMatch(research.index, /maxRainProbabilityPct/);
+  assert.doesNotMatch(research.index, /wttr\.in/);
   const weather = JSON.parse(await research.tool.execute('{"name":"thoi-tiet"}'));
   assert.equal(weather.name, 'thoi-tiet');
-  assert.match(weather.content, /weather_forecast/);
-  assert.match(weather.content, /maxRainProbabilityPct/);
+  assert.match(weather.content, /wttr\.in/);
+  assert.match(weather.content, /Open-Meteo/);
 });
 
 test('weather uses wttr.in and falls back to a localized three-day Open-Meteo forecast', async () => {

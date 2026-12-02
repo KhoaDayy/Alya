@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { loadSkillInstructions, type Skill } from '../skills/catalog.js';
+import type { Skill } from '../skills/catalog.js';
 import { defineTool } from './definition.js';
 
 export function defineSkillViewTool(skills: readonly Skill[]) {
@@ -9,11 +9,11 @@ export function defineSkillViewTool(skills: readonly Skill[]) {
       turns: ['discord'],
       permissions: [],
       effects: ['read'],
-      // Leave room for the largest supported Markdown file and its JSON envelope.
+      // The bundled Translate instructions are about 28 KiB before JSON serialization.
       resultLimitBytes: 48 * 1024,
     },
-    async ({ name }, context) => {
+    ({ name }) => {
       const skill = byName.get(name)!;
-      return { name: skill.name, description: skill.description, content: await loadSkillInstructions(skill, context?.signal) };
+      return { name: skill.name, description: skill.description, content: skill.body };
     });
 }

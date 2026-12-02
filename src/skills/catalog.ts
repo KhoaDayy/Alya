@@ -1,7 +1,6 @@
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { parseDocument } from 'yaml';
 import { z } from 'zod';
-import { fetchClawHubSkill, parseClawHubSource, type ClawHubSource } from './clawhub.js';
 
 const root = new URL('../../skills/', import.meta.url);
 const legacyKeys = new Set(['name', 'description', 'requires_tool', 'requires_all', 'requires_any', 'source', 'source_version']);
@@ -50,7 +49,6 @@ export type Skill = {
   readonly name: string;
   readonly description: string;
   readonly body: string;
-  readonly clawHubSource?: ClawHubSource;
   readonly requiresAll: readonly string[];
   readonly requiresAny: readonly string[];
 };
@@ -109,24 +107,10 @@ function parseSkill(directoryName: string, text: string): Skill | undefined {
     const requiredTool = requirements.requires_tool ?? skill.requires_tool;
     if (requiredTool) requiresAll.push(requiredTool);
     const description = skill.description.replace(/\s*[\r\n]+\s*/gu, ' ');
-    const clawHubSource = parseClawHubSource(skill.metadata?.get('source') ?? skill.source,
-      skill.metadata?.get('source_version') ?? skill.source_version);
-    return { name: skill.name, description, body, requiresAll, requiresAny, ...(clawHubSource && { clawHubSource }) };
+    return { name: skill.name, description, body, requiresAll, requiresAny };
   } catch {
     // An invalid skill should leave the rest of the catalog available.
   }
-}
-
-export async function loadSkillInstructions(skill: Skill, signal?: AbortSignal): Promise<string> {
-  if (skill.clawHubSource) {
-    try {
-      const markdown = await fetchClawHubSkill(skill.clawHubSource, signal);
-      if (markdown) return readSkillMarkdown(markdown).body;
-    } catch {
-      // Use the bundled instructions when the upstream file is unavailable or invalid.
-    }
-  }
-  return skill.body;
 }
 
 function readSkillFile(file: URL): string | undefined {

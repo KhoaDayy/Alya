@@ -1,4 +1,4 @@
-import { catalog, loadSkillInstructions, type Skill } from '../skills/catalog.js';
+import { catalog, type Skill } from '../skills/catalog.js';
 import { defineSkillViewTool } from '../tools/skill-view.js';
 import { webUrlToken } from './research-evidence.js';
 
@@ -41,9 +41,9 @@ export function createTurnSkills(availableTools: ReadonlySet<string>, skillCatal
   return {
     index,
     tool: defineSkillViewTool(skills),
-    async loadFor(text: string) {
+    loadFor(text: string) {
       const skill = skillForRequest(text, skills);
-      if (skill) return { name: skill.name, content: await loadSkillInstructions(skill) };
+      if (skill) return { name: skill.name, content: skill.body };
     },
   };
 }

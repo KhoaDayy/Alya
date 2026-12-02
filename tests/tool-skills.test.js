@@ -193,7 +193,7 @@ test('the seven repository skills retain their visibility for every combination 
 });
 
 test('arXiv is indexed for either web tool, and skill_view accepts only the indexed names', async t => {
-  const download = t.mock.method(globalThis, 'fetch', async () => new Response('Unavailable', { status: 503 }));
+  const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected network request'); });
   const fetchOnly = createTurnSkills(new Set(['web_extract']));
   const searchOnly = createTurnSkills(new Set(['web_search']));
   const noTools = createTurnSkills(new Set());
@@ -208,32 +208,29 @@ test('arXiv is indexed for either web tool, and skill_view accepts only the inde
     assert.ok(JSON.parse(await fetchOnly.tool.execute(JSON.stringify({ name }))).error, name);
   }
   assert.ok(JSON.parse(await fetchOnly.tool.execute('{"name":"tra-arxiv","path":"SKILL.md"}')).error);
-  assert.equal(download.mock.callCount(), 0);
   const arxiv = JSON.parse(await fetchOnly.tool.execute('{"name":"tra-arxiv"}'));
-  assert.equal(download.mock.callCount(), 1);
+  assert.equal(fetch.mock.callCount(), 0);
   assert.equal(arxiv.name, 'tra-arxiv');
-  assert.match(arxiv.content, /có `web_extract`.*đọc đúng URL người dùng gửi/);
-  assert.match(arxiv.content, /dùng `web_search` với `site:arxiv\.org\/abs` nếu công cụ có sẵn/);
-  assert.match(arxiv.content, /chỉ có `web_extract` và tin hiện tại thiếu URL, hỏi người dùng gửi liên kết arXiv/);
+  assert.equal(arxiv.content, installedSkillBody('tra-arxiv'));
 });
 
-test('a direct translation request loads the published ClawHub instructions before the first model request', async t => {
-  const instructions = '## Quy trình từ ClawHub\n\nDịch lời chào theo cách dùng của người bản xứ.';
+test('a direct translation request reads the installed SKILL.md without contacting ClawHub', async t => {
+  const instructions = installedSkillBody('dich');
   const chat = mockChat(t, request => ({
     content: JSON.parse(request.messages[1].content).loadedSkill?.content === instructions
       ? 'Hẹn gặp lại vào ngày mai.'
       : 'Xem skill dịch tại https://clawhub.ai/ivangdavila/skills/translate',
-  }), () => new Response(upstreamSkill(instructions)));
+  }));
 
   const reply = await chat.send('<@alya> Dịch sang tiếng Việt: See you tomorrow.');
   assert.equal(reply.content, 'Hẹn gặp lại vào ngày mai.');
   assert.equal(chat.requests.length, 1);
-  assert.deepEqual(chat.skillDownloads, ['https://clawhub.ai/api/v1/skills/translate/file?path=SKILL.md&version=1.0.2&ownerHandle=ivangdavila']);
+  assert.deepEqual(chat.externalRequests, []);
   assert.deepEqual(JSON.parse(chat.requests[0].messages[1].content).loadedSkill, { name: 'dich', content: instructions });
 });
 
-test('clear requests preload only the matching skill when its required tools are available', async t => {
-  const download = t.mock.method(globalThis, 'fetch', async () => new Response(upstreamSkill('Hướng dẫn ClawHub.')));
+test('clear requests preload only the matching skill when its required tools are available', t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected network request'); });
   const tools = new Set(['web_extract', 'web_search', 'image_generate', 'weather_forecast', 'recent_history']);
   const available = createTurnSkills(tools);
   for (const [request, name] of [
@@ -246,27 +243,23 @@ test('clear requests preload only the matching skill when its required tools are
     ['Tra tin mới hôm nay.', 'tra-tin-moi'],
     ['Hãy dùng skill `tra-arxiv`.', 'tra-arxiv'],
   ]) {
-    assert.equal((await available.loadFor(request))?.name, name, request);
+    assert.deepEqual(available.loadFor(request), { name, content: installedSkillBody(name) }, request);
   }
-  assert.deepEqual(download.mock.calls.map(call => call.arguments[0].pathname), [
-    '/api/v1/skills/translate/file', '/api/v1/skills/text-to-image-free/file', '/api/v1/skills/weather/file',
-    '/api/v1/skills/arxiv/file', '/api/v1/skills/arxiv/file',
-  ]);
-  assert.equal(await available.loadFor('Dịch vụ này dùng thế nào?'), undefined);
-  assert.equal(await available.loadFor('Dùng skill không-tồn-tại.'), undefined);
+  assert.equal(available.loadFor('Dịch vụ này dùng thế nào?'), undefined);
+  assert.equal(available.loadFor('Dùng skill không-tồn-tại.'), undefined);
   const chat = createTurnSkills(new Set());
-  assert.equal(await chat.loadFor('Dùng skill tao-anh.'), undefined);
-  assert.equal(await chat.loadFor('Vẽ một con mèo đang ngủ.'), undefined);
-  assert.equal(download.mock.callCount(), 5);
+  assert.equal(chat.loadFor('Dùng skill tao-anh.'), undefined);
+  assert.equal(chat.loadFor('Vẽ một con mèo đang ngủ.'), undefined);
+  assert.equal(fetch.mock.callCount(), 0);
 });
 
-test('skill_view loads a long ClawHub file in full for an indirect request', async t => {
-  const instructions = `${'Dịch theo giọng người nói.\n'.repeat(750)}\n## Kiểm tra cuối`;
+test('skill_view loads the bundled Translate file in full for an indirect request', async t => {
+  const instructions = installedSkillBody('dich');
   assert.ok(Buffer.byteLength(instructions) > 16 * 1024);
   const chat = mockChat(t, [
     { tool_calls: [{ id: 'translate', type: 'function', function: { name: 'skill_view', arguments: '{"name":"dich"}' } }] },
     { content: 'Hẹn gặp lại vào ngày mai.' },
-  ], () => new Response(upstreamSkill(instructions)));
+  ]);
   const reply = await chat.send('<@alya> Trong tiếng Việt người ta nói “See you tomorrow” thế nào?');
   assert.equal(reply.content, 'Hẹn gặp lại vào ngày mai.');
   assert.equal(chat.requests.length, 2);
@@ -280,23 +273,7 @@ test('skill_view loads a long ClawHub file in full for an indirect request', asy
   const opened = JSON.parse(results[0].content).data;
   assert.equal(opened.name, 'dich');
   assert.equal(opened.content, instructions);
-  assert.equal(chat.skillDownloads.length, 1);
-});
-
-test('an unavailable or invalid ClawHub download falls back to the bundled instructions', async t => {
-  const responses = [
-    new Response('No longer available', { status: 404 }),
-    new Response('<html>Unexpected result</html>'),
-    new Response(upstreamSkill('a'.repeat(32 * 1024))),
-  ];
-  const download = t.mock.method(globalThis, 'fetch', async () => responses.shift());
-  const skills = createTurnSkills(new Set());
-  for (let count = 0; count < 3; count++) {
-    const result = await skills.loadFor('Dịch sang tiếng Việt.');
-    assert.match(result.content, /Giữ nghĩa, sắc thái/);
-  }
-  assert.equal(download.mock.callCount(), 3);
-  assert.ok(download.mock.calls.every(call => call.arguments[1].redirect === 'error'));
+  assert.deepEqual(chat.externalRequests, []);
 });
 
 test('a greeting receives a direct reply without any tool call', async t => {
@@ -308,7 +285,7 @@ test('a greeting receives a direct reply without any tool call', async t => {
   assert.ok(request.tools.some(tool => tool.function.name === 'skill_view'));
   assert.deepEqual(request.messages.map(message => message.role), ['system', 'user']);
   assert.equal(JSON.parse(request.messages[1].content).loadedSkill, undefined);
-  assert.deepEqual(chat.skillDownloads, []);
+  assert.deepEqual(chat.externalRequests, []);
 });
 
 function writeSkill(root, directory, metadata) {
@@ -325,17 +302,18 @@ function indexNames(index) {
   return [...index.matchAll(/^- ([a-z0-9-]+): /gm)].map(match => match[1]);
 }
 
-function upstreamSkill(content) {
-  return `---\nname: Translate\nmetadata:\n  openclaw:\n    requires:\n      bins: [curl]\n---\n\n${content}\n`;
+function installedSkillBody(name) {
+  const file = new URL(`../skills/${name}/SKILL.md`, import.meta.url);
+  return readFileSync(file, 'utf8').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, '').trim();
 }
 
-function mockChat(t, modelMessages, fetchSkill = () => new Response('Unavailable', { status: 503 })) {
+function mockChat(t, modelMessages) {
   const requests = [];
-  const skillDownloads = [];
+  const externalRequests = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
-    if (String(url).startsWith('https://clawhub.ai/')) {
-      skillDownloads.push(String(url));
-      return fetchSkill(url, options);
+    if (new URL(url).origin !== 'http://127.0.0.1') {
+      externalRequests.push(String(url));
+      throw new Error('Unexpected network request');
     }
     const request = JSON.parse(options.body);
     requests.push(request);
@@ -355,7 +333,7 @@ function mockChat(t, modelMessages, fetchSkill = () => new Response('Unavailable
   });
   return {
     requests,
-    skillDownloads,
+    externalRequests,
     async send(content) {
       const replies = [];
       await respond({
