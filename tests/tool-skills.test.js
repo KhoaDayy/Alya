@@ -253,9 +253,52 @@ test('clear requests preload only the matching skill when its required tools are
   assert.equal(fetch.mock.callCount(), 0);
 });
 
-test('skill_view loads the bundled Translate file in full for an indirect request', async t => {
+test('adapted skill instructions map to Alya tools and omit unsupported upstream workflows', async () => {
+  const cases = [
+    {
+      name: 'tra-arxiv',
+      tools: ['web_extract', 'web_search'],
+      request: 'Tìm bài trên arXiv về speculative decoding.',
+      required: [/`web_extract`.*`urls`/, /`web_search`.*`site:arxiv\.org\/abs`.*`query`/,
+        /chỉ có `web_extract`.*hỏi người dùng gửi liên kết arXiv/, /ghi rõ khi tóm tắt từ abstract/i],
+      unsupported: /\b(?:download|reading list|saved papers|mark paper|mongodb|arxiv_tool\.py)\b|tải\s+(?:tệp\s+)?PDF/i,
+    },
+    {
+      name: 'dich',
+      tools: [],
+      request: 'Dịch sang tiếng Việt: See you tomorrow.',
+      required: [/dùng nội dung của tin đó/i, /trả bản dịch trực tiếp trong chat/i],
+      unsupported: /Clawic|\.md\b|\b(?:translation memory|state the two assumptions|file writes?)\b|(?:đã ghi|đọc|lưu vào) (?:tệp|file)/i,
+    },
+    {
+      name: 'tao-anh',
+      tools: ['image_generate'],
+      request: 'Vẽ một con mèo đang ngủ.',
+      required: [/`image_generate` với duy nhất tham số `prompt`/, /gọi `image_generate` một lần/i],
+      unsupported: /\b(?:width|height|model|seed|pollinations|gemini|flux)\b/i,
+    },
+    {
+      name: 'thoi-tiet',
+      tools: ['weather_forecast'],
+      request: 'Xem thời tiết Hà Nội hôm nay.',
+      required: [/`weather_forecast` với tham số `location`/, /chỉ gửi địa danh công khai/i],
+      unsupported: /\b(?:curl|wget|exec)\b|`https?:\/\//i,
+    },
+  ];
+  for (const { name, tools, request, required, unsupported } of cases) {
+    const turn = createTurnSkills(new Set(tools));
+    const preloaded = turn.loadFor(request);
+    assert.deepEqual(preloaded, { name, content: installedSkillBody(name) });
+    const viewed = JSON.parse(await turn.tool.execute(JSON.stringify({ name })));
+    assert.equal(viewed.content, preloaded.content, name);
+    assert.match(preloaded.content, /^## Cách dùng trong Alya\r?\n/, name);
+    for (const rule of required) assert.match(preloaded.content, rule, name);
+    assert.doesNotMatch(preloaded.content, unsupported, name);
+  }
+});
+
+test('skill_view loads the adapted translation instructions in full for an indirect request', async t => {
   const instructions = installedSkillBody('dich');
-  assert.ok(Buffer.byteLength(instructions) > 16 * 1024);
   const chat = mockChat(t, [
     { tool_calls: [{ id: 'translate', type: 'function', function: { name: 'skill_view', arguments: '{"name":"dich"}' } }] },
     { content: 'Hẹn gặp lại vào ngày mai.' },

@@ -87,18 +87,16 @@ Trong `.env`, đặt `AI_WEB_SEARCH_MODEL=brave` hoặc `exa` để tìm web, v�
 
 `clarify` cho Alya hỏi lại một câu khi thiếu dữ kiện. `search_history` hỗ trợ giới hạn theo ngày Việt Nam trong kênh hiện tại. Hạn mức nội bộ dùng chung giữa tìm và đọc web, còn tạo ảnh có hạn mức theo ngày riêng.
 
-Alya đọc `skills/*/SKILL.md` khi khởi động. Mỗi lượt, system prompt chỉ chứa tên và mô tả của những skill dùng được với công cụ Jev đã định tuyến. Model gọi `skill_view` để đọc hướng dẫn khi cần cho tin hiện tại. Khi thêm skill, đặt `name` trùng với tên thư mục, thêm `description` một dòng và `requires_tool` nếu skill cần một công cụ cụ thể. [Hermes Skills System](https://hermes-agent.nousresearch.com/docs/user-guide/features/skills)
+Alya đọc `skills/*/SKILL.md` vào danh mục cục bộ khi khởi động và lọc danh mục theo các công cụ được cấp cho từng lượt. Khi tin nhắn khớp rõ với một skill hoặc người dùng yêu cầu dùng một skill theo tên, Alya nạp toàn bộ phần thân `SKILL.md` vào ngữ cảnh ngay từ lần gọi model đầu tiên. Model có thể gọi `skill_view` theo tên để lấy phần thân của skill có trong danh mục của lượt.
 
-Các skill chuyển thể từ ClawHub dùng công cụ sẵn có của Alya.
+Khi thêm skill, đặt `name` trùng tên thư mục, viết `description` nêu công dụng và khi nào dùng, rồi khai báo yêu cầu công cụ trong `metadata` bằng `requires_tool`, `requires_all` hoặc `requires_any` nếu cần. Các skill chuyển thể từ ClawHub ghi nguồn và phiên bản trong frontmatter. Phần đầu thân bài hướng dẫn cách áp dụng bằng các công cụ Alya cung cấp.
 
 | Skill | Ví dụ | Công cụ |
 | --- | --- | --- |
 | [Dịch](https://clawhub.ai/ivangdavila/skills/translate) | `Dịch sang tiếng Anh: Hẹn cậu ngày mai` | Model chat |
-| [Thời tiết](https://clawhub.ai/steipete/skills/weather) | `Mai ở Hà Nội có mưa không?` | `weather_forecast` dùng wttr.in, dự phòng Open-Meteo |
+| [Thời tiết](https://clawhub.ai/steipete/skills/weather) | `Xem dự báo mưa ở Hà Nội ngày mai` | `weather_forecast` dùng wttr.in, dự phòng Open-Meteo |
 | [Tra arXiv](https://clawhub.ai/ractorrr/skills/arxiv) | `Tìm bài arXiv về speculative decoding` | `web_search`, đọc bài bằng `web_extract` khi khả dụng |
 | [Tạo ảnh](https://clawhub.ai/bustes01/skills/text-to-image-free) | `Vẽ một chú mèo du hành vũ trụ theo kiểu màu nước` | `image_generate` qua 9router khi đã cấu hình model ảnh |
-
-Phiên bản nguồn của từng bản chuyển thể nằm trong `SKILL.md`. Skill tạo ảnh dùng tuyến Gemini của Alya. API Pollinations hiện yêu cầu xác thực. [Tài liệu Pollinations](https://github.com/pollinations/pollinations/blob/main/gen.pollinations.ai/src/docs/apidocs-recipes.md#-authentication)
 
 Chat và tổng kết dùng tin nhắn chữ. Với nhiều nguồn, Alya gắn số nguồn bấm được ngay cạnh từng ý và tắt xem trước liên kết. Ảnh tạo mới dùng Media Gallery của Components V2. Khi người dùng reply vào một tin có Components V2, Alya đọc được phần chữ trong tin của mình. [Discord Component Reference](https://docs.discord.com/developers/components/reference)
 

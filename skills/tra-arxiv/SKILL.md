@@ -8,77 +8,17 @@ metadata:
   source_version: '1.0.4'
 ---
 
-# arXiv Research Assistant
+## Cách dùng trong Alya
 
-Search, fetch, and analyze academic papers from arXiv.org directly from your AI assistant.
+Áp dụng các bước này trước phần hướng dẫn nghiên cứu bên dưới. Dùng các công cụ web được cấp trong lượt hiện tại.
 
-## Description
+1. Nếu tin hiện tại có URL arXiv và có `web_extract`, gửi đúng URL người dùng cung cấp trong `urls`.
+2. Để tìm theo mã bài, tiêu đề hoặc chủ đề, dùng `web_search` với `site:arxiv.org/abs` trong `query`. Thêm mốc năm hoặc lĩnh vực nếu người dùng yêu cầu. Nếu chỉ có `web_search` và người dùng đưa URL, tìm theo URL hoặc mã bài trong URL. Ưu tiên trang arXiv của bài và dùng `web_extract` để đọc URL phù hợp trong kết quả tìm kiếm khi công cụ này có sẵn.
+3. Nếu chỉ có `web_extract` và tin hiện tại thiếu URL arXiv, hỏi người dùng gửi liên kết arXiv.
+4. Khi liên quan, xác nhận mã bài, tác giả, ngày và phiên bản. Nêu câu hỏi nghiên cứu, phương pháp và kết quả chính theo phần đã đọc. Ghi rõ khi tóm tắt từ abstract hoặc trích đoạn. Chỉ xác nhận bài đã phản biện khi nguồn cho biết nơi xuất bản. Gắn mã nguồn ngay cạnh từng bài.
+5. Khi gợi ý nhiều bài, chọn vài bài sát câu hỏi và giải thích ngắn điểm khác nhau. Chỉ nêu số trích dẫn khi có nguồn xác nhận.
 
-This skill enables Claude to search arXiv for academic papers, fetch paper details, download PDFs, and help you stay updated with the latest research in any field.
+## Hướng dẫn nghiên cứu
 
-**Perfect for:**
-- Researchers staying current with literature
-- Students doing literature reviews  
-- Content creators finding authoritative sources
-- Interview prep with cutting-edge knowledge
-- Anyone building expertise in a technical field
-
-## Usage
-
-### Search Papers
-```
-"Search arXiv for LLM security attacks"
-"Find recent papers on prompt injection"
-"arXiv papers about transformer architecture from 2024"
-```
-
-### Get Paper Details
-```
-"Get arXiv paper 2401.12345"
-"Summarize this arXiv paper: [URL]"
-```
-
-### Download Papers
-```
-"Download the PDF for arXiv 2401.12345"
-```
-
-### Track Reading List
-```
-"Add this paper to my reading list"
-"Show my saved papers"
-"Mark paper 2401.12345 as read"
-```
-
-## Examples
-
-**Research Query:**
-> "Find the top 5 papers on LLM jailbreaking from 2025"
-
-**Response includes:**
-- Paper titles with authors
-- Publication dates
-- Abstracts (summarized)
-- Direct PDF links
-- Citation counts (if available)
-
-**Interview Prep:**
-> "What are the latest papers on AI red teaming?"
-
-**Content Creation:**
-> "Find a paper I can break down for a LinkedIn post about prompt injection"
-
-## Configuration
-
-No API key required - arXiv API is free and open.
-
-Optional MongoDB integration for paper tracking:
-```yaml
-# In your .env
-MONGODB_URI=your_connection_string
-MONGODB_DB_NAME=your_database
-```
-
-## Author
-
-Created by [Ractor](https://github.com/Ractorrr)
+- Với bài cụ thể, mã arXiv hoặc tiêu đề đầy đủ giúp phân biệt công trình có tiêu đề gần giống nhau. Nếu nhiều phiên bản liên quan đến câu hỏi, ghi phiên bản đã đọc và phân biệt ngày đăng lần đầu với ngày cập nhật.
+- Với truy vấn tổng quan, bắt đầu từ chủ đề và mốc thời gian, chẳng hạn `site:arxiv.org/abs speculative decoding 2025`. Khi trình bày các bài tìm được, nêu một đóng góp hoặc kết quả của mỗi bài và giải thích vì sao nó liên quan. Nêu giới hạn của nghiên cứu nếu phần đã đọc có đề cập.

@@ -9,8 +9,7 @@ export function defineSkillViewTool(skills: readonly Skill[]) {
       turns: ['discord'],
       permissions: [],
       effects: ['read'],
-      // The bundled Translate instructions are about 28 KiB before JSON serialization.
-      resultLimitBytes: 48 * 1024,
+      resultLimitBytes: 16 * 1024,
     },
     ({ name }) => {
       const skill = byName.get(name)!;
