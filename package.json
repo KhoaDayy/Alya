@@ -8,6 +8,7 @@
   },
   "scripts": {
     "build": "tsc",
+    "skills": "node dist/skills/cli.js",
     "start": "node --env-file-if-exists=.env dist/index.js",
     "test": "npm run build && node --test",
     "check:router": "node --env-file-if-exists=.env dist/llm/check-router.js"
