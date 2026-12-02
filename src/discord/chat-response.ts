@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { UsageLedger } from '../budget/ledger.js';
 import type { ModerationEvent } from '../db/channel-incidents.js';
 import type { ToolTrace } from '../db/tool-trace.js';
@@ -6,6 +7,7 @@ import type { HeartbeatManager } from '../heartbeat/manage.js';
 import { runChatTurn } from '../llm/agent-turn.js';
 import type { Guard } from '../llm/guard.js';
 import { errorSummary } from '../logging.js';
+import type { Archive, ArchiveMessage, ChannelScope } from '../memory/archive.js';
 import type { MemoryService } from '../memory/memory.js';
 import { rememberRequest } from '../memory/remember-request.js';
 import { createRouterClient } from '../providers/9router/client.js';
@@ -13,6 +15,8 @@ import type { GeneratedImage, RouterTools, WebSource } from '../providers/9route
 import type { ToolExecutionContext, ToolPermission } from '../tools/contracts.js';
 import { defineRecentHistoryTool } from '../tools/recent-history.js';
 import { createToolRegistry } from '../tools/registry.js';
+import { formatToolResult } from '../tools/result-budget.js';
+import type { HistoryRange } from '../tools/search-history.js';
 import { historyDenied, stateToolError } from '../tools/state-policy.js';
 import { imagesIn } from '../vision/attachments.js';
 import type { DiscordImage } from '../vision/attachments.js';
@@ -25,11 +29,57 @@ import { describeMessage, readReplyContext } from './reply-context.js';
 import { buildDiscordReply, compactSourceLinks, splitDiscordReply } from './reply-presentation.js';
 import { createResearchTools } from './research-tools.js';
 import { asksForChannelRecap, createTurnSkills } from './turn-skills.js';
-import { PermissionFlagsBits } from 'discord.js';
+import { ChannelType, PermissionFlagsBits } from 'discord.js';
 import type { Message } from 'discord.js';
 
 const limitReply = 'Tớ chưa trả lời được lúc này.';
 const blockedReply = 'Mấy nội dung 18+ thì tớ xin kiếu nhé.';
+const isSnowflake = (id: string) => /^[1-9]\d{16,19}$/.test(id) && BigInt(id) <= 0xffff_ffff_ffff_ffffn;
+const historyPreview = (content: string) => content.slice(0, 360);
+
+function createArchiveHistory(archive: Archive, scope: ChannelScope, before: number, canRead: () => Promise<boolean>) {
+  type Cursor = Pick<ArchiveMessage, 'messageId' | 'createdAt'>;
+  const anchors = new Map<string, Cursor>();
+  function describe({ guildId, channelId, messageId, userId, createdAt, content }: ArchiveMessage) {
+    const url = [guildId, channelId, messageId].every(isSnowflake)
+      ? `https://discord.com/channels/${guildId}/${channelId}/${messageId}` : undefined;
+    return { messageId, senderId: userId, createdAt, content: historyPreview(content), url };
+  }
+  type HistoryRow = ReturnType<typeof describe>;
+  type Match = HistoryRow & { anchor: string };
+
+  return {
+    async search(query: string, range: HistoryRange) {
+      if (!await canRead()) return historyDenied();
+      const matches = archive.search(scope, query, before, range)
+        .map(row => ({ ...describe(row), anchor: randomUUID() }));
+      return { matches };
+    },
+    async excerpt(anchor: string) {
+      if (!await canRead()) return historyDenied();
+      const cursor = anchors.get(anchor);
+      if (!cursor) return stateToolError('invalid_args', 'Cần chọn mã anchor từ một kết quả đã nhận trong lượt này.');
+      const rows = archive.excerpt(scope, cursor, before);
+      if (!rows) return stateToolError('unavailable', 'Tin được chọn hiện không còn trong lịch sử có thể đọc.');
+      return { anchorMessageId: cursor.messageId, messages: rows.map(describe) };
+    },
+    stillReadable(output: string) {
+      const result = JSON.parse(output) as { matches: Match[] } | { messages: HistoryRow[] };
+      const rows = 'matches' in result ? result.matches : result.messages;
+      return rows.every(row => {
+        const current = archive.historyMessage(scope, row, before);
+        return current?.userId === row.senderId && historyPreview(current.content) === row.content;
+      });
+    },
+    grantMatches(output: string) {
+      // Only grant anchors that survived screening and the tool-result budget.
+      const result = JSON.parse(output) as { data?: { matches?: Match[] } };
+      for (const { anchor, messageId, createdAt } of result.data?.matches ?? []) {
+        anchors.set(anchor, { messageId, createdAt });
+      }
+    },
+  };
+}
 
 export type ChatResponseOptions = {
   ledger: UsageLedger;
@@ -61,9 +111,19 @@ export function createChatResponder(options: ChatResponseOptions) {
     const canReadHistory = () => !!message.member &&
       !!message.channel.permissionsFor(message.member)?.has(historyPermissions);
     const canReadArchive = () => channelAllowed() && Boolean(options.memory?.canAccess(scope)) && canReadHistory();
+    const canReadArchiveHistory = async () => {
+      if (!canReadArchive()) return false;
+      const channel = message.channel;
+      if (channel.type === ChannelType.PrivateThread && !channel.permissionsFor(message.member!)?.has(PermissionFlagsBits.ManageThreads)) {
+        const membership = await channel.members.fetch({ member: scope.userId, force: true, cache: false }).catch(() => null);
+        if (membership?.id !== scope.userId) return false;
+      }
+      return canReadArchive();
+    };
     const canReadDiscordHistory = () => channelAllowed() && (options.memory?.canAccess(scope) ?? true) &&
       (typeof message.channel.permissionsFor !== 'function' || canReadHistory());
     const memory = options.memory && canReadArchive() ? options.memory : undefined;
+    const archiveHistory = memory && createArchiveHistory(memory.archive, scope, message.createdTimestamp, canReadArchiveHistory);
     const text = memoryText(message, alyaId);
     const send = async (chunk: string, participated = true, image?: GeneratedImage) => {
       if (!channelAllowed()) return;
@@ -158,11 +218,9 @@ export function createChatResponder(options: ChatResponseOptions) {
         return inspected;
       },
     } : undefined;
-    const tools = createChatTools(message, alyaId, inspectImages, memory && {
-      search: (query, range) => ({
-        matches: memory.archive.search(scope, query, message.createdTimestamp, range)
-          .map(({ messageId, userId, createdAt, content }) => ({ messageId, senderId: userId, createdAt, content: content.slice(0, 360) })),
-      }),
+    const tools = createChatTools(message, alyaId, inspectImages, archiveHistory && {
+      search: archiveHistory.search,
+      excerpt: archiveHistory.excerpt,
       canRead: canReadArchive,
       remember: explicit ? remember : undefined,
     }, {
@@ -196,19 +254,27 @@ export function createChatResponder(options: ChatResponseOptions) {
       messages,
       guildId: message.guildId,
       userId: message.author.id,
-    }, registry, () => channelAllowed() && !blockedTool, guard && (async (tool, output, execution) => {
+    }, registry, () => channelAllowed() && !blockedTool, async (tool, output, execution) => {
       if (blockedTool || !['search_history', 'search_recent_messages', 'recent_history', 'inspect_message_images'].includes(tool)) return output;
+      const archiveSearch = tool === 'search_history' ? archiveHistory : undefined;
+      if (!guard && !archiveSearch) return output;
       const canRead = tool === 'search_recent_messages' ? canReadDiscordHistory :
         tool === 'inspect_message_images' ? channelAllowed : canReadArchive;
-      if (!canRead()) return historyDenied();
+      const stillReadable = () => canRead() && (!archiveSearch || archiveSearch.stillReadable(output));
+      if (!stillReadable()) return historyDenied();
       const toolScope = { ...turn, signal: execution.signal, isAllowed: () => canRead() && execution.isAllowed() };
-      const outcome = await guard.screen(output, 'tool result', toolScope);
-      if (!canRead()) return historyDenied();
+      const outcome = guard ? await guard.screen(output, 'tool result', toolScope) : 'safe';
+      if ((guard && archiveSearch && !await canReadArchiveHistory()) || !stillReadable()) return historyDenied();
       if (outcome === 'safe') return output;
       if (outcome === 'blocked') blockedTool = true;
       const code = outcome === 'limit' ? 'rate_limited' : outcome;
       return { code, message: 'Không thể cung cấp nội dung từ công cụ này.' };
-    }), undefined, {
+    }, undefined, {
+      formatToolResult: input => {
+        const formatted = formatToolResult(input);
+        if (input.toolName === 'search_history' && input.result.status === 'ok') archiveHistory?.grantMatches(formatted.content);
+        return formatted;
+      },
       hasClarification: () => Boolean(research?.question()),
       onDispatch: event => {
         if (event.toolName === 'remember' && event.status === 'error' && event.code === 'execution_unknown') {
