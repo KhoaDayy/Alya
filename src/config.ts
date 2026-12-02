@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { deepInfraChatRoute, geminiVisionRoute } from './budget/pricing.js';
-import { fetchModel, imageModel, searchModels } from './budget/tool-pricing.js';
+import { fetchModel, imageModel, searchModels, toolRate } from './budget/tool-pricing.js';
 
 const nonempty = z.string().trim().min(1);
 const snowflake = z.string().regex(/^[1-9]\d{16,19}$/);
@@ -40,7 +40,7 @@ const jevSchema = z.object({
 const toolSchema = z.object({
   AI_WEB_SEARCH_MODEL: z.enum(['', ...searchModels]).default(''),
   AI_WEB_FETCH_MODEL: z.enum(['', fetchModel]).default(''),
-  AI_IMAGE_MODEL: z.enum(['', imageModel]).default(imageModel),
+  AI_IMAGE_MODEL: z.string().trim().default(imageModel),
 });
 
 export class ConfigurationError extends Error {}
@@ -90,9 +90,14 @@ export function readJevConfig(env = process.env) {
 
 export function readToolConfig(env = process.env) {
   const config = parseConfig(toolSchema, env);
+  const selectedImageModel = config.AI_IMAGE_MODEL;
+  const supportedImageModel = toolRate('image', selectedImageModel) === undefined ? undefined : selectedImageModel;
+  if (selectedImageModel && supportedImageModel === undefined) {
+    console.warn('AI_IMAGE_MODEL chưa được hỗ trợ. Alya sẽ tắt tính năng tạo ảnh.');
+  }
   return {
     searchModel: config.AI_WEB_SEARCH_MODEL || undefined,
     fetchModel: config.AI_WEB_FETCH_MODEL || undefined,
-    imageModel: config.AI_IMAGE_MODEL || undefined,
+    imageModel: supportedImageModel,
   };
 }
