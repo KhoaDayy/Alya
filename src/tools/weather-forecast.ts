@@ -30,7 +30,7 @@ export function defineWeatherForecastTool(context: ResearchContext, clarify: (qu
       if (failure) return researchError(failure);
       const options = forecast.options.map((option, index) => `${index + 1}. ${option}`);
       clarify(['Cậu muốn xem thời tiết ở địa điểm nào?', ...options].join('\n'));
-      return researchError({ code: 'invalid_args', message: 'Có nhiều địa danh phù hợp. Đã hỏi người dùng chọn địa điểm.' });
+      return { status: 'ok', data: { asked: true } };
     }
     const failure = await screenResearch(forecast.data, { ...context, scope });
     if (failure) return researchError(failure);

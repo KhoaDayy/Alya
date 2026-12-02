@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import type { ChannelScope } from '../memory/archive.js';
 import type { ToolDispatchEvent, ToolErrorCode } from '../tools/contracts.js';
 
+export const RECENT_TOOL_RUN_LIMIT = 20;
 const retentionMs = 7 * 86_400_000;
 const internalTurnId = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/;
 const registeredToolName = /^[\w-]{1,64}$/;
@@ -32,11 +33,11 @@ export function createToolTrace(db: Database.Database, now = Date.now) {
       @guildId, @channelId, @tool, @outcome, @durationMs, @occurredAt, @turnId, @callId, @callIndex, @resultCode, @attempts, @truncated
     )
   `);
-  const recent = db.prepare<ChannelScope & { cutoff: number }, StoredToolRun>(`
+  const recent = db.prepare<ChannelScope & { cutoff: number; limit: number }, StoredToolRun>(`
     SELECT tool, outcome, duration_ms AS durationMs, occurred_at AS occurredAt, turn_id AS turnId,
       call_id AS callId, call_index AS callIndex, result_code AS resultCode, attempts, truncated
     FROM tool_runs WHERE guild_id=@guildId AND channel_id=@channelId AND occurred_at>=@cutoff
-    ORDER BY occurred_at DESC, id DESC LIMIT 20
+    ORDER BY occurred_at DESC, id DESC LIMIT @limit
   `);
   const trim = db.prepare('DELETE FROM tool_runs WHERE occurred_at < ?');
   trim.run(now() - retentionMs);
@@ -59,10 +60,10 @@ export function createToolTrace(db: Database.Database, now = Date.now) {
         turnId, callId, callIndex, resultCode, attempts, truncated: Number(truncated),
       });
     },
-    recent({ guildId, channelId }: ChannelScope) {
+    recent({ guildId, channelId }: ChannelScope, limit = RECENT_TOOL_RUN_LIMIT) {
       const cutoff = now() - retentionMs;
       trim.run(cutoff);
-      return recent.all({ guildId, channelId, cutoff }).map(({ truncated, ...row }) => ({
+      return recent.all({ guildId, channelId, cutoff, limit }).map(({ truncated, ...row }) => ({
         ...row, truncated: truncated === null ? null : truncated === 1,
       }));
     },

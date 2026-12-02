@@ -1,5 +1,6 @@
 import { PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import { picosPerUsd } from '../../budget/pricing.js';
+import { RECENT_TOOL_RUN_LIMIT } from '../../db/tool-trace.js';
 import type { ToolTrace } from '../../db/tool-trace.js';
 import { formatMessageTime } from '../../discord/local-time.js';
 import { buildChannelGroup, handleChannelCommand } from '../alya-channel.js';
@@ -9,7 +10,7 @@ import { privateReply } from '../private-reply.js';
 type TraceRow = ReturnType<ToolTrace['recent']>[number];
 const legacyStatuses = { ok: 'xong', error: 'lỗi', denied: 'bị từ chối' };
 
-function formatTrace(rows: TraceRow[]): string {
+function formatTrace(rows: TraceRow[], hasOlderCalls: boolean): string {
   const turns = new Map<string | TraceRow, TraceRow[]>();
   for (const row of rows) {
     const key = row.turnId ?? row;
@@ -19,7 +20,7 @@ function formatTrace(rows: TraceRow[]): string {
   }
 
   const blocks: string[] = [];
-  const omitted = '\n… Còn các bước cũ hơn.';
+  const omitted = '… Đã lược bớt một số lượt gọi công cụ cũ hơn.';
   let length = 0;
   for (const turn of turns.values()) {
     const first = turn[0]!;
@@ -35,9 +36,10 @@ function formatTrace(rows: TraceRow[]): string {
         }),
       ].join('\n');
     length += block.length + Number(blocks.length > 0);
-    if (length > 2_000 - omitted.length) return blocks.join('\n') + omitted;
+    if (length > 2_000 - omitted.length - 1) return [...blocks, omitted].join('\n');
     blocks.push(block);
   }
+  if (hasOlderCalls) blocks.push(omitted);
   return blocks.join('\n');
 }
 
@@ -88,8 +90,10 @@ const command: SlashCommand = {
         await reply('Hãy mở lệnh trong một kênh Alya được phép hoạt động mà cậu có quyền xem.');
         return;
       }
-      const rows = trace?.recent({ guildId, channelId }) ?? [];
-      await reply(rows.length ? formatTrace(rows) : 'Kênh này chưa có lượt gọi công cụ gần đây.');
+      const rows = trace?.recent({ guildId, channelId }, RECENT_TOOL_RUN_LIMIT + 1) ?? [];
+      await reply(rows.length
+        ? formatTrace(rows.slice(0, RECENT_TOOL_RUN_LIMIT), rows.length > RECENT_TOOL_RUN_LIMIT)
+        : 'Kênh này chưa có lượt gọi công cụ gần đây.');
       return;
     }
     await handleChannelCommand(interaction, action, channels, memoryService);

@@ -109,7 +109,7 @@ test('heartbeat only advertises and dispatches report reads', async t => {
   assert.deepEqual(requests[0].tools, registry.definitions);
   const denied = requests[1].messages.find(message => message.role === 'tool');
   assert.equal(denied.tool_call_id, 'call-1');
-  assert.ok(JSON.parse(denied.content).error);
+  assert.equal(JSON.parse(denied.content).code, 'denied');
   assert.deepEqual(events.map(event => event.outcome), ['denied']);
   assert.equal(writes, 0);
 });
