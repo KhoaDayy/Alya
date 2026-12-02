@@ -1,7 +1,8 @@
 ---
 name: tra-tin-moi
-description: Tìm và xác minh tin tức gần đây khi người dùng yêu cầu cập nhật hoặc thông tin đang thay đổi.
-requires_tool: web_search
+description: Tìm và đối chiếu nguồn tin về các sự kiện gần đây. Dùng khi người dùng hỏi tin mới nhất, diễn biến gần đây hoặc thông tin đang thay đổi.
+metadata:
+  requires_tool: web_search
 ---
 
 1. Xác định chủ đề, khu vực và khoảng thời gian từ tin hiện tại. Dùng mốc giờ Việt Nam trong lượt chat để hiểu “hôm nay” và “hôm qua”.

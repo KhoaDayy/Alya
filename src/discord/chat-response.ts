@@ -184,10 +184,11 @@ export function createChatResponder(options: ChatResponseOptions) {
     const registry = createToolRegistry('discord', tools, permissions);
     const skills = createTurnSkills(registry.names());
     if (skills) registry.register(skills.tool);
+    const loadedSkill = skills?.loadFor(text);
     const researchToolNames = research?.candidates.map(tool => tool.definition.function.name).filter(name => registry.get(name));
     const messages = buildChatPrompt(message, alyaId, soul, history, imagesByMessage, preparedImages, canInspectImages,
       canReadArchive() && recalled ? recalled : undefined, Boolean(memory), Boolean(explicit), route, heartbeatTool ? heartbeatAction : undefined,
-      researchToolNames, skills?.index, replyChain.map(entry => entry.id));
+      researchToolNames, skills && { index: skills.index, loadedSkill }, replyChain.map(entry => entry.id));
     const useVision = Boolean(preparedImages?.primaryUrl);
     const result = await runChatTurn(router, ledger, {
       model: useVision ? options.router.visionModel : options.router.chatModel,
