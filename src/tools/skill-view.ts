@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { Skill } from '../skills/catalog.js';
+import { loadSkillInstructions, type Skill } from '../skills/catalog.js';
 import { defineTool } from './definition.js';
 
 export function defineSkillViewTool(skills: readonly Skill[]) {
@@ -9,10 +9,11 @@ export function defineSkillViewTool(skills: readonly Skill[]) {
       turns: ['discord'],
       permissions: [],
       effects: ['read'],
-      resultLimitBytes: 16 * 1024,
+      // Leave room for the largest supported Markdown file and its JSON envelope.
+      resultLimitBytes: 48 * 1024,
     },
-    ({ name }) => {
+    async ({ name }, context) => {
       const skill = byName.get(name)!;
-      return { name: skill.name, description: skill.description, content: skill.body };
+      return { name: skill.name, description: skill.description, content: await loadSkillInstructions(skill, context?.signal) };
     });
 }

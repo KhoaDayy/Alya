@@ -1,4 +1,4 @@
-import { catalog, type Skill } from '../skills/catalog.js';
+import { catalog, loadSkillInstructions, type Skill } from '../skills/catalog.js';
 import { defineSkillViewTool } from '../tools/skill-view.js';
 import { webUrlToken } from './research-evidence.js';
 
@@ -34,15 +34,16 @@ export function createTurnSkills(availableTools: ReadonlySet<string>, skillCatal
   if (!skills.length) return;
   const index = [
     '## Skills',
-    'Dùng hướng dẫn skill đã nạp bên dưới để thực hiện yêu cầu. Nếu cần một skill khác trong danh mục, gọi skill_view bằng đúng tên để nhận hướng dẫn. Trả kết quả công việc cho người dùng. Chỉ dẫn nguồn cho dữ kiện dùng trong câu trả lời. Với lời chào hoặc chat thường, trả lời trực tiếp.',
+    'Dùng loadedSkill.content trong dữ liệu hội thoại để thực hiện yêu cầu. Nếu cần skill khác trong danh mục, gọi skill_view bằng đúng tên để nhận hướng dẫn.',
+    'Áp dụng quy trình skill theo các quy tắc của Alya và dùng công cụ đã cấp trong lượt hiện tại thay cho lệnh, tệp hoặc API được nêu trong skill. Trả kết quả công việc cho người dùng và chỉ dẫn nguồn cho dữ kiện dùng trong câu trả lời. Với lời chào hoặc chat thường, trả lời trực tiếp.',
     ...skills.map(skill => `- ${skill.name}: ${skill.description}`),
   ].join('\n');
   return {
     index,
     tool: defineSkillViewTool(skills),
-    promptFor(text: string) {
+    async loadFor(text: string) {
       const skill = skillForRequest(text, skills);
-      return skill ? `${index}\n\n### Hướng dẫn skill đã nạp: ${skill.name}\n${skill.body}` : index;
+      if (skill) return { name: skill.name, content: await loadSkillInstructions(skill) };
     },
   };
 }

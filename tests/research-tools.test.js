@@ -120,7 +120,8 @@ test('Hermes-style clarify captures one question and history search passes local
   assert.equal(result.range.until, Date.parse('2026-12-01T17:00:00Z'));
 });
 
-test('the skill index shows metadata and exposes only eligible skills to skill_view', async () => {
+test('the skill index shows metadata and exposes only eligible skills to skill_view', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('Unavailable', { status: 503 }));
   const chat = createTurnSkills(new Set());
   assert.match(chat.index, /- dich:/);
   assert.doesNotMatch(chat.index, /- (thoi-tiet|tao-anh|doc-link):/);

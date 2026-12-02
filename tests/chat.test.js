@@ -362,9 +362,11 @@ test('web lookup keeps verified search evidence when extraction fails mid-turn',
   const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tra tin mới hôm nay', { mentioned: true }));
   assert.match(reply.content, /trích đoạn.*\[Báo mẫu\]\(https:\/\/example.com\/tin\)/);
   assert.doesNotMatch(reply.content, /S99/);
-  const system = requests.find(item => item.body.tools).body.messages[0].content;
-  assert.match(system, /- tra-tin-moi:/);
-  assert.match(system, /Phân biệt thời điểm sự kiện/);
+  const messages = requests.find(item => item.body.tools).body.messages;
+  assert.match(messages[0].content, /- tra-tin-moi:/);
+  const { loadedSkill } = JSON.parse(messages[1].content);
+  assert.equal(loadedSkill.name, 'tra-tin-moi');
+  assert.match(loadedSkill.content, /Phân biệt thời điểm sự kiện/);
   assert.deepEqual(trace.recent({ guildId: 'server', channelId: 'channel' }).map(row => [row.tool, row.outcome]),
     [['web_extract', 'error'], ['web_search', 'ok']]);
 });
