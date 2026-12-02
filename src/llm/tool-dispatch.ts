@@ -12,6 +12,7 @@ const messages: Record<ToolErrorCode, string> = {
   blocked: 'Không thể cung cấp nội dung từ công cụ này.',
   execution_failed: 'Công cụ không lấy được kết quả.',
   execution_unknown: 'Kết quả thao tác chưa xác định. Hãy kiểm tra trạng thái trước khi gửi lại.',
+  result_budget_exceeded: 'Kết quả nguyên văn vượt dung lượng còn lại.',
 };
 
 export function toolError(code: ToolErrorCode): Extract<ToolResult, { status: 'error' }> {
@@ -77,6 +78,7 @@ type DispatchInput = {
   name: string;
   args: string;
   isAllowed: () => boolean;
+  isToolAllowed?: (name: string) => boolean;
   signal?: AbortSignal;
   timeoutMs: number;
   screen?: ToolScreener;
@@ -100,6 +102,7 @@ export async function dispatchTool(input: DispatchInput): Promise<DispatchResult
   const failure = (code: ToolErrorCode, interrupted = false) => ({ result: toolError(code), attempts, interrupted });
   function gate(): ToolErrorCode | undefined {
     if (input.signal?.aborted || !input.isAllowed()) return 'cancelled';
+    if (input.isToolAllowed?.(name) === false) return 'denied';
     const status = registry.status(name);
     if (status === 'unavailable') return 'unavailable';
     if (status !== 'available' || !offered.has(name)) return 'denied';

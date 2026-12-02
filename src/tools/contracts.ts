@@ -18,7 +18,7 @@ export type ToolMetadata = {
 };
 
 export type ToolErrorCode = 'invalid_args' | 'denied' | 'unavailable' | 'timeout' | 'cancelled'
-  | 'rate_limited' | 'blocked' | 'execution_failed' | 'execution_unknown';
+  | 'rate_limited' | 'blocked' | 'execution_failed' | 'execution_unknown' | 'result_budget_exceeded';
 
 export type ToolFailure = {
   readonly code: ToolErrorCode;
@@ -67,4 +67,6 @@ export type ToolResultFormatter = (input: {
   readonly content: string;
   readonly bytes: number;
   readonly truncated: boolean;
+  /** A whole-result formatter can replace the result with a failure before it reaches the model. */
+  readonly failure?: ToolFailure;
 };

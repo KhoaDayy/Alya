@@ -10,6 +10,7 @@ import type { MemoryService } from '../memory/memory.js';
 import { rememberRequest } from '../memory/remember-request.js';
 import { createRouterClient } from '../providers/9router/client.js';
 import type { GeneratedImage, RouterTools, WebSource } from '../providers/9router/tools.js';
+import type { ExternalSkills } from '../skills/external-catalog.js';
 import type { ToolExecutionContext, ToolPermission } from '../tools/contracts.js';
 import { defineRecentHistoryTool } from '../tools/recent-history.js';
 import { createToolRegistry } from '../tools/registry.js';
@@ -43,6 +44,7 @@ export type ChatResponseOptions = {
   heartbeat?: HeartbeatManager;
   routerTools?: RouterTools;
   trace?: ToolTrace;
+  externalSkills?: ExternalSkills;
 };
 
 export function createChatResponder(options: ChatResponseOptions) {
@@ -182,13 +184,18 @@ export function createChatResponder(options: ChatResponseOptions) {
     if (explicit) permissions.add('remember_current_message');
     if (heartbeatTool) permissions.add('manage_heartbeat');
     const registry = createToolRegistry('discord', tools, permissions);
-    const skills = createTurnSkills(registry.names());
+    const skills = createTurnSkills(registry.names(), undefined, options.externalSkills && {
+      config: options.externalSkills, scope, text, toolAvailable: name => registry.status(name) === 'available',
+    });
+    const external = skills?.external;
     if (skills) registry.register(skills.tool);
     const loadedSkill = skills?.loadFor(text);
+    const canContinue = () => channelAllowed() && (external?.isActive() ?? true);
     const researchToolNames = research?.candidates.map(tool => tool.definition.function.name).filter(name => registry.get(name));
     const messages = buildChatPrompt(message, alyaId, soul, history, imagesByMessage, preparedImages, canInspectImages,
-      canReadArchive() && recalled ? recalled : undefined, Boolean(memory), Boolean(explicit), route, heartbeatTool ? heartbeatAction : undefined,
-      researchToolNames, skills && { index: skills.index, loadedSkill }, replyChain.map(entry => entry.id));
+      !external && canReadArchive() && recalled ? recalled : undefined, Boolean(memory), Boolean(explicit), route,
+      heartbeatTool ? heartbeatAction : undefined, researchToolNames,
+      skills && { index: skills.index, loadedSkill, externalAlias: external?.alias }, replyChain.map(entry => entry.id));
     const useVision = Boolean(preparedImages?.primaryUrl);
     const result = await runChatTurn(router, ledger, {
       model: useVision ? options.router.visionModel : options.router.chatModel,
@@ -196,7 +203,7 @@ export function createChatResponder(options: ChatResponseOptions) {
       messages,
       guildId: message.guildId,
       userId: message.author.id,
-    }, registry, () => channelAllowed() && !blockedTool, guard && (async (tool, output, execution) => {
+    }, registry, () => canContinue() && !blockedTool, guard && (async (tool, output, execution) => {
       if (blockedTool || !['search_history', 'search_recent_messages', 'recent_history', 'inspect_message_images'].includes(tool)) return output;
       const canRead = tool === 'search_recent_messages' ? canReadDiscordHistory :
         tool === 'inspect_message_images' ? channelAllowed : canReadArchive;
@@ -209,14 +216,18 @@ export function createChatResponder(options: ChatResponseOptions) {
       const code = outcome === 'limit' ? 'rate_limited' : outcome;
       return { code, message: 'Không thể cung cấp nội dung từ công cụ này.' };
     }), undefined, {
+      formatToolResult: external?.format,
+      isToolAllowed: external?.isToolAllowed,
       hasClarification: () => Boolean(research?.question()),
       onDispatch: event => {
+        external?.onDispatch(event);
         if (event.toolName === 'remember' && event.status === 'error' && event.code === 'execution_unknown') {
           rememberInterrupted = true;
         }
         options.trace?.record(scope, event);
       },
     });
+    if (!canContinue()) return;
     if (blockedTool) return refuse('tool');
     if (result?.status === 'limit') return send(limitReply, false);
     content = result?.status === 'ok' ? result.content : undefined;
@@ -227,8 +238,8 @@ export function createChatResponder(options: ChatResponseOptions) {
       if (content) content = research.renderAnswer(content);
       sources = research.citations();
     }
-    if (explicit && (result?.status === 'ok' || result?.status === 'clarified')) {
-      if (!attempt) {
+    if (explicit && (result?.status === 'ok' || result?.status === 'clarified') && (!external || attempt)) {
+      if (!attempt && !external) {
         await remember().catch(error => console.warn('Lỗi ghi ký ức:', errorSummary(error)));
         if (saved && result.status === 'ok') content = 'Ừ, tớ nhớ rồi.';
       }
@@ -239,8 +250,14 @@ export function createChatResponder(options: ChatResponseOptions) {
         content = result.status === 'clarified' && content ? `${content}\n\n${notice}` : notice;
       }
     }
+    if (external && result?.status === 'ok' && !research?.question() && !external.canAnswer()) {
+      content = 'Tớ chưa mở được skill hoặc chưa xác minh được kết quả công cụ cho yêu cầu này.';
+      generated = undefined;
+      sources = [];
+    }
     if (guard && content) {
-      const outcome = await guard.screen(content, 'reply', turn);
+      const outcome = await guard.screen(content, 'reply', { ...turn, isAllowed: canContinue });
+      if (!canContinue()) return;
       if (outcome === 'blocked') return refuse('reply');
       if (outcome === 'limit') return send(limitReply, false);
       if (outcome !== 'safe') {
@@ -253,8 +270,9 @@ export function createChatResponder(options: ChatResponseOptions) {
     }
     if (!content) return;
     for (const [index, chunk] of splitDiscordReply(compactSourceLinks(content, sources)).entries()) {
+      if (!canContinue()) return;
       await send(chunk, true, index === 0 ? generated : undefined);
     }
-    if (saved) await memory?.notice(scope, () => send(memoryNotice));
+    if (saved) await memory?.notice(scope, () => canContinue() ? send(memoryNotice) : Promise.resolve());
   };
 }

@@ -12,7 +12,7 @@ type ResultCode = ToolErrorCode | 'ok' | 'partial';
 const outcomes: Record<ResultCode, ToolOutcome['outcome']> = {
   ok: 'ok', partial: 'ok', denied: 'denied',
   invalid_args: 'error', unavailable: 'error', timeout: 'error', cancelled: 'error', rate_limited: 'error',
-  blocked: 'error', execution_failed: 'error', execution_unknown: 'error',
+  blocked: 'error', execution_failed: 'error', execution_unknown: 'error', result_budget_exceeded: 'error',
 };
 
 type StoredToolRun = ToolOutcome & {
