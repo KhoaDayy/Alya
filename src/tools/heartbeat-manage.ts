@@ -7,7 +7,7 @@ import { canAccessReportChannel, getReportChannel } from '../heartbeat/channel.j
 import { firstCronOccurrence, minimumMinutes } from '../heartbeat/cron.js';
 import { InvalidScheduleError, maximumIntervalMinutes, parseOnce } from '../heartbeat/schedule.js';
 import type { Schedule } from '../heartbeat/schedule.js';
-import { maximumJobsPerGuild, reportToolsets } from '../heartbeat/store.js';
+import { HeartbeatJobLimitError, heartbeatJobLimitMessage, reportToolsets } from '../heartbeat/store.js';
 import type { Heartbeat, HeartbeatStore } from '../heartbeat/store.js';
 import { defineTool } from './definition.js';
 import { stateToolError } from './state-policy.js';
@@ -132,6 +132,7 @@ export function defineHeartbeatManageTool(
           return { action, schedule: describe(saved) };
         } catch (error) {
           if (error instanceof InvalidScheduleError) return stateToolError('invalid_args', error.message);
+          if (error instanceof HeartbeatJobLimitError) return stateToolError('execution_failed', error.message);
           throw error;
         }
       };
@@ -143,7 +144,7 @@ export function defineHeartbeatManageTool(
           return stateToolError('denied', 'Kênh báo cáo cần có trong whitelist và đủ quyền xem, đọc, gửi.');
         }
         return save(() => store.create({ guildId, channelId, ownerId: author.id, schedule: newSchedule, instruction, toolset }, message.id),
-          `Máy chủ lưu tối đa ${maximumJobsPerGuild} lịch. Hãy xem các lịch đã lưu.`);
+          heartbeatJobLimitMessage);
       }
       const current = id && store.get(guildId, id);
       if (!current || current.channelId !== channelId) return stateToolError('invalid_args', 'Cần ID của lịch trong kênh này.');

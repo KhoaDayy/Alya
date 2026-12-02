@@ -14,7 +14,7 @@ import { createHeartbeatManager, heartbeatRequest } from '../dist/heartbeat/mana
 import { createHeartbeatReports } from '../dist/heartbeat/report.js';
 import { createHeartbeatScheduler } from '../dist/heartbeat/scheduler.js';
 import { nextOccurrence } from '../dist/heartbeat/cron.js';
-import { createHeartbeatStore, maximumJobsPerGuild } from '../dist/heartbeat/store.js';
+import { createHeartbeatStore, HeartbeatJobLimitError, maximumJobsPerGuild } from '../dist/heartbeat/store.js';
 import { parseOnce } from '../dist/heartbeat/schedule.js';
 import { createArchive } from '../dist/memory/archive.js';
 
@@ -25,6 +25,24 @@ const settings = { guildId, channelId: main, ownerId: 'admin', instruction: 'Tó
 const origin = Date.parse('2026-11-30T14:00:00Z');
 const minute = 60_000;
 const runRows = db => db.prepare('SELECT status FROM heartbeat_runs ORDER BY id').all().map(row => row.status);
+
+test('only an explicit reminder command turns a time phrase into a schedule', () => {
+  assert.equal(heartbeatRequest('Hôm qua lúc 9 giờ ai nhắc tới tớ vậy?'), undefined);
+  assert.equal(heartbeatRequest('Alya ơi, nhắc đến ai vào lúc 21:00 hôm qua vậy?'), undefined);
+  assert.equal(heartbeatRequest('Nhắc tới ai lúc 09:00 vậy?'), undefined);
+  assert.equal(heartbeatRequest('Mỗi ngày ai nhắc đến tớ lúc 9 giờ vậy?'), undefined);
+  assert.equal(heartbeatRequest('Alya, nhắc mình uống nước sau 20 phút'), 'create');
+  assert.equal(heartbeatRequest('Alya ơi, nhắc cả nhóm xóa lịch cũ lúc 21:00'), 'create');
+  assert.equal(heartbeatRequest('@Alya lúc 9 giờ, hãy nhắc tôi họp nhóm'), 'create');
+  assert.equal(heartbeatRequest('Mỗi sáng nhắc mình uống nước'), 'create');
+  assert.equal(heartbeatRequest('Mỗi sáng lúc 9 giờ nhắc mình uống nước'), 'create');
+});
+
+test('an explicit heartbeat mutation takes priority over noun-first list matches', () => {
+  assert.equal(heartbeatRequest('Lịch 1 đang có lỗi, tạm dừng nó đi'), 'pause');
+  assert.equal(heartbeatRequest('Lịch hiện tại số 1, sửa nó rồi tạm dừng'), 'update');
+  assert.equal(heartbeatRequest('Lịch nào đang có?'), 'list');
+});
 
 test('heartbeat reopens SQLite, reads the latest instruction, and emits one catch-up after a gap', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'alya-heartbeat-'));
@@ -256,6 +274,8 @@ test('migration 010 preserves v9 jobs and history, then enforces the minimum act
   assert.equal(store.runHistory(job).lastError.status, 'failed');
   assert.equal(store.claim(), undefined);
   assert.equal(store.enqueue(job, 'too-soon'), false);
+  time = origin + 15 * minute - 3_000;
+  assert.equal(store.claim(), undefined);
   time = origin + 15 * minute;
   assert.equal(store.claim().scheduledAt, origin + 2 * minute);
 });
@@ -313,12 +333,35 @@ test('interval catch-up keeps its phase and run-now shares the start limit witho
   time += 8 * minute;
   assert.equal(store.claim(), undefined);
   assert.equal(store.enqueue(job, 'manual-2'), false);
+  time = origin + 27 * minute - 3_000;
+  assert.equal(store.claim(), undefined);
   time = origin + 67 * minute;
   const scheduled = store.claim();
   assert.equal(scheduled.scheduledAt, origin + 20 * minute);
   store.finish(scheduled.id, 'quiet');
   assert.equal(store.get(guildId, job.id).nextAt, origin + 80 * minute);
   assert.equal(store.claim(), undefined);
+});
+
+test('polling delay on one run does not delay the next 15-minute cron or interval slot', t => {
+  for (const schedule of [settings.schedule, { kind: 'interval', minutes: 15 }]) {
+    const db = openDatabase(':memory:');
+    t.after(() => db.close());
+    let time = origin;
+    const store = createHeartbeatStore(db, () => time);
+    const job = store.create({ ...settings, schedule }, 'job');
+    time = origin + 15 * minute + 3_000;
+    const first = store.claim();
+    assert.equal(first.scheduledAt, origin + 15 * minute, schedule.kind);
+    store.finish(first.id, 'sent');
+
+    time = origin + 30 * minute;
+    assert.equal(store.enqueue(job, 'too-soon'), false, schedule.kind);
+    const second = store.claim();
+    assert.equal(second?.scheduledAt, time, schedule.kind);
+    store.finish(second.id, 'sent');
+    assert.equal(store.get(guildId, job.id).nextAt, origin + 45 * minute, schedule.kind);
+  }
 });
 
 test('the store enforces the job cap atomically and honors a replay of the original create message', t => {
@@ -335,6 +378,33 @@ test('the store enforces the job cap atomically and honors a replay of the origi
   assert.ok(store.create({ ...settings, guildId: 'other-guild' }, 'other-guild'));
   assert.ok(store.delete(store.get(guildId, 1)));
   assert.ok(store.create(settings, 'additional'));
+});
+
+test('a completed one-off frees a guild slot and needs a free slot to be rescheduled', t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  let time = origin;
+  const store = createHeartbeatStore(db, () => time);
+  const once = store.create({ ...settings, schedule: { kind: 'once', at: origin + minute } }, 'once');
+  for (let id = 1; id < maximumJobsPerGuild; id++) {
+    assert.ok(store.create({ ...settings, channelId: other }, `job-${id}`));
+  }
+  assert.equal(store.create(settings, 'replacement'), undefined);
+
+  time = origin + minute;
+  store.finish(store.claim().id, 'sent');
+  const replacement = store.create({ ...settings, channelId: other }, 'replacement');
+  assert.ok(replacement);
+  assert.equal(store.create(settings, 'once').id, once.id);
+  assert.equal(store.get(guildId, once.id).completed, 1);
+  assert.equal(store.runHistory(once).runs[0].status, 'sent');
+
+  const edit = { ownerId: once.ownerId, instruction: once.instruction, schedule: { kind: 'once', at: time + minute } };
+  assert.throws(() => store.update(once, edit, false), HeartbeatJobLimitError);
+  assert.equal(store.get(guildId, once.id).completed, 1);
+  assert.ok(store.delete(replacement));
+  assert.equal(store.update(once, edit, false).completed, 0);
+  assert.equal(store.create(settings, 'overflow'), undefined);
 });
 
 test('admin can change and resume a one-off job while recent runs conceal the AI limit and raw errors', async t => {

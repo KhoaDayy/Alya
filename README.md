@@ -70,7 +70,7 @@ Tài khoản trong `BOT_ADMIN_IDS` có thể mention Alya để tạo và quản
 
 Nhắn “@Alya xem danh sách lịch” để lấy ID, năm lượt gần nhất và lỗi gần nhất. Dùng ID để sửa, tạm dừng, tiếp tục, xóa hoặc yêu cầu chạy ngay. Có thể chọn nhóm tool đọc `default`, `history`, `activity` hoặc `none` cho mỗi lịch.
 
-Mỗi máy chủ lưu tối đa 20 lịch. Các lượt của cùng một lịch cách nhau ít nhất 15 phút, kể cả chạy ngay. Chạy ngay xếp thêm một lượt và giữ mốc lịch gốc. Lịch lặp chạy bù tối đa một lượt sau khi bot hoạt động lại. Lịch một lần quá hạn sẽ chạy khi bot hoạt động hoặc khi admin tiếp tục lịch đã tạm dừng.
+Mỗi máy chủ lưu tối đa 20 lịch chưa hoàn tất, kể cả lịch tạm dừng. Lịch một lần đã chạy vẫn hiện trong danh sách cùng lịch sử chạy. Khoảng nghỉ tối thiểu giữa các lượt là 15 phút. Với hai lượt có mốc lịch cách nhau ít nhất 15 phút, Alya cho phép bắt đầu sớm hơn tối đa 5 giây so với khoảng nghỉ này. Chạy ngay vẫn giữ mốc lịch gốc. Lịch lặp chạy bù tối đa một lượt sau khi bot hoạt động lại. Lịch một lần quá hạn sẽ chạy khi bot hoạt động hoặc khi admin tiếp tục lịch đã tạm dừng.
 
 ## Bộ nhớ
 

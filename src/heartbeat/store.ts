@@ -5,9 +5,12 @@ import { firstOccurrence, nextRepeatedOccurrence } from './schedule.js';
 import type { Schedule } from './schedule.js';
 
 const leaseMs = 10 * 60_000;
+export const heartbeatPollMs = 5_000;
 export const maximumJobsPerGuild = 20;
+export const heartbeatJobLimitMessage = `Máy chủ lưu tối đa ${maximumJobsPerGuild} lịch chưa hoàn tất. Hãy xem các lịch đã lưu.`;
 export const reportToolsets = ['default', 'history', 'activity', 'none'] as const;
 export type ReportToolset = typeof reportToolsets[number];
+export class HeartbeatJobLimitError extends Error {}
 
 export type Heartbeat = ChannelScope & {
   id: number;
@@ -63,7 +66,8 @@ function readHeartbeat({ kind, cron, value, ...row }: HeartbeatRow): Heartbeat {
 export function createHeartbeatStore(db: Database.Database, now = Date.now) {
   const get = db.prepare<[string, number], HeartbeatRow>(`SELECT ${fields} FROM heartbeats h WHERE h.guild_id=? AND h.id=?`);
   const list = db.prepare<[string], HeartbeatRow>(`SELECT ${fields} FROM heartbeats h WHERE h.guild_id=? ORDER BY h.id`);
-  const count = db.prepare<[string], { total: number }>('SELECT COUNT(*) AS total FROM heartbeats WHERE guild_id=?');
+  const count = db.prepare<[string], { total: number }>('SELECT COUNT(*) AS total FROM heartbeats WHERE guild_id=? AND completed=0');
+  const atJobLimit = (guildId: string) => (count.get(guildId)?.total ?? 0) >= maximumJobsPerGuild;
   const create = db.prepare(`
     INSERT INTO heartbeats (guild_id, channel_id, owner_id, cron, schedule_kind, schedule_value, instruction, next_at, toolset, created_message_id)
     VALUES (@guildId, @channelId, @ownerId, @cron, @kind, @value, @instruction, @nextAt, @toolset, @messageId)
@@ -77,12 +81,17 @@ export function createHeartbeatStore(db: Database.Database, now = Date.now) {
   `);
   const drop = db.prepare('DELETE FROM heartbeats WHERE guild_id=? AND id=? AND revision=?');
   const cancelQueued = db.prepare("UPDATE heartbeat_runs SET status='cancelled', finished_at=? WHERE heartbeat_id=? AND status='queued'");
-  const recentStart = 'SELECT 1 FROM heartbeat_runs WHERE heartbeat_id=h.id AND started_at>?';
-  const due = db.prepare<[number, number], HeartbeatRow>(`
+  // Allow one poll interval of start-time jitter between properly spaced scheduled slots.
+  const due = db.prepare<{ timestamp: number }, HeartbeatRow>(`
     SELECT ${fields} FROM heartbeats h
-    WHERE h.paused=0 AND h.completed=0 AND h.next_at<=?
+    WHERE h.paused=0 AND h.completed=0 AND h.next_at<=@timestamp
       AND NOT EXISTS (SELECT 1 FROM heartbeat_runs r WHERE r.heartbeat_id=h.id AND ${pending})
-      AND NOT EXISTS (${recentStart})
+      AND NOT EXISTS (
+        SELECT 1 FROM heartbeat_runs r
+        WHERE r.heartbeat_id=h.id AND r.started_at > @timestamp - ${minimumGapMs}
+          AND (r.manual_key IS NOT NULL OR r.scheduled_at > h.next_at - ${minimumGapMs}
+            OR r.started_at > @timestamp - ${minimumGapMs - heartbeatPollMs})
+      )
     ORDER BY h.next_at, h.id LIMIT 1
   `);
   const queued = db.prepare<[], HeartbeatRow & { runId: number; scheduledAt: number }>(`
@@ -92,9 +101,7 @@ export function createHeartbeatStore(db: Database.Database, now = Date.now) {
   `);
   const advance = db.prepare('UPDATE heartbeats SET next_at=? WHERE id=?');
   const complete = db.prepare('UPDATE heartbeats SET completed=1 WHERE id=?');
-  const coolingDown = db.prepare<[number, number]>(`
-    SELECT 1 FROM heartbeats h WHERE h.id=? AND EXISTS (${recentStart})
-  `);
+  const coolingDown = db.prepare<[number, number]>('SELECT 1 FROM heartbeat_runs WHERE heartbeat_id=? AND started_at>?');
   const enqueue = db.prepare(`
     INSERT OR IGNORE INTO heartbeat_runs (heartbeat_id, guild_id, channel_id, scheduled_at, status, manual_key)
     VALUES (?, ?, ?, ?, 'queued', ?)
@@ -136,7 +143,7 @@ export function createHeartbeatStore(db: Database.Database, now = Date.now) {
     const timestamp = now();
     recover.run(timestamp, timestamp - leaseMs);
     const manual = queued.get();
-    const scheduled = due.get(timestamp, timestamp - minimumGapMs);
+    const scheduled = due.get({ timestamp });
     if (manual && (!scheduled || manual.scheduledAt <= scheduled.nextAt)) {
       const { runId, scheduledAt, ...heartbeat } = manual;
       startManual.run(timestamp, heartbeat.channelId, runId);
@@ -157,7 +164,7 @@ export function createHeartbeatStore(db: Database.Database, now = Date.now) {
     create: db.transaction((settings: Settings, messageId: string) => {
       const previous = byMessage.get(settings.guildId, messageId);
       if (previous) return readHeartbeat(previous);
-      if ((count.get(settings.guildId)?.total ?? 0) >= maximumJobsPerGuild) return;
+      if (atJobLimit(settings.guildId)) return;
       const nextAt = firstOccurrence(settings.schedule, now());
       create.run({ ...settings, ...scheduleColumns(settings.schedule), toolset: settings.toolset ?? 'default', messageId, nextAt });
       const row = byMessage.get(settings.guildId, messageId);
@@ -171,6 +178,7 @@ export function createHeartbeatStore(db: Database.Database, now = Date.now) {
       const timestamp = now();
       let { nextAt, completed } = current;
       if (settings.schedule) {
+        if (completed && atJobLimit(current.guildId)) throw new HeartbeatJobLimitError(heartbeatJobLimitMessage);
         nextAt = firstOccurrence(schedule, timestamp);
         completed = 0;
       } else if (current.paused && !paused && schedule.kind !== 'once') {

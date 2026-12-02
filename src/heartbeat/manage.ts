@@ -11,13 +11,23 @@ const management: Array<[Action, RegExp]> = [
   ['resume', /\bresume\b|bật lại|tiếp tục lịch|khôi phục lịch/iu],
   ['run_now', /\brun(?:_now| now)\b|chạy(?:\s+(?:lịch|heartbeat|cron))?(?:\s+#?\d+)?\s+(?:ngay|thử|bây giờ)/iu],
   ['update', /\bupdate\b|sửa|đổi|cập nhật|dời lịch/iu],
-  ['list', /\blist\b|(?:xem|liệt kê|danh sách).*(?:lịch|heartbeat|cron)|(?:lịch|heartbeat|cron).*(?:nào|đang có|hiện tại|lần chạy)/iu],
 ];
+const listRequest = /\blist\b|(?:xem|liệt kê|danh sách).*(?:lịch|heartbeat|cron)|(?:lịch|heartbeat|cron).*(?:nào|đang có|hiện tại|lần chạy)/iu;
+const botAddress = /^[\s,]*(?:@?alya(?:\s+(?:ơi|à))?(?:\s*[,!:]\s*|\s+))?/iu;
+const reminderCommand = /^(?:hãy\s+)?nhắc\s+(?:tớ|mình|tôi|em|cả\s+nhóm|mọi\s+người)(?![\p{L}\p{M}\p{N}_])/iu;
 const reminderTime = /(?:lúc|vào)\s+(?:\d{1,2}(?::\d{2}|\s*h|\s+giờ)|ngày\s+\d|(?:sáng|trưa|chiều|tối)\s+mai)|sau\s+\d+\s*(?:phút|giờ|ngày)/iu;
+const recurringTime = /định kỳ|(?:^|\s)(?:mỗi|cứ|hàng|hằng)\s+(?:\d+\s*)?(?:ngày|tuần|tháng|sáng|trưa|chiều|tối|giờ|phút|thứ)|\d+\s+(?:phút|giờ|ngày)\s+(?:một|1) lần/iu;
+
+function stripLeadingTime(text: string, match: RegExpExecArray | null) {
+  return match?.index === 0 ? text.slice(match[0].length).replace(/^[\s,]+/u, '') : text;
+}
 
 export function heartbeatRequest(text: string): Action | undefined {
-  const timedReminder = /nhắc/iu.test(text) && reminderTime.test(text);
-  if (timedReminder && /^\s*nhắc\s/iu.test(text)) return 'create';
+  const addressedText = text.replace(botAddress, '');
+  const recurring = recurringTime.exec(addressedText);
+  const afterCadence = stripLeadingTime(addressedText, recurring);
+  const time = reminderTime.exec(afterCadence);
+  if ((time || recurring) && reminderCommand.test(stripLeadingTime(afterCadence, time))) return 'create';
   const standing = /\b(?:heartbeat|cron)\b|lịch|định kỳ/iu.test(text);
   if (standing) {
     let firstAction: Action | undefined;
@@ -29,10 +39,9 @@ export function heartbeatRequest(text: string): Action | undefined {
       firstIndex = index;
     }
     if (firstAction) return firstAction;
+    if (listRequest.test(text)) return 'list';
   }
-  const recurring = /định kỳ|(?:^|\s)(?:mỗi|cứ|hàng|hằng)\s+(?:\d+\s*)?(?:ngày|tuần|tháng|sáng|trưa|chiều|tối|giờ|phút|thứ)|\d+\s+(?:phút|giờ|ngày)\s+(?:một|1) lần/iu.test(text);
-  if (recurring && /tóm tắt|báo cáo|nhắc|gửi|\bheartbeat\b|lập lịch/iu.test(text)) return 'create';
-  if (timedReminder) return 'create';
+  if (recurring && /tóm tắt|báo cáo|gửi|\bheartbeat\b|lập lịch/iu.test(text)) return 'create';
 }
 
 export function createHeartbeatManager(store: HeartbeatStore, channels: ChannelWhitelist, adminIds: ReadonlySet<string>) {
