@@ -27,6 +27,7 @@ type TurnOptions = {
   limits?: Partial<typeof defaults>;
   now?: () => number;
   formatToolResult?: ToolResultFormatter;
+  isToolAllowed?: (name: string) => boolean;
   hasClarification?: () => boolean;
   onDispatch?: (event: ToolDispatchEvent) => void;
 };
@@ -64,7 +65,7 @@ export async function runChatTurn(
   onToolRun?: (item: ToolOutcome) => void,
   options: TurnOptions = {},
 ) {
-  const { now = () => performance.now(), formatToolResult = formatBudgetedResult, hasClarification, onDispatch } = options;
+  const { now = () => performance.now(), formatToolResult = formatBudgetedResult, isToolAllowed, hasClarification, onDispatch } = options;
   const limits = { ...defaults, ...options.limits };
   const turnId = randomUUID();
   const messages = [...request.messages];
@@ -90,7 +91,8 @@ export async function runChatTurn(
     remainingModelRequests--;
     const canDispatch = !synthesize && remainingCalls > 0 && remainingModelRequests > 0;
     const definitions = canDispatch
-      ? registry.definitions.filter(tool => registry.status(tool.function.name) === 'available') : [];
+      ? registry.definitions.filter(({ function: { name } }) =>
+        registry.status(name) === 'available' && isToolAllowed?.(name) !== false) : [];
     const offered = new Set(definitions.map(tool => tool.function.name));
     let model;
     try {
@@ -124,7 +126,7 @@ export async function runChatTurn(
       const dispatch = clarified || synthesize
         ? { result: toolError('cancelled'), attempts: 0, interrupted: false }
         : await dispatchTool({
-          registry, offered, invokedEffects, name, args: call.function.arguments, isAllowed, signal,
+          registry, offered, invokedEffects, name, args: call.function.arguments, isAllowed, isToolAllowed, signal,
           timeoutMs: Math.min(limits.toolTimeoutMs, remainingTime()), screen: screenTool,
         });
       if (dispatch.result.status === 'ok' && (name === 'clarify' || hasClarification?.())) clarified = true;
@@ -143,6 +145,7 @@ export async function runChatTurn(
         result = toolError('execution_failed');
         formatted = formatBudgetedResult({ ...formatInput, result });
       }
+      if (formatted.failure) result = { status: 'error', ...formatted.failure };
       remainingTurnBytes -= formatted.bytes;
       messages.push({ role: 'tool', tool_call_id: call.id, content: formatted.content });
 

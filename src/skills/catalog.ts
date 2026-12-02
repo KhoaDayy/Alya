@@ -71,6 +71,33 @@ function parseYamlFrontmatter(frontmatter: string) {
   return Object.fromEntries(fields);
 }
 
+const externalFrontmatter = z.object({
+  name: z.string().regex(/^[\p{L}\p{N}]+(?:[ -][\p{L}\p{N}]+)*$/u).max(128),
+  description: boundedText(1024),
+});
+
+export function validateExternalSkillFrontmatter(text: string): void {
+  const { frontmatter } = readSkillMarkdown(text);
+  externalFrontmatter.parse(parseYamlFrontmatter(frontmatter));
+}
+
+const graphemes = new Intl.Segmenter('vi', { granularity: 'grapheme' });
+
+export function skillIndexDescription(description: string): string {
+  const plain = description.replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, ' ')
+    .replace(/[<>`*_~\[\]\\]/gu, ' ').replace(/\s+/gu, ' ').trim();
+  if ([...plain].length <= 60) return plain;
+  let prefix = '';
+  let length = 0;
+  for (const { segment } of graphemes.segment(plain)) {
+    length += [...segment].length;
+    if (length >= 60) break;
+    prefix += segment;
+  }
+  const boundary = plain[prefix.length] === ' ' ? prefix.length : prefix.lastIndexOf(' ');
+  return `${(boundary > 0 ? prefix.slice(0, boundary) : prefix).trimEnd()}…`;
+}
+
 function parseCatalogFrontmatter(frontmatter: string) {
   try {
     return catalogFrontmatter.parse(parseYamlFrontmatter(frontmatter));

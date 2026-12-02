@@ -12,7 +12,7 @@ type ResultCode = ToolErrorCode | 'ok' | 'partial';
 const outcomes: Record<ResultCode, ToolOutcome['outcome']> = {
   ok: 'ok', partial: 'ok', denied: 'denied',
   invalid_args: 'error', unavailable: 'error', timeout: 'error', cancelled: 'error', rate_limited: 'error',
-  blocked: 'error', execution_failed: 'error', execution_unknown: 'error',
+  blocked: 'error', execution_failed: 'error', execution_unknown: 'error', result_budget_exceeded: 'error',
 };
 
 type StoredToolRun = ToolOutcome & {
@@ -59,6 +59,9 @@ export function createToolTrace(db: Database.Database, now = Date.now) {
         guildId, channelId, tool, outcome: outcomes[resultCode], durationMs, occurredAt,
         turnId, callId, callIndex, resultCode, attempts, truncated: Number(truncated),
       });
+      if (tool === 'skill_view' && typeof event.skillDigest === 'string' && /^[a-f0-9]{64}$/.test(event.skillDigest)) {
+        console.info('Nhật ký gói skill', { turnId, callId, digest: event.skillDigest, resultCode, durationMs });
+      }
     },
     recent({ guildId, channelId }: ChannelScope, limit = RECENT_TOOL_RUN_LIMIT) {
       const cutoff = now() - retentionMs;
