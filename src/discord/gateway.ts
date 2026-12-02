@@ -2,6 +2,7 @@ import { Events } from 'discord.js';
 import type { Client } from 'discord.js';
 import type { UsageLedger } from '../budget/ledger.js';
 import { handleCommand } from '../commands/commands.js';
+import type { DiscordActionRule } from '../config.js';
 import type { ChannelWhitelist } from '../db/channel-whitelist.js';
 import type { ToolTrace } from '../db/tool-trace.js';
 import { errorSummary } from '../logging.js';
@@ -17,8 +18,9 @@ export function registerGateway(
   ledger: UsageLedger,
   memory?: MemoryService,
   trace?: ToolTrace,
+  actionRules?: readonly DiscordActionRule[],
 ): void {
-  registerGuildEvents(client, allowedGuildIds);
+  registerGuildEvents(client, allowedGuildIds, actionRules);
   registerChannelEvents(client, allowedGuildIds, channels, memory);
 
   client.on(Events.InteractionCreate, async (interaction) => {

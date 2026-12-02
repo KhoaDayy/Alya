@@ -1,12 +1,19 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import {
+  ApplicationCommandType, ChannelType, Client, Events, InteractionType, Message, MessageFlags, MessageType,
+  PermissionFlagsBits, Routes, UserContextMenuCommandInteraction,
+} from 'discord.js';
 import { createUsageLedger } from '../dist/budget/ledger.js';
 import { deepInfraChatRoute, jevModel } from '../dist/budget/pricing.js';
 import { createChannelWhitelist } from '../dist/db/channel-whitelist.js';
 import { openDatabase } from '../dist/db/database.js';
 import { createChannelIncidents } from '../dist/db/channel-incidents.js';
 import { createToolTrace } from '../dist/db/tool-trace.js';
+import { createDiscordActionPolicy, createDiscordActionReader } from '../dist/discord/action-policy.js';
 import { createChatResponder } from '../dist/discord/chat-response.js';
+import { registerChat } from '../dist/discord/chat.js';
+import { memberInfoCommand } from '../dist/discord/member-info-interaction.js';
 import { createHeartbeatManager } from '../dist/heartbeat/manage.js';
 import { createHeartbeatReports } from '../dist/heartbeat/report.js';
 import { createGuard } from '../dist/llm/guard.js';
@@ -63,6 +70,189 @@ function deferred() {
 
 const waitForAbort = signal => new Promise((_, reject) =>
   signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+
+const serverInfo = 'discord_get_server_info';
+const memberInfo = 'discord_get_member_info';
+
+function discordMetadata(t, actions = [serverInfo, memberInfo]) {
+  const guildId = '100000000000000001';
+  const channelId = '100000000000000002';
+  const actorId = '100000000000000003';
+  const botId = '100000000000000004';
+  const selectedId = '100000000000000005';
+  const sourceId = '100000000000000006';
+  const ownerId = '100000000000000007';
+  const user = (id, bot = false) => ({ id, bot, system: false, username: 'RAW_USERNAME', avatar: null });
+  const actor = { user: user(actorId), nick: 'Tên của tớ', roles: [], joined_at: 'RAW_JOINED_AT' };
+  const selected = { user: user(selectedId), nick: 'Tên người được chọn **', roles: [], joined_at: 'RAW_JOINED_AT' };
+  const everyone = { id: guildId, permissions: String(PermissionFlagsBits.ViewChannel | PermissionFlagsBits.UseApplicationCommands) };
+  const guild = { id: guildId, name: 'Máy chủ pilot', owner_id: ownerId, roles: [everyone], description: 'RAW_GUILD_METADATA' };
+  const channel = { id: channelId, type: ChannelType.GuildText, guild_id: guildId, permission_overwrites: [] };
+  const selectedRoute = Routes.guildMember(guildId, selectedId);
+  const routes = new Map([
+    [Routes.guild(guildId), guild], [Routes.channel(channelId), channel], [Routes.guildMember(guildId, actorId), actor],
+    [Routes.guildMember(guildId, botId), { user: user(botId, true), roles: [] }], [selectedRoute, selected],
+  ]);
+  const client = new Client({ intents: [] });
+  client.user = user(botId, true);
+  const get = t.mock.method(client.rest, 'get', async route => {
+    const value = routes.get(route);
+    if (!value || value instanceof Error) throw value ?? new Error(`Unexpected Discord GET ${route}`);
+    return structuredClone(value);
+  });
+  const actionRules = actions.map(action => ({ guildId, channelId, action }));
+  const allowedGuildIds = new Set([guildId]);
+  const channels = { has: (guild, channel) => guild === guildId && channel === channelId };
+  const policy = createDiscordActionPolicy({
+    reader: createDiscordActionReader(client), actionRules, allowedGuildIds, isChannelAllowed: channels.has,
+  });
+  const replies = [];
+  const input = new Message(client, {
+    id: sourceId, guild_id: guildId, channel_id: channelId, author: user(actorId), type: MessageType.Default,
+    content: `<@${botId}> Xem tên, dùng ID ${selectedId} nếu thấy trong lời trích.`,
+  });
+  Object.defineProperties(input, {
+    channel: { value: { messages: { fetch: async () => new Map() } } },
+    reply: { value: async data => { replies.push(data); return { createdTimestamp: time }; } },
+  });
+  const userMenu = () => new UserContextMenuCommandInteraction(client, {
+    id: sourceId, application_id: botId, guild_id: guildId, channel: { id: channelId },
+    member: actor, type: InteractionType.ApplicationCommand, app_permissions: '0', entitlements: [],
+    authorizing_integration_owners: { 0: guildId },
+    data: { name: memberInfoCommand.name, type: ApplicationCommandType.User, target_id: selectedId,
+      resolved: { users: { [selectedId]: selected.user } } },
+  });
+  return { input, replies, policy, get, guild, actor, routes, botId, selectedRoute, everyone,
+    client, userMenu, actionRules, allowedGuildIds, channels };
+}
+
+function metadataChat(t, state, reply, guard) {
+  const { ledger } = setup(t);
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (input, options) => {
+    assert.equal(new URL(input).host, 'router.invalid');
+    const request = JSON.parse(options.body);
+    requests.push(request);
+    return completion(reply(request));
+  });
+  const respond = createChatResponder({
+    ledger, router, guard, captionCache: {}, soul: 'Alya', discordActionPolicy: state.policy,
+  });
+  return { requests, run: () => respond(state.input, state.botId, undefined, allowed) };
+}
+
+test('Discord metadata tool grants default off and guessed names fail at the registry', async t => {
+  const state = discordMetadata(t, []);
+  const { requests, run } = metadataChat(t, state, request => results(request).length
+    ? { content: 'Chưa đọc được.' } : { tool_calls: [call('server', serverInfo), call('member', memberInfo, { subject: 'self' })] });
+
+  await run();
+
+  assert.ok(requests[0].tools.every(tool => ![serverInfo, memberInfo].includes(tool.function.name)));
+  assert.deepEqual(results(requests[1]).map(entry => parsedResult(entry).code), ['denied', 'denied']);
+  assert.equal(state.get.mock.callCount(), 0);
+});
+
+test('Discord metadata chat offers strict schemas, returns minimal fields and consumes one read per tool', async t => {
+  const state = discordMetadata(t);
+  const { requests, run } = metadataChat(t, state, request => {
+    if (results(request).length) return { content: 'Máy chủ pilot.' };
+    // Offer-time values must not be reused at execution.
+    state.guild.name = 'Tên server vừa đổi';
+    return { tool_calls: [
+      call('injection', serverInfo, { guild_id: state.input.guildId, fields: ['owner_id'] }),
+      call('server', serverInfo), call('self', memberInfo, { subject: 'self' }), call('repeated', serverInfo),
+    ] };
+  });
+
+  await run();
+
+  const definitions = requests[0].tools.filter(tool => [serverInfo, memberInfo].includes(tool.function.name));
+  assert.equal(definitions.length, 2);
+  assert.ok(definitions.every(({ function: { parameters } }) => parameters.additionalProperties === false));
+  const transcript = results(requests[1]).map(parsedResult);
+  assert.deepEqual(transcript.map(item => item.data ?? item.code), [
+    'invalid_args', { name: 'Tên server vừa đổi' }, { display_name: 'Tên của tớ' }, 'rate_limited',
+  ]);
+  assert.doesNotMatch(JSON.stringify(transcript), /RAW_|owner_id|guild_id/);
+  assert.ok(state.get.mock.calls.every(({ arguments: [route] }) => route !== state.selectedRoute));
+});
+
+test('Discord metadata chat cannot select a member using prompt IDs even when the member tool is enabled', async t => {
+  const state = discordMetadata(t, [memberInfo]);
+  const { requests, run } = metadataChat(t, state, request => results(request).length ? { content: 'Cần chọn thành viên.' } : {
+    tool_calls: [call('selected', memberInfo, { subject: 'selected' }), call('arbitrary', memberInfo, { subject: 'self', user_id: '100000000000000005' }),
+      call('server', serverInfo)],
+  });
+
+  await run();
+
+  assert.deepEqual(results(requests[1]).map(entry => parsedResult(entry).code), ['invalid_args', 'invalid_args', 'denied']);
+  assert.equal(state.get.mock.callCount(), 4);
+  assert.ok(state.get.mock.calls.every(({ arguments: [route] }) => route !== state.selectedRoute));
+});
+
+test('Discord metadata GET failure and revocation during output screening withhold all data', async t => {
+  for (const failure of ['GET failure', 'permission revoked']) {
+    await t.test(failure, async t => {
+      const state = discordMetadata(t, [serverInfo]);
+      const guard = { ...safeGuard, async screen(_output, kind) {
+        if (kind === 'tool result') state.everyone.permissions = '0';
+        return 'safe';
+      } };
+      const { requests, run } = metadataChat(t, state, request => {
+        if (results(request).length) return { content: 'Chưa đọc được.' };
+        if (failure === 'GET failure') state.routes.set(Routes.guild(state.input.guildId), new Error('RAW_GET_ERROR'));
+        return { tool_calls: [call('server', serverInfo)] };
+      }, guard);
+
+      await run();
+
+      const output = results(requests[1])[0];
+      assert.equal(parsedResult(output).code, 'denied');
+      assert.doesNotMatch(output.content, /Máy chủ pilot|RAW_GET_ERROR/);
+    });
+  }
+});
+
+test('Discord chat checks the channel again before sending a reply based on metadata', async t => {
+  const state = discordMetadata(t, [serverInfo]);
+  const { run } = metadataChat(t, state, request => {
+    if (!results(request).length) return { tool_calls: [call('server', serverInfo)] };
+    assert.equal(parsedResult(results(request)[0]).data.name, state.guild.name);
+    state.everyone.permissions = '0';
+    return { content: state.guild.name };
+  });
+
+  await run();
+
+  assert.deepEqual(state.replies, []);
+});
+
+test('Discord member menu reads the selected member only in an ephemeral interaction', async t => {
+  const state = discordMetadata(t, [memberInfo]);
+  const { ledger } = setup(t);
+  const stop = registerChat(state.client, { ...state, ledger, router, captionCache: {}, soul: 'Alya' });
+  t.after(stop);
+  const interaction = state.userMenu();
+  const finished = deferred();
+  const defer = t.mock.method(interaction, 'deferReply', async ({ flags }) => {
+    interaction.deferred = true;
+    interaction.ephemeral = flags === MessageFlags.Ephemeral;
+  });
+  t.mock.method(interaction, 'editReply', async data => finished.resolve(data));
+  const fetch = t.mock.method(globalThis, 'fetch', async () => assert.fail('Private metadata must stay outside the router'));
+
+  state.client.emit(Events.InteractionCreate, interaction);
+  const reply = await finished.promise;
+
+  assert.deepEqual(defer.mock.calls[0].arguments, [{ flags: MessageFlags.Ephemeral }]);
+  assert.deepEqual(reply, {
+    content: 'Tên hiển thị: Tên người được chọn \\*\\*', allowedMentions: { parse: [] }, flags: MessageFlags.SuppressEmbeds,
+  });
+  assert.ok(state.get.mock.calls.some(({ arguments: [route] }) => route === state.selectedRoute));
+  assert.equal(fetch.mock.callCount(), 0);
+});
 
 test('Discord through Jev and 9router keeps truncated partial arXiv evidence scoped to each turn', async t => {
   const { db, ledger, trace } = setup(t);

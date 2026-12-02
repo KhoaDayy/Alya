@@ -6,6 +6,7 @@ import { heartbeatRequest } from '../heartbeat/manage.js';
 import type { HeartbeatManager } from '../heartbeat/manage.js';
 import { runChatTurn } from '../llm/agent-turn.js';
 import type { Guard } from '../llm/guard.js';
+import { toolError } from '../llm/tool-dispatch.js';
 import { errorSummary } from '../logging.js';
 import type { Archive, ArchiveMessage, ChannelScope } from '../memory/archive.js';
 import type { MemoryService } from '../memory/memory.js';
@@ -22,8 +23,9 @@ import { imagesIn } from '../vision/attachments.js';
 import type { DiscordImage } from '../vision/attachments.js';
 import type { CaptionCache } from '../vision/caption-cache.js';
 import { createVision } from '../vision/vision.js';
+import type { DiscordActionPolicy } from './action-policy.js';
 import { buildChatPrompt } from './chat-prompt.js';
-import { createChatTools } from './chat-tools.js';
+import { createChatTools, createDiscordReadTools } from './chat-tools.js';
 import { memoryNotice, memoryText } from './memory-events.js';
 import { describeMessage, readReplyContext } from './reply-context.js';
 import { buildDiscordReply, compactSourceLinks, splitDiscordReply } from './reply-presentation.js';
@@ -93,6 +95,7 @@ export type ChatResponseOptions = {
   heartbeat?: HeartbeatManager;
   routerTools?: RouterTools;
   trace?: ToolTrace;
+  discordActionPolicy?: DiscordActionPolicy;
 };
 
 export function createChatResponder(options: ChatResponseOptions) {
@@ -250,6 +253,12 @@ export function createChatResponder(options: ChatResponseOptions) {
     if (memory) permissions.add('read_archive');
     if (explicit) permissions.add('remember_current_message');
     if (heartbeatTool) permissions.add('manage_heartbeat');
+    const discordReads = options.discordActionPolicy && await createDiscordReadTools(message, options.discordActionPolicy, channelAllowed);
+    if (discordReads) {
+      tools.push(...discordReads.tools);
+      for (const permission of discordReads.permissions) permissions.add(permission);
+    }
+    const disclosedMetadata = new Set<() => Promise<boolean>>();
     const registry = createToolRegistry('discord', tools, permissions);
     const skills = createTurnSkills(registry.names());
     if (skills) registry.register(skills.tool);
@@ -266,17 +275,24 @@ export function createChatResponder(options: ChatResponseOptions) {
       guildId: message.guildId,
       userId: message.author.id,
     }, registry, () => channelAllowed() && !blockedTool, async (tool, output, execution) => {
-      if (blockedTool || !['search_history', 'search_recent_messages', 'recent_history', 'inspect_message_images'].includes(tool)) return output;
+      const recheckMetadata = discordReads?.rechecks.get(tool);
+      if (blockedTool || (!recheckMetadata && !['search_history', 'search_recent_messages', 'recent_history', 'inspect_message_images'].includes(tool))) return output;
       const archiveSearch = tool === 'search_history' ? archiveHistory : undefined;
-      if (!guard && !archiveSearch) return output;
+      if (!guard && !archiveSearch && !recheckMetadata) return output;
       const canRead = tool === 'search_recent_messages' ? canReadDiscordHistory :
-        tool === 'inspect_message_images' ? channelAllowed : canReadArchive;
+        recheckMetadata || tool === 'inspect_message_images' ? channelAllowed : canReadArchive;
       const stillReadable = () => canRead() && (!archiveSearch || archiveSearch.stillReadable(output));
       if (!stillReadable()) return historyDenied();
       const toolScope = { ...turn, signal: execution.signal, isAllowed: () => canRead() && execution.isAllowed() };
       const outcome = guard ? await guard.screen(output, 'tool result', toolScope) : 'safe';
       if ((guard && archiveSearch && !await canReadArchiveHistory()) || !stillReadable()) return historyDenied();
-      if (outcome === 'safe') return output;
+      if (outcome === 'safe') {
+        if (recheckMetadata) {
+          if (!await recheckMetadata(toolScope.isAllowed)) return toolError('denied');
+          disclosedMetadata.add(recheckMetadata);
+        }
+        return output;
+      }
       if (outcome === 'blocked') blockedTool = true;
       const code = outcome === 'limit' ? 'rate_limited' : outcome;
       return { code, message: 'Không thể cung cấp nội dung từ công cụ này.' };
@@ -330,6 +346,7 @@ export function createChatResponder(options: ChatResponseOptions) {
     }
     if (!content) return;
     for (const [index, chunk] of splitDiscordReply(compactSourceLinks(content, sources)).entries()) {
+      if (disclosedMetadata.size && !(await Promise.all([...disclosedMetadata].map(check => check()))).every(Boolean)) return;
       await send(chunk, true, index === 0 ? generated : undefined);
     }
     if (saved) await memory?.notice(scope, () => send(memoryNotice));

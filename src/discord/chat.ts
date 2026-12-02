@@ -1,10 +1,13 @@
 import { Events, MessageType } from 'discord.js';
-import type { Client, Message } from 'discord.js';
+import type { Client, Interaction, Message } from 'discord.js';
+import type { DiscordActionRule } from '../config.js';
 import type { ChannelWhitelist } from '../db/channel-whitelist.js';
 import { errorSummary } from '../logging.js';
+import { createDiscordActionPolicy, createDiscordActionReader } from './action-policy.js';
 import { createChatQueue } from './chat-queue.js';
 import { createChatResponder } from './chat-response.js';
 import type { ChatResponseOptions } from './chat-response.js';
+import { memberInfoCommand, replyWithSelectedMemberInfo } from './member-info-interaction.js';
 import { fetchParent } from './reply-context.js';
 
 export function registerChat(
@@ -12,10 +15,15 @@ export function registerChat(
   options: ChatResponseOptions & {
     allowedGuildIds: ReadonlySet<string>;
     channels: ChannelWhitelist;
+    actionRules?: readonly DiscordActionRule[];
   },
 ): () => Promise<void> {
-  const { allowedGuildIds, channels, onError } = options;
-  const respond = createChatResponder(options);
+  const { allowedGuildIds, channels, onError, actionRules = [] } = options;
+  const discordActionPolicy = actionRules.length ? createDiscordActionPolicy({
+    reader: createDiscordActionReader(client), allowedGuildIds, actionRules,
+    isChannelAllowed: (guildId, channelId) => channels.has(guildId, channelId),
+  }) : undefined;
+  const respond = createChatResponder({ ...options, discordActionPolicy });
   const queue = createChatQueue();
 
   async function onMessage(message: Message): Promise<void> {
@@ -48,9 +56,24 @@ export function registerChat(
     }
   }
 
+  async function onInteraction(interaction: Interaction): Promise<void> {
+    if (!discordActionPolicy || !interaction.isUserContextMenuCommand() || interaction.commandName !== memberInfoCommand.name ||
+      !interaction.inGuild()) return;
+    const { guildId, channelId } = interaction;
+    try {
+      await replyWithSelectedMemberInfo(interaction, discordActionPolicy,
+        () => allowedGuildIds.has(guildId) && channels.has(guildId, channelId));
+    } catch (error) {
+      onError?.({ guildId, channelId });
+      console.error('Lỗi đọc tên hiển thị Discord:', errorSummary(error));
+    }
+  }
+
   client.on(Events.MessageCreate, onMessage);
+  if (discordActionPolicy) client.on(Events.InteractionCreate, onInteraction);
   return () => {
     client.off(Events.MessageCreate, onMessage);
+    if (discordActionPolicy) client.off(Events.InteractionCreate, onInteraction);
     return queue.close();
   };
 }
