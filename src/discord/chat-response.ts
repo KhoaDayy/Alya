@@ -109,12 +109,23 @@ export function createChatResponder(options: ChatResponseOptions) {
     const scope = { guildId: message.guildId, channelId: message.channelId, userId: message.author.id };
     const historyPermissions = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory];
     const canReadHistory = () => !!message.member &&
-      !!message.channel.permissionsFor(message.member)?.has(historyPermissions);
+      !!message.channel?.permissionsFor(message.member)?.has(historyPermissions);
     const canReadArchive = () => channelAllowed() && Boolean(options.memory?.canAccess(scope)) && canReadHistory();
     const canReadArchiveHistory = async () => {
-      if (!canReadArchive()) return false;
-      const channel = message.channel;
-      if (channel.type === ChannelType.PrivateThread && !channel.permissionsFor(message.member!)?.has(PermissionFlagsBits.ManageThreads)) {
+      const guild = message.guild;
+      if (guild?.id !== scope.guildId || !canReadArchive()) return false;
+      const fetchChannel = (id: string) => guild.channels.fetch(id, { force: true, cache: false }).catch(() => null);
+      const [member, channel] = await Promise.all([
+        guild.members.fetch({ user: scope.userId, force: true, cache: false }).catch(() => null),
+        fetchChannel(scope.channelId),
+      ]);
+      if (member?.id !== scope.userId || channel?.id !== scope.channelId || channel.guildId !== scope.guildId) return false;
+      const permissionChannel = channel.isThread() ? channel.parentId && await fetchChannel(channel.parentId) : channel;
+      const bot = guild.members.me;
+      if (!bot || !permissionChannel || permissionChannel.guildId !== scope.guildId || !canReadArchive()) return false;
+      const permissions = permissionChannel.permissionsFor(member);
+      if (!permissions?.has(historyPermissions) || !permissionChannel.permissionsFor(bot)?.has(historyPermissions)) return false;
+      if (channel.type === ChannelType.PrivateThread && !permissions.has(PermissionFlagsBits.ManageThreads)) {
         const membership = await channel.members.fetch({ member: scope.userId, force: true, cache: false }).catch(() => null);
         if (membership?.id !== scope.userId) return false;
       }
