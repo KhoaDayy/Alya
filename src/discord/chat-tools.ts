@@ -1,4 +1,5 @@
 import type { Message } from 'discord.js';
+import type { ToolExecutionContext } from '../tools/contracts.js';
 import type { ChatTool } from '../tools/definition.js';
 import { defineCalendarDateTool } from '../tools/get-calendar-date.js';
 import { defineLocalTimeTool } from '../tools/get-local-time.js';
@@ -13,7 +14,11 @@ export function createChatTools(
   trigger: Message<true>,
   alyaId: string,
   inspectImages?: { enabled: boolean; run: (messageId: string) => unknown },
-  memory?: { search: (query: string, range: HistoryRange) => unknown; remember?: () => unknown; canRead?: () => boolean },
+  memory?: {
+    search: (query: string, range: HistoryRange) => unknown;
+    remember?: (execution?: ToolExecutionContext) => unknown;
+    canRead?: () => boolean;
+  },
   discordHistory?: { canRead: () => boolean; canReadAuthor: (userId: string) => boolean },
 ): ChatTool[] {
   const tools = [defineCalendarDateTool(trigger.createdTimestamp)];

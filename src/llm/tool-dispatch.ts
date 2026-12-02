@@ -1,4 +1,4 @@
-import type { ToolErrorCode, ToolExecutionContext, ToolFailure, ToolResult, ToolResultFormatter } from '../tools/contracts.js';
+import type { ToolErrorCode, ToolExecutionContext, ToolFailure, ToolResult } from '../tools/contracts.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import { TurnInterrupted, withinDeadline } from './turn-deadline.js';
 
@@ -67,21 +67,6 @@ export function safeToolResult(result: ToolResult): ToolResult {
   if (result.status === 'partial') return { ...result, issues: result.issues.map(modelFailure) };
   return result;
 }
-
-export const identityToolFormatter: ToolResultFormatter = ({ result }) => {
-  let value: unknown;
-  if (result.status === 'error') {
-    const { code, message } = modelFailure(result);
-    value = { error: message, code };
-  } else if (result.status === 'partial') {
-    const data = isRecord(result.data) ? result.data : { data: result.data };
-    value = { ...data, status: 'partial', issues: result.issues.map(modelFailure) };
-  } else {
-    value = result.data;
-  }
-  const content = JSON.stringify(value);
-  return { content, bytes: Buffer.byteLength(content), truncated: false };
-};
 
 export type ToolScreener = (toolName: string, content: string, context: ToolExecutionContext) => Promise<string | ToolFailure>;
 
