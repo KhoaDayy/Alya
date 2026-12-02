@@ -180,12 +180,14 @@ export function createChatResponder(options: ChatResponseOptions) {
       messages,
       guildId: message.guildId,
       userId: message.author.id,
-    }, registry, () => channelAllowed() && !blockedTool && !research?.question(), guard && (async (tool, output) => {
+    }, registry, () => channelAllowed() && !blockedTool, guard && (async (tool, output, execution) => {
       if (blockedTool || !['search_history', 'search_recent_messages', 'recent_history', 'inspect_message_images'].includes(tool)) return output;
-      const outcome = await guard.screen(output, 'tool result', turn);
+      const toolScope = { ...turn, ...execution };
+      const outcome = await guard.screen(output, 'tool result', toolScope);
       if (outcome === 'safe') return output;
       if (outcome === 'blocked') blockedTool = true;
-      return JSON.stringify({ error: 'Không thể cung cấp nội dung từ công cụ này.' });
+      const code = outcome === 'limit' ? 'rate_limited' : outcome;
+      return { code, message: 'Không thể cung cấp nội dung từ công cụ này.' };
     }), item => options.trace?.record(scope, item));
     if (blockedTool) return refuse('tool');
     if (result?.status === 'limit') return send(limitReply, false);

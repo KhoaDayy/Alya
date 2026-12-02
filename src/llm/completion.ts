@@ -12,13 +12,14 @@ export type ChatRequest = {
   probe?: boolean;
   tools?: ChatCompletionFunctionTool[];
   isAllowed?: () => boolean;
+  signal?: AbortSignal;
   reasoningEffort?: 'none' | 'low';
   json?: boolean;
 };
 
 export async function completeChat(router: OpenAI, ledger: UsageLedger, request: ChatRequest) {
   return withAiSlot(async () => {
-    if (request.isAllowed && !request.isAllowed()) return { status: 'cancelled' as const };
+    if (request.signal?.aborted || (request.isAllowed && !request.isAllowed())) return { status: 'cancelled' as const };
     const reservation = ledger.reserveChat(request.guildId, request.userId, request.model);
     if (reservation.status !== 'reserved') return reservation;
 
@@ -30,7 +31,7 @@ export async function completeChat(router: OpenAI, ledger: UsageLedger, request:
       ...(request.json ? { response_format: { type: 'json_object' as const } } : {}),
       max_tokens: request.probe ? 32 : maxChatOutputTokens,
       stream: false,
-    });
+    }, request.signal ? { signal: request.signal, maxRetries: 0 } : undefined);
     const accounting = ledger.settleChat(reservation.id, response?.model, response?.usage);
     if (accounting === 'unpriced') {
       console.error('Đã dừng chat trong tháng vì phản hồi 9router nằm ngoài bảng giá hoặc giới hạn token đã cấu hình.');

@@ -1,19 +1,54 @@
+import { randomUUID } from 'node:crypto';
 import type OpenAI from 'openai';
+import { APIConnectionTimeoutError } from 'openai';
 import type { ChatCompletionMessageFunctionToolCall } from 'openai/resources/chat/completions';
 import type { UsageLedger } from '../budget/ledger.js';
 import type { ToolOutcome } from '../db/tool-trace.js';
+import type { ToolDispatchEvent, ToolResult, ToolResultFormatter } from '../tools/contracts.js';
+import type { ToolRegistry } from '../tools/registry.js';
 import { completeChat } from './completion.js';
 import type { ChatRequest } from './completion.js';
-import type { ToolRegistry } from '../tools/registry.js';
+import { dispatchTool, identityToolFormatter, safeToolResult, toolError } from './tool-dispatch.js';
+import type { ToolScreener } from './tool-dispatch.js';
+import { TurnInterrupted, withinDeadline } from './turn-deadline.js';
 
-const maxToolCalls = 4;
+const defaults = {
+  toolCalls: 4,
+  modelRequests: 5,
+  modelTimeoutMs: 25_000,
+  // Image generation can take 60 seconds, followed or preceded by vision and guard requests.
+  toolTimeoutMs: 130_000,
+  turnTimeoutMs: 180_000,
+  resultLimitBytes: 64 * 1024,
+};
 
-function toolSucceeded(content: string): boolean {
+type TurnOptions = {
+  limits?: Partial<typeof defaults>;
+  now?: () => number;
+  formatToolResult?: ToolResultFormatter;
+  onDispatch?: (event: ToolDispatchEvent) => void;
+};
+
+function takeCalls(calls: readonly unknown[], usedIds: Set<string>, limit: number) {
+  const admitted: ChatCompletionMessageFunctionToolCall[] = [];
+  for (const candidate of calls) {
+    if (admitted.length >= limit) break;
+    if (candidate === null || typeof candidate !== 'object') continue;
+    const call = candidate as Partial<ChatCompletionMessageFunctionToolCall>;
+    if (call.type !== 'function' || typeof call.id !== 'string' || !/^[!-~]{1,128}$/.test(call.id)) continue;
+    if (usedIds.has(call.id) || typeof call.function?.name !== 'string' || !/^[\w-]{1,64}$/.test(call.function.name) ||
+        typeof call.function.arguments !== 'string') continue;
+    usedIds.add(call.id);
+    admitted.push({ id: call.id, type: 'function', function: { name: call.function.name, arguments: call.function.arguments } });
+  }
+  return admitted;
+}
+
+function trace(write: () => void): void {
   try {
-    const result: unknown = JSON.parse(content);
-    return !!result && typeof result === 'object' && !('error' in result);
+    write();
   } catch {
-    return false;
+    console.warn('Không ghi được nhật ký công cụ.');
   }
 }
 
@@ -23,54 +58,99 @@ export async function runChatTurn(
   request: Omit<ChatRequest, 'probe' | 'tools'>,
   registry: ToolRegistry,
   channelAllowed: () => boolean,
-  screenTool?: (toolName: string, content: string) => Promise<string>,
+  screenTool?: ToolScreener,
   onToolRun?: (item: ToolOutcome) => void,
+  options: TurnOptions = {},
 ) {
-  const definitions = registry.definitions;
+  const { now = () => performance.now(), formatToolResult = identityToolFormatter, onDispatch } = options;
+  const limits = { ...defaults, ...options.limits };
+  const turnId = randomUUID();
   const messages = [...request.messages];
-  let remainingCalls = maxToolCalls;
+  const usedIds = new Set<string>();
+  const invokedEffects = new Set<string>();
+  const { signal } = request;
+  const deadline = now() + limits.turnTimeoutMs;
+  const remainingTime = () => deadline - now();
+  let active = true;
+  const isAllowed = () => {
+    active &&= !signal?.aborted && channelAllowed();
+    return active;
+  };
+  let remainingModelRequests = limits.modelRequests;
+  let remainingTurnBytes = limits.resultLimitBytes;
+  let callIndex = 0;
+  let synthesize = false;
 
-  while (channelAllowed()) {
-    const enabled = remainingCalls > 0;
-    const result = await completeChat(router, ledger, {
-      ...request,
-      messages,
-      tools: enabled && definitions.length ? definitions : undefined,
-      isAllowed: channelAllowed,
-    });
-    if (result.status !== 'ok' || !enabled || result.toolCalls.length === 0) return result;
-
-    const calls = result.toolCalls
-      .filter((call): call is ChatCompletionMessageFunctionToolCall =>
-        call.type === 'function' && Boolean(call.id) &&
-        typeof call.function?.name === 'string' &&
-        typeof call.function.arguments === 'string')
-      .slice(0, remainingCalls);
-    if (calls.length === 0) return result;
-    remainingCalls -= calls.length;
-    messages.push({ role: 'assistant', content: result.content ?? null, tool_calls: calls });
-    for (const call of calls) {
-      if (!channelAllowed()) return;
-      const tool = registry.get(call.function.name);
-      const started = performance.now();
-      let outcome: ToolOutcome['outcome'] = tool ? 'error' : 'denied';
-      try {
-        const content = tool
-          ? await tool.execute(call.function.arguments)
-          : JSON.stringify({ error: 'Công cụ này không được cấp cho lượt hiện tại.' });
-        const screened = tool && screenTool ? await screenTool(call.function.name, content) : content;
-        if (tool && toolSucceeded(screened)) outcome = 'ok';
-        messages.push({ role: 'tool', tool_call_id: call.id, content: screened });
-      } finally {
-        try {
-          onToolRun?.({
-            tool: tool?.definition.function.name ?? 'unregistered', outcome,
-            durationMs: Math.round(performance.now() - started),
-          });
-        } catch {
-          console.warn('Không ghi được nhật ký công cụ.');
-        }
-      }
+  while (remainingModelRequests > 0) {
+    if (!isAllowed()) return { status: 'cancelled' as const };
+    const remainingCalls = limits.toolCalls - callIndex;
+    remainingModelRequests--;
+    const canDispatch = !synthesize && remainingCalls > 0 && remainingModelRequests > 0;
+    const definitions = canDispatch
+      ? registry.definitions.filter(tool => registry.status(tool.function.name) === 'available') : [];
+    const offered = new Set(definitions.map(tool => tool.function.name));
+    let model;
+    try {
+      model = await withinDeadline(signal, Math.min(limits.modelTimeoutMs, remainingTime()), modelSignal =>
+        completeChat(router, ledger, {
+          ...request,
+          messages: [...messages],
+          tools: definitions.length ? definitions : undefined,
+          isAllowed,
+          signal: modelSignal,
+        }));
+    } catch (error) {
+      if (error instanceof TurnInterrupted) return { status: error.code };
+      if (error instanceof APIConnectionTimeoutError) return { status: 'timeout' as const };
+      throw error;
     }
+    if (!isAllowed()) return { status: 'cancelled' as const };
+    if (remainingTime() <= 0) return { status: 'timeout' as const };
+    if (model.status !== 'ok' || !canDispatch || !Array.isArray(model.toolCalls) || model.toolCalls.length === 0) return model;
+    const calls = takeCalls(model.toolCalls, usedIds, remainingCalls);
+    if (calls.length === 0) return model;
+
+    messages.push({ role: 'assistant', content: model.content ?? null, tool_calls: calls });
+    let clarified = false;
+    for (const call of calls) {
+      const name = call.function.name;
+      const started = now();
+      const entry = registry.entry(name);
+      const dispatch = clarified || synthesize
+        ? { result: toolError('cancelled'), attempts: 0, interrupted: false }
+        : await dispatchTool({
+          registry, offered, invokedEffects, name, args: call.function.arguments, isAllowed, signal,
+          timeoutMs: Math.min(limits.toolTimeoutMs, remainingTime()), screen: screenTool,
+        });
+      let result: ToolResult = safeToolResult(dispatch.result);
+      const resultLimitBytes = entry?.metadata.resultLimitBytes ?? 1024;
+      const formatInput = { toolName: entry ? name : 'unregistered', result, resultLimitBytes, remainingTurnBytes };
+      let formatted;
+      try {
+        formatted = formatToolResult(formatInput);
+      } catch {
+        result = toolError('execution_failed');
+        formatted = identityToolFormatter({ ...formatInput, result });
+      }
+      remainingTurnBytes = Math.max(0, remainingTurnBytes - formatted.bytes);
+      messages.push({ role: 'tool', tool_call_id: call.id, content: formatted.content });
+
+      callIndex++;
+      const event: ToolDispatchEvent = {
+        turnId, turnKind: registry.kind, callId: `${turnId}:${callIndex}`, callIndex,
+        ...(entry ? { toolName: name } : {}),
+        attempts: dispatch.attempts, durationMs: Math.round(now() - started), truncated: formatted.truncated,
+        ...(result.status === 'error' ? { status: 'error', code: result.code } : { status: result.status }),
+      };
+      trace(() => onDispatch?.(event));
+      trace(() => onToolRun?.({
+        tool: event.toolName ?? 'unregistered',
+        outcome: event.status === 'error' ? (event.code === 'denied' ? 'denied' : 'error') : 'ok',
+        durationMs: event.durationMs,
+      }));
+      if (name === 'clarify' && dispatch.result.status === 'ok') clarified = true;
+      if (dispatch.interrupted) synthesize = true;
+    }
+    if (clarified) return { status: 'clarified' as const };
   }
 }

@@ -31,6 +31,12 @@ export type ToolResult<Data = unknown> =
   | { readonly status: 'partial'; readonly data: Data; readonly issues: readonly ToolFailure[] }
   | ({ readonly status: 'error' } & ToolFailure);
 
+export type ToolExecutionContext = {
+  readonly signal: AbortSignal;
+  /** Recheck before making another request or committing a side effect after an await. */
+  readonly isAllowed: () => boolean;
+};
+
 /** Dispatch metadata suitable for tracing. Include only a known, registered name. */
 export type ToolDispatchEvent = {
   readonly turnId: string;

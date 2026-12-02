@@ -73,10 +73,13 @@ export function createHeartbeatReports(options: {
           previousReport: previous !== undefined ? formatMessageTime(previous) : null,
         }) },
       ],
-    }, registry, isAllowed, async (tool, output) => {
+    }, registry, isAllowed, async (tool, output, execution) => {
       if (tool === 'heartbeat_activity') return output;
-      return await guard.screen(output, 'tool result', scope) === 'safe'
-        ? output : JSON.stringify({ error: 'Dữ liệu này chưa đủ điều kiện đưa vào báo cáo.' });
+      const toolScope = { ...scope, ...execution };
+      const outcome = await guard.screen(output, 'tool result', toolScope);
+      if (outcome === 'safe') return output;
+      const code = outcome === 'limit' ? 'rate_limited' : outcome;
+      return { code, message: 'Dữ liệu này chưa đủ điều kiện đưa vào báo cáo.' };
     }, item => options.trace?.record(scope, item));
     if (!isAllowed()) return { status: 'cancelled' };
     if (result?.status === 'limit') return { status: 'limit' };
