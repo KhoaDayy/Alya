@@ -1,6 +1,11 @@
 export type ToolTurnKind = 'discord' | 'heartbeat';
 export type ToolEffect = 'read' | 'write' | 'billable';
-export type ToolPermission = 'read_archive' | 'remember_current_message' | 'manage_heartbeat' | 'read_heartbeat_activity';
+export const discordActionNames = [
+  'discord_get_server_info', 'discord_get_member_info', 'discord_pin_message', 'discord_unpin_message',
+] as const;
+export type DiscordAction = typeof discordActionNames[number];
+export type ToolPermission = 'read_archive' | 'remember_current_message' | 'manage_heartbeat' | 'read_heartbeat_activity'
+  | DiscordAction;
 
 export type ToolAvailability =
   | { status: 'available' }
