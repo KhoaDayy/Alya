@@ -137,3 +137,17 @@ Formatter trả JSON với trạng thái `ok`, `partial` hoặc `error` và gi�
 Thử mention Alya kèm một ảnh, rồi thử bốn ảnh trong một tin. Ảnh lấy từ file Discord định dạng PNG, JPEG, WebP hoặc GIF. Gemini nhận trực tiếp ảnh chính và tạo mô tả riêng cho từng ảnh phụ. Mô tả được cache trong SQLite theo SHA-256 của URL ảnh đã bỏ chữ ký tạm, với thời hạn 90 ngày. Tối đa hai request 9router chạy cùng lúc. Ledger giữ trước tối đa khoảng 0,316 USD cho mỗi request Gemini và chốt theo lượng token thực tế. [Giá Gemini](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.5-flash-lite) · [URL có chữ ký của Discord](https://docs.discord.com/developers/reference#signed-attachment-cdn-urls)
 
 Mức giữ dựa trên giá và giới hạn token của DeepInfra Hy4-flash. Nếu có tùy chọn retry tính phí ở gateway, tắt tùy chọn đó cho kết nối này. Nếu 9router trả model khác hoặc trả usage vượt giới hạn, bot dừng các lượt chat mới trong phần còn lại của tháng. Tính năng cảnh báo đến kênh heartbeat nằm ở M5.
+
+## Vận hành kho skill bên ngoài
+
+Sau `npm run build`, chạy `npm run skills -- --help` từ shell của tài khoản vận hành. `ALYA_SKILLS_STORE` chỉ định đường dẫn tới kho SQLite riêng, mặc định là `data/skills-store.sqlite`. Cấp quyền ghi thư mục kho và cơ sở dữ liệu cho tài khoản vận hành. Tiến trình đọc kho chỉ cần quyền đọc. CLI chạy độc lập với tiến trình Discord.
+
+```powershell
+npm run skills -- install clawhub:tobeyrebecca/toby-translate --version 1.0.0
+npm run skills -- install clawhub:tobeyrebecca/toby-translate --version 1.0.0 --activate --expect-sha256 '<sha256-đã-xem>'
+npm run skills -- list --json
+```
+
+Lệnh đầu tải gói đã pin vào staging và in danh sách tệp, checksum, thay đổi, kết quả quét và công cụ cần thiết. Lệnh thứ hai kích hoạt đúng ứng viên đã xem. Nếu dùng `--profile <file>`, truyền cùng profile ở cả hai lệnh. Profile là JSON do người vận hành quản lý với các trường tùy chọn `alias`, `category`, `intentProfile` và `allowedCapabilities`. Mặc định skill chưa có alias và chưa được duyệt công cụ nào. Với `skills-sh:<owner>/<repo>/<slug>` và `hermes:<category>/<slug>` (hoặc `hermes:optional/<category>/<slug>`), pin bằng `--commit` với đủ 40 ký tự hex.
+
+`update <id>` dùng cùng hai bước với pin mới. `rollback <id> --expect-sha256 <digest>` khôi phục một generation đã duyệt trước đó sau khi xác minh lại. `remove <id>` gỡ con trỏ active. Thêm `--revoke` để chặn digest trên mọi ID cùng dùng bundle đó. Kho giữ các bản đã tải để đối chiếu audit và rollback. Kết quả quét tĩnh giúp quyết định cách ly, còn các quyền của từng lượt được kiểm tra tại runtime.
