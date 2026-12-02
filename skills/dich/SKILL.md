@@ -1,8 +1,10 @@
 ---
 name: dich
-description: Dịch hoặc bản địa hóa nội dung người dùng đưa trong cuộc trò chuyện Discord.
-source: https://clawhub.ai/ivangdavila/skills/translate
-source_version: 1.0.2
+description: Dịch và bản địa hóa nội dung trong cuộc trò chuyện Discord. Dùng khi người dùng yêu cầu dịch văn bản, dịch tin được reply hoặc điều chỉnh bản dịch theo cách nói của một vùng.
+license: MIT-0
+metadata:
+  source: https://clawhub.ai/ivangdavila/skills/translate
+  source_version: '1.0.2'
 ---
 
 1. Xác định đoạn cần dịch và ngôn ngữ đích từ yêu cầu hiện tại. Dùng tin được reply khi người dùng chỉ vào tin đó. Khi thiếu đoạn gốc hoặc chưa rõ ngôn ngữ đích, hỏi đúng phần còn thiếu.

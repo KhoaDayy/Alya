@@ -1,7 +1,8 @@
 ---
 name: tong-ket-kenh
-requires_tool: recent_history
-description: Tổng hợp những tin quan trọng trong kênh Discord hiện tại khi người dùng yêu cầu tổng kết hoặc tóm tắt kênh.
+description: Tổng hợp chủ đề, kết luận và việc còn mở trong kênh Discord hiện tại. Dùng khi người dùng yêu cầu tổng kết kênh hoặc tóm tắt tin nhắn trong một khoảng thời gian.
+metadata:
+  requires_tool: recent_history
 ---
 
 1. Gọi `recent_history` để lấy dữ liệu. Dùng ngày Việt Nam được nhắc trong yêu cầu. Mặc định là từ đầu ngày hiện tại.

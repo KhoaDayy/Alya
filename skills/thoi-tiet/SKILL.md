@@ -1,9 +1,11 @@
 ---
 name: thoi-tiet
-description: Tra thời tiết hiện tại hoặc dự báo theo địa điểm và thời gian người dùng hỏi.
-requires_tool: weather_forecast
-source: https://clawhub.ai/steipete/skills/weather
-source_version: 1.0.0
+description: Tra thời tiết hiện tại và dự báo theo địa điểm, thời gian. Dùng khi người dùng hỏi về nhiệt độ, mưa, gió hoặc dự báo thời tiết.
+license: MIT-0
+metadata:
+  requires_tool: weather_forecast
+  source: https://clawhub.ai/steipete/skills/weather
+  source_version: '1.0.0'
 ---
 
 1. Lấy địa điểm và mốc thời gian từ tin hiện tại. Hỏi lại nếu thiếu địa điểm hoặc còn mơ hồ. Chỉ gửi địa danh công khai cho công cụ.

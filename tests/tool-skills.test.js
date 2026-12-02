@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { test } from 'node:test';
@@ -10,18 +10,21 @@ import { deepInfraChatRoute } from '../dist/budget/pricing.js';
 import { openDatabase } from '../dist/db/database.js';
 import { createChatResponder } from '../dist/discord/chat-response.js';
 import { createTurnSkills } from '../dist/discord/turn-skills.js';
-import { loadSkillCatalog } from '../dist/skills/catalog.js';
+import { loadSkillCatalog, validateSkillFrontmatter } from '../dist/skills/catalog.js';
 import { createCaptionCache } from '../dist/vision/caption-cache.js';
 
 test('skill requirements combine all-of and any-of against the tools granted for a turn', t => {
   const fixtures = mkdtempSync(join(tmpdir(), 'alya-skill-requirements-'));
   t.after(() => rmSync(fixtures, { recursive: true, force: true }));
   for (const [name, requirements] of [
-    ['all', ['requires_all: [web_search, web_extract]']],
-    ['any', ['requires_any: [web_search, web_extract]']],
-    ['both', ['requires_all: [weather_forecast]', 'requires_any: [web_search, web_extract]']],
+    ['all', ['metadata:', "  requires_all: '[web_search, web_extract]'"]],
+    ['any', ['metadata:', "  requires_any: '[web_search, web_extract]'"]],
+    ['both', ['metadata:', "  requires_all: '[weather_forecast]'", "  requires_any: '[web_search, web_extract]'"]],
     ['legacy', ['requires_tool: image_generate']],
+    ['legacy-lists', ['requires_all: [web_search]', 'requires_any: [image_generate, web_extract]']],
+    ['mixed', ['requires_tool: weather_forecast', 'metadata:', "  requires_any: '[web_extract, web_search]'"]],
     ['plain', []],
+    ['precedence', ['requires_tool: web_extract', 'metadata:', '  requires_tool: image_generate']],
   ]) {
     writeSkill(fixtures, name, [`name: ${name}`, 'description: Skill mẫu.', ...requirements]);
   }
@@ -29,9 +32,10 @@ test('skill requirements combine all-of and any-of against the tools granted for
   for (const [tools, expected] of [
     [[], ['plain']],
     [['web_extract'], ['any', 'plain']],
-    [['web_search', 'web_extract'], ['all', 'any', 'plain']],
+    [['web_search', 'web_extract'], ['all', 'any', 'legacy-lists', 'plain']],
     [['weather_forecast'], ['plain']],
-    [['web_search', 'weather_forecast', 'image_generate'], ['any', 'both', 'legacy', 'plain']],
+    [['web_search', 'weather_forecast'], ['any', 'both', 'mixed', 'plain']],
+    [['web_search', 'weather_forecast', 'image_generate'], ['any', 'both', 'legacy', 'legacy-lists', 'mixed', 'plain', 'precedence']],
   ]) {
     assert.deepEqual(indexNames(createTurnSkills(new Set(tools), catalog).index), expected);
   }
@@ -43,12 +47,14 @@ test('malformed skill metadata excludes only the offending file', async t => {
   for (const [name, requirements] of [
     ['broken-list', ['requires_all: [web_search, web_extract']],
     ['empty-list', ['requires_any: []']],
-    ['empty-entry', ['requires_any: [web_search, ]']],
+    ['empty-entry', ['metadata:', "  requires_any: '[web_search, ]'"]],
     ['empty-legacy', ['requires_tool: ']],
     ['scalar-any', ['requires_any: web_extract']],
     ['duplicate-field', ['requires_all: [web_search]', 'requires_all: [web_extract]']],
     ['typo-field', ['require_any: [web_search]']],
     ['bad-tool', ['requires_any: [../web_search]']],
+    ['array-in-metadata', ['metadata:', '  requires_any: [web_search]']],
+    ['invalid-metadata-with-legacy', ['requires_tool: web_extract', 'metadata:', '  requires_tool: ../web_search']],
   ]) {
     writeSkill(fixtures, name, [`name: ${name}`, 'description: Skill mẫu.', ...requirements]);
   }
@@ -63,6 +69,80 @@ test('malformed skill metadata excludes only the offending file', async t => {
   const { index, tool } = createTurnSkills(new Set(['web_extract', 'web_search']), catalog);
   assert.deepEqual(indexNames(index), ['valid']);
   assert.equal(JSON.parse(await tool.execute('{"name":"valid"}')).content, 'Nội dung mẫu.');
+});
+
+test('every repository skill has valid Agent Skills frontmatter', () => {
+  const root = new URL('../skills/', import.meta.url);
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const file = new URL(`${entry.name}/SKILL.md`, root);
+    assert.doesNotThrow(() => validateSkillFrontmatter(entry.name, readFileSync(file, 'utf8')), entry.name);
+  }
+});
+
+test('the frontmatter validator accepts standard YAML and optional fields', () => {
+  const name = 'đọc-tài-liệu';
+  const markdown = skillMarkdown([
+    `name: ${name}`,
+    'description: >-',
+    '  Đọc tài liệu.',
+    '  Dùng khi người dùng gửi PDF.',
+    'license: LICENSE.txt',
+    `compatibility: ${'x'.repeat(500)}`,
+    'allowed-tools: Read Bash(git:*)',
+    'metadata: { source_version: "1.0", "42": example }',
+  ]);
+  validateSkillFrontmatter(name, markdown.replaceAll('\n', '\r\n'));
+  const longestName = 'a'.repeat(64);
+  validateSkillFrontmatter(longestName, skillMarkdown([`name: ${longestName}`, `description: ${'📝'.repeat(1024)}`]));
+});
+
+test('the frontmatter validator rejects invalid names, fields, lengths and types', () => {
+  const name = 'test-skill';
+  const description = 'description: Đọc tài liệu. Dùng khi người dùng gửi PDF.';
+  const valid = [`name: ${name}`, description];
+  for (const fields of [
+    [description],
+    ['name: test-skill'],
+    ['name: \'\'', description],
+    ['name: other-skill', description],
+    [...valid, 'name: test-skill'],
+    [...valid, 'requires_tool: web_search'],
+    [...valid, 'source: example'],
+    [...valid, 'license: [MIT]'],
+    [...valid, 'allowed-tools: [Read, Bash]'],
+    [...valid, 'compatibility: ""'],
+    [...valid, `compatibility: ${'x'.repeat(501)}`],
+    [...valid, 'metadata: []'],
+    [...valid, 'metadata: { 42: example }'],
+    [...valid, 'metadata: { source_version: 1.0 }'],
+    [...valid, 'metadata: { requires_any: [web_search] }'],
+    [...valid, 'metadata: { source: first, source: second }'],
+    [`name: ${name}`, 'description: " "'],
+    [`name: ${name}`, `description: ${'📝'.repeat(1025)}`],
+    [`name: ${name}`, 'description: true'],
+  ]) {
+    assert.throws(() => validateSkillFrontmatter(name, skillMarkdown(fields)), fields.map(field => field.slice(0, 60)).join('\n'));
+  }
+  for (const invalidName of ['Uppercase', '-start', 'end-', 'two--hyphens', 'with_underscore', 'a'.repeat(65)]) {
+    assert.throws(() => validateSkillFrontmatter(invalidName, skillMarkdown([`name: ${invalidName}`, description])), invalidName);
+  }
+  assert.throws(() => validateSkillFrontmatter(name, 'Nội dung mẫu.'));
+});
+
+test('the seven repository skills retain their visibility for every combination of relevant tools', () => {
+  const toolNames = ['web_extract', 'web_search', 'image_generate', 'weather_forecast', 'recent_history'];
+  for (let mask = 0; mask < 2 ** toolNames.length; mask++) {
+    const tools = new Set(toolNames.filter((_, index) => mask & (1 << index)));
+    const expected = ['dich'];
+    if (tools.has('web_extract')) expected.push('doc-link');
+    if (tools.has('image_generate')) expected.push('tao-anh');
+    if (tools.has('weather_forecast')) expected.push('thoi-tiet');
+    if (tools.has('recent_history')) expected.push('tong-ket-kenh');
+    if (tools.has('web_extract') || tools.has('web_search')) expected.push('tra-arxiv');
+    if (tools.has('web_search')) expected.push('tra-tin-moi');
+    assert.deepEqual(indexNames(createTurnSkills(tools).index), expected, [...tools].join(', '));
+  }
 });
 
 test('arXiv is indexed for either web tool, and skill_view accepts only the indexed names', async () => {
@@ -120,7 +200,11 @@ test('a greeting receives a direct reply without any tool call', async t => {
 function writeSkill(root, directory, metadata) {
   const folder = join(root, directory);
   mkdirSync(folder);
-  writeFileSync(join(folder, 'SKILL.md'), ['---', ...metadata, '---', '', 'Nội dung mẫu.'].join('\n'));
+  writeFileSync(join(folder, 'SKILL.md'), skillMarkdown(metadata));
+}
+
+function skillMarkdown(fields) {
+  return ['---', ...fields, '---', '', 'Nội dung mẫu.'].join('\n');
 }
 
 function indexNames(index) {

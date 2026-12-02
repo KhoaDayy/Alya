@@ -1,9 +1,11 @@
 ---
 name: tra-arxiv
-description: Đọc liên kết arXiv hoặc tìm bài nghiên cứu trên arXiv theo mã, tiêu đề hay chủ đề.
-requires_any: [web_extract, web_search]
-source: https://clawhub.ai/ractorrr/skills/arxiv
-source_version: 1.0.4
+description: Tìm, đọc và tóm tắt bài nghiên cứu trên arXiv. Dùng khi người dùng muốn đọc một liên kết arXiv hoặc tìm bài theo mã, tiêu đề hay chủ đề.
+license: MIT-0
+metadata:
+  requires_any: '[web_extract, web_search]'
+  source: https://clawhub.ai/ractorrr/skills/arxiv
+  source_version: '1.0.4'
 ---
 
 1. Nếu tin hiện tại có URL arXiv và lượt này có `web_extract`, dùng công cụ đó để đọc đúng URL người dùng gửi.
