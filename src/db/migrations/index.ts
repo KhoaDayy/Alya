@@ -8,8 +8,9 @@ import migration6 from './006-heartbeats.js';
 import migration7 from './007-user-quotas.js';
 import migration8 from './008-tool-runs.js';
 import migration9 from './009-tool-dispatch-trace.js';
+import migration10 from './010-heartbeat-schedules.js';
 
-const migrations = [migration1, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9];
+const migrations = [migration1, migration2, migration3, migration4, migration5, migration6, migration7, migration8, migration9, migration10];
 
 export function migrateDatabase(db: Database.Database): void {
   db.transaction(() => {

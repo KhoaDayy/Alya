@@ -290,24 +290,26 @@ test('chat remembers only the current approved message when the model calls reme
   assert.equal(replies[0].content, 'Ừ, tớ nhớ rồi.');
 });
 
-const settings = { ...scope, ownerId: 'admin', cron: '*/2 * * * *', instruction: 'Tóm tắt kênh' };
+const settings = { ...scope, ownerId: 'admin', schedule: { kind: 'cron', cron: '*/15 * * * *' }, instruction: 'Tóm tắt kênh' };
 
-test('heartbeat management rechecks the target whitelist after resolving it and declares per-action effects', async t => {
+test('heartbeat management rechecks the origin whitelist after resolving it and declares per-action effects', async t => {
   const db = inMemoryDb(t);
   const channels = createChannelWhitelist(db);
   channels.add(scope.guildId, scope.channelId);
   channels.add(scope.guildId, otherChannel);
   const store = createHeartbeatStore(db, () => now);
   const channel = { isSendable: () => true, isThread: () => false, permissionsFor: () => new PermissionsBitField(PermissionsBitField.All) };
+  let resolving = 0;
   const guild = { channels: { fetch: async id => {
-    if (id === otherChannel) channels.remove(scope.guildId, otherChannel);
+    assert.equal(id, scope.channelId);
+    if (++resolving === 2) channels.remove(scope.guildId, scope.channelId);
     return channel;
   } }, members: { me: {} } };
-  const content = `Tạo lịch heartbeat tại <#${otherChannel}>`;
+  const content = 'Tạo lịch heartbeat tại đây';
   const manager = createHeartbeatManager(store, channels, new Set(['admin']));
   const tool = manager.tool({ ...scope, id: 'trigger', content, author: { id: 'admin' }, guild, channel, member: {} }, heartbeatRequest(content));
   assert.deepEqual(tool.metadata.effectsForArgs(tool.schema.parse({ action: 'list' })), ['read']);
-  const input = { action: 'create', cron: settings.cron, instruction: settings.instruction, channel_id: otherChannel };
+  const input = { action: 'create', cron: settings.schedule.cron, instruction: settings.instruction };
   assert.deepEqual(tool.metadata.effectsForArgs(tool.schema.parse(input)), ['read', 'write']);
   assert.deepEqual(await execute(tool, { action: 'list' }), { schedules: [], next_after_id: null });
   assert.equal((await execute(tool, input)).code, 'denied');
@@ -316,7 +318,8 @@ test('heartbeat management rechecks the target whitelist after resolving it and 
 
 test('heartbeat cancels reporting on lost read access and checks delivery permission before each chunk', async t => {
   const db = inMemoryDb(t);
-  const store = createHeartbeatStore(db, () => now);
+  let time = now;
+  const store = createHeartbeatStore(db, () => time);
   const job = store.create(settings, 'create');
   let canRead = true;
   let modelCalls = 0;
@@ -338,6 +341,7 @@ test('heartbeat cancels reporting on lost read access and checks delivery permis
   assert.equal(modelCalls, 0);
   await readScheduler.close();
 
+  time += 15 * 60_000;
   assert.ok(store.enqueue(job, 'two-chunks'));
   const sent = [];
   const deliveryScheduler = createHeartbeatScheduler({
@@ -404,13 +408,14 @@ test('heartbeat pause invalidates a claim and restart does not reuse an interrup
   assert.equal(store.isCurrent(pausedRun), false);
   assert.equal(store.finish(pausedRun.id, 'cancelled').changes, 1);
   const resumed = store.update(paused, settings, false);
+  time += 15 * 60_000;
   assert.ok(store.enqueue(resumed, 'interrupted'));
   const interrupted = store.claim();
   db.close();
 
   db = openDatabase(path);
   store = createHeartbeatStore(db, () => time);
-  time += 11 * 60_000;
+  time += 15 * 60_000;
   const delivered = [];
   const scheduler = createHeartbeatScheduler({
     store, canUse: () => true, report: async () => ({ status: 'ready', content: 'Báo cáo mới' }),

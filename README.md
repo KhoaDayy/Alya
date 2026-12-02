@@ -60,6 +60,18 @@ Khi log báo Alya đã online và đăng ký slash command, thử các lệnh sa
 
 Khởi động lại Alya rồi chạy `/alya channel list` lần nữa để kiểm tra dữ liệu đã lưu. SQLite mặc định ở `data/alya.sqlite`.
 
+## Lịch Heartbeat
+
+Tài khoản trong `BOT_ADMIN_IDS` có thể mention Alya để tạo và quản lý lịch trong kênh đã bật. Báo cáo luôn gửi về kênh lưu lịch và tắt ping người dùng.
+
+- Một lần — “@Alya nhắc tớ họp nhóm lúc 09:00 ngày mai”.
+- Khoảng lặp — “@Alya tạo lịch tóm tắt kênh mỗi 30 phút”.
+- Theo giờ cố định — “@Alya tạo lịch báo cáo mỗi tối lúc 21:00”, tương ứng cron `0 21 * * *` theo giờ Việt Nam.
+
+Nhắn “@Alya xem danh sách lịch” để lấy ID, năm lượt gần nhất và lỗi gần nhất. Dùng ID để sửa, tạm dừng, tiếp tục, xóa hoặc yêu cầu chạy ngay. Có thể chọn nhóm tool đọc `default`, `history`, `activity` hoặc `none` cho mỗi lịch.
+
+Mỗi máy chủ lưu tối đa 20 lịch. Các lượt của cùng một lịch cách nhau ít nhất 15 phút, kể cả chạy ngay. Chạy ngay xếp thêm một lượt và giữ mốc lịch gốc. Lịch lặp chạy bù tối đa một lượt sau khi bot hoạt động lại. Lịch một lần quá hạn sẽ chạy khi bot hoạt động hoặc khi admin tiếp tục lịch đã tạm dừng.
+
 ## Bộ nhớ
 
 Khi đã cấu hình AI, Alya lưu văn bản của thành viên trong các kênh được phép trong 90 ngày và cập nhật bản lưu khi tin được sửa hoặc xóa. Bot dùng `search_history` khi được hỏi về tin cũ trong đúng kênh đó. Lịch sử bắt đầu từ lúc chạy tính năng, không tải ngược tin cũ.
