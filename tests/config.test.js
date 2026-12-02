@@ -9,6 +9,7 @@ test('Discord config validates and deduplicates guild IDs', () => {
   }), {
     token: 'test-token',
     allowedGuildIds: new Set(['123456789012345678', '234567890123456789']),
+    actionRules: [],
     botAdminIds: new Set(),
     sqlitePath: './data/alya.sqlite',
   });
@@ -21,6 +22,28 @@ test('Discord config validates and deduplicates guild IDs', () => {
   assert.deepEqual(readDiscordConfig({ ...env, BOT_ADMIN_IDS: ' 987654321012345678 , 987654321012345678 ' }).botAdminIds,
     new Set(['987654321012345678']));
   assert.throws(() => readDiscordConfig({ ...env, BOT_ADMIN_IDS: 'fake' }), /BOT_ADMIN_IDS/);
+});
+
+test('Discord action allowlist requires exact guild, channel and pilot action tuples', () => {
+  const guildId = '123456789012345678';
+  const channelId = '234567890123456789';
+  const env = { DISCORD_TOKEN: 'test-token', ALLOWED_GUILD_IDS: guildId };
+  const read = `${guildId}:${channelId}:discord_get_server_info`;
+  const pin = `${guildId}:${channelId}:discord_pin_message`;
+  assert.deepEqual(readDiscordConfig({ ...env, DISCORD_ACTION_ALLOWLIST: ` ${read}, ${pin}, ${read} ` }).actionRules, [
+    { guildId, channelId, action: 'discord_get_server_info' },
+    { guildId, channelId, action: 'discord_pin_message' },
+  ]);
+  for (const invalid of [
+    `${guildId}:*:discord_get_server_info`,
+    `${guildId}:${channelId}:*`,
+    `${guildId}:${channelId}:discord_delete_message`,
+    `${channelId}:${guildId}:discord_get_member_info`,
+    `${read},`,
+    `${read}:extra`,
+  ]) {
+    assert.throws(() => readDiscordConfig({ ...env, DISCORD_ACTION_ALLOWLIST: invalid }), /DISCORD_ACTION_ALLOWLIST/);
+  }
 });
 
 test('router config requires the Alya key and accepts the priced DeepInfra route', () => {
