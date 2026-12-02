@@ -197,6 +197,36 @@ test('only pure reads retry a confirmed pre-execution failure, and reissued writ
   assert.doesNotMatch(JSON.stringify(readResults(turn.requests[2])), /quota|123|acknowledgement/);
 });
 
+test('validated arguments narrow the effects for retry and replay protection', async () => {
+  const classified = [];
+  const invoked = [];
+  const schema = z.strictObject({ action: z.string().trim().pipe(z.enum(['list', 'update'])) });
+  const registry = createToolRegistry('discord', [tool('heartbeat_manage', ({ action }) => {
+    invoked.push(action);
+    if (action === 'list' && invoked.length === 2) return { schedules: [] };
+    return { ...failed('unavailable', 'Chưa thực hiện được.', true), error: 'Chưa thực hiện được.' };
+  }, {
+    effects: ['read', 'write'],
+    effectsForArgs: ({ action }) => {
+      classified.push(action);
+      return action === 'list' ? ['read'] : ['read', 'write'];
+    },
+  }, schema)]);
+  const turn = setup(registry, round => round === 1 ? { tool_calls: [
+    call('invalid', 'heartbeat_manage', '{"action":"invalid"}'),
+    call('list', 'heartbeat_manage', '{"action":" list "}'),
+    call('update', 'heartbeat_manage', '{"action":"update"}'),
+    call('repeat', 'heartbeat_manage', '{"action":" update "}'),
+  ] } : { content: 'Xong.' });
+
+  await turn.run();
+  assert.deepEqual(classified, ['list', 'update', 'update']);
+  assert.deepEqual(invoked, ['list', 'list', 'update']);
+  assert.deepEqual(turn.events.map(({ status, code, attempts }) => [code ?? status, attempts]),
+    [['invalid_args', 0], ['ok', 2], ['unavailable', 1], ['denied', 0]]);
+  assert.deepEqual(readResults(turn.requests[1])[1], ['list', { schedules: [] }]);
+});
+
 test('a timed-out billable handler aborts once and skips shared-state work before synthesis', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const started = deferred();

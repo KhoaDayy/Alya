@@ -120,13 +120,14 @@ export async function dispatchTool(input: DispatchInput): Promise<DispatchResult
     const prepared = tool.prepare(args);
     if (prepared.status === 'error') return { result: prepared, attempts, interrupted: false };
 
-    const readOnly = tool.metadata.effects.every(effect => effect === 'read');
-    const key = JSON.stringify([name, prepared.key]);
-    if (!readOnly && input.invokedEffects.has(key)) return failure('denied');
+    const { effects, effectsForArgs } = tool.metadata;
+    const readOnly = (effectsForArgs?.(prepared.args) ?? effects).every(effect => effect === 'read');
+    const effectKey = readOnly ? undefined : JSON.stringify([name, prepared.args]);
+    if (effectKey !== undefined && input.invokedEffects.has(effectKey)) return failure('denied');
 
     return await withinDeadline(input.signal, input.timeoutMs, async signal => {
       const context = { signal, isAllowed: () => !signal.aborted && !gate() };
-      if (!readOnly) input.invokedEffects.add(key);
+      if (effectKey !== undefined) input.invokedEffects.add(effectKey);
       attempts++;
       let result = normalize(name, await prepared.run(context));
       const afterRun = gate();

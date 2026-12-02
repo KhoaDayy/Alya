@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { ToolExecutionContext, ToolFailure, ToolMetadata } from './contracts.js';
 
 type PreparedTool =
-  | { status: 'ok'; key: string; run: (context: ToolExecutionContext) => unknown }
+  | { status: 'ok'; args: unknown; run: (context: ToolExecutionContext) => unknown }
   | ({ status: 'error' } & ToolFailure);
 
 type ToolOptions = Omit<ToolMetadata, 'availability'> & Partial<Pick<ToolMetadata, 'availability'>>;
@@ -34,7 +34,7 @@ export function defineTool<Schema extends z.ZodType>(
     }
     const validated = schema.safeParse(parsed);
     if (!validated.success) return { status: 'error', code: 'invalid_args', message: 'Tham số không đúng schema.' };
-    return { status: 'ok', key: JSON.stringify(validated.data), run: context => run(validated.data, context) };
+    return { status: 'ok', args: validated.data, run: context => run(validated.data, context) };
   }
   return {
     definition: { type: 'function', function: { name, description, parameters } },
