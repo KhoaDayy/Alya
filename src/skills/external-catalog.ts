@@ -49,6 +49,10 @@ export type ExternalSkills = { readonly source: ExternalSkillSource; readonly pr
 const sha256Hex = /^[a-f0-9]{64}$/;
 const safeAlias = /^[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*$/u;
 
+function warnUnverifiedSkill(): void {
+  console.warn('Không xác minh được dữ liệu skill ngoài.');
+}
+
 function isReferencePath(path: string): boolean {
   return path !== 'SKILL.md' && path.normalize('NFC') === path &&
     path.split('/').every(segment => segment && !/[<>:"\\|?*\p{Cc}\p{Cf}\p{Cs}]/u.test(segment) &&
@@ -85,12 +89,18 @@ export function selectExternalSkill(
       if (!requiredTools.every(name => allowedTools.has(name))) return [];
       const references = new Set((profile.references ?? []).filter(isReferencePath));
       const files = new Map(lock.files.map(file => [file.path, file]));
+      const entry = files.get('SKILL.md');
+      if (!entry || !sha256Hex.test(entry.sha256) || entry.sha256 !== lock.skillSha256) {
+        warnUnverifiedSkill();
+        return [];
+      }
       const canReadReference = (path: string) =>
         lock.allowedCapabilities.includes('skill_view') && references.has(path) && files.has(path);
       const isActive = () => {
         try {
           return source.isActive(scope, lock) && requiredTools.every(toolAvailable);
         } catch {
+          warnUnverifiedSkill();
           return false;
         }
       };
@@ -99,18 +109,26 @@ export function selectExternalSkill(
         read(filePath?: string) {
           if (filePath !== undefined && !canReadReference(filePath)) return;
           const path = filePath ?? 'SKILL.md';
-          const entry = files.get(path);
-          if (!entry || !sha256Hex.test(entry.sha256) || (filePath === undefined && entry.sha256 !== lock.skillSha256)) return;
-          const bytes = source.readFile(scope, lock, path);
-          if (!bytes || bytes.byteLength !== entry.byteLength || createHash('sha256').update(bytes).digest('hex') !== entry.sha256) return;
-          const content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-          if (filePath === undefined) validateExternalSkillFrontmatter(content);
-          return content;
+          const file = files.get(path);
+          try {
+            const bytes = source.readFile(scope, lock, path);
+            if (!bytes) return;
+            if (!file || bytes.byteLength !== file.byteLength || createHash('sha256').update(bytes).digest('hex') !== file.sha256) {
+              warnUnverifiedSkill();
+              return;
+            }
+            const content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+            if (filePath === undefined) validateExternalSkillFrontmatter(content);
+            return content;
+          } catch (error) {
+            warnUnverifiedSkill();
+            throw error;
+          }
         },
       }];
     });
     if (candidates.length === 1) return candidates[0];
   } catch {
-    // An unreadable store or bad profile leaves the bundled catalog available.
+    warnUnverifiedSkill();
   }
 }

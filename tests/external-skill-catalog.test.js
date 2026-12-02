@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { resolve } from 'node:path';
+import { copyFile, mkdtemp, rm, rmdir } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { z } from 'zod';
 import { createChatResponder } from '../dist/discord/chat-response.js';
 import { createTurnSkills } from '../dist/discord/turn-skills.js';
 import { runChatTurn } from '../dist/llm/agent-turn.js';
-import { skillIndexDescription } from '../dist/skills/catalog.js';
+import { catalog, skillIndexDescription } from '../dist/skills/catalog.js';
 import { openExternalSkills } from '../dist/skills/external-store.js';
 import { defineTool } from '../dist/tools/definition.js';
 import { createToolRegistry } from '../dist/tools/registry.js';
@@ -125,18 +128,68 @@ test('the P2 reader opens readonly and rechecks the active lock, capability chan
   assert.equal(openStore.mock.calls[0].result.close.mock.callCount(), 1);
 });
 
-test('no approved profiles or a missing readonly store leave the bundled catalog usable', async t => {
-  const { config } = fixture();
-  const warn = t.mock.method(console, 'warn', () => {});
-  const openStore = t.mock.fn(() => { throw new Error('Unexpected private path'); });
+test('a deployment without approved profiles leaves the store closed', async t => {
+  const openStore = t.mock.fn();
   assert.equal(await openExternalSkills([], { openStore }), undefined);
   assert.equal(openStore.mock.callCount(), 0);
-  assert.equal(await openExternalSkills(config.profiles, { openStore }), undefined);
-  assert.equal(openStore.mock.callCount(), 1);
+});
+
+test('a deploy without the P2 module logs a warning and leaves the external catalog disabled', async t => {
+  const { config } = fixture();
+  const warn = t.mock.method(console, 'warn', () => {});
+  const directory = await mkdtemp(join(tmpdir(), 'alya-missing-skills-module-'));
+  const loader = join(directory, 'external-store.mjs');
+  t.after(async () => {
+    await rm(loader, { force: true });
+    await rmdir(directory);
+  });
+  await copyFile(new URL('../dist/skills/external-store.js', import.meta.url), loader);
+  const { openExternalSkills: openWithoutP2 } = await import(pathToFileURL(loader));
+  assert.equal(await openWithoutP2(config.profiles, { path: join(directory, 'skills.sqlite') }), undefined);
   assert.equal(warn.mock.callCount(), 1);
-  assert.doesNotMatch(JSON.stringify(warn.mock.calls[0].arguments), /Unexpected private path/);
+  assert.doesNotMatch(JSON.stringify(warn.mock.calls[0].arguments), /alya-missing-skills-module/);
+});
+
+test('missing or corrupt readonly stores warn without exposing the SQLite error', async t => {
+  const { config } = fixture();
+  const warn = t.mock.method(console, 'warn', () => {});
+  for (const code of ['SQLITE_CANTOPEN', 'SQLITE_NOTADB']) {
+    const openStore = () => { throw Object.assign(new Error('private fixture data'), { code }); };
+    assert.equal(await openExternalSkills(config.profiles, { openStore }), undefined);
+  }
+  assert.equal(warn.mock.callCount(), 2);
+  assert.doesNotMatch(JSON.stringify(warn.mock.calls.map(call => call.arguments)), /private fixture data/);
+});
+
+test('corrupt active locks or hashes leave all seven bundled skills available', async t => {
+  const { config, bytes } = fixture({ policy: { matches: () => true } });
+  const [lock] = config.source.snapshot(scope);
+  const warn = t.mock.method(console, 'warn', () => {});
+  const available = new Set([...catalog.values()].flatMap(skill => [...skill.requiresAll, ...skill.requiresAny]));
   const text = 'Dịch sang tiếng Việt đoạn này';
-  assert.equal(createTurnSkills(new Set(['web_extract'])).loadFor(text).name, 'dich');
+  for (const failure of ['listActive', 'readActive', 'rootHash']) {
+    const active = { lock: failure === 'rootHash' ? { ...lock, skillSha256: '0'.repeat(64) } : lock, files: bytes };
+    const store = await openExternalSkills(config.profiles, { openStore: () => ({
+      listActive() {
+        if (failure === 'listActive') throw new Error('private lock data');
+        return [active];
+      },
+      readActive() {
+        if (failure === 'readActive') throw new Error('private hash data');
+        return active;
+      },
+      isRevoked: () => false,
+      close() {},
+    }) });
+    const turn = createTurnSkills(available, undefined, { config: store, scope, text, toolAvailable: () => true });
+    assert.equal(turn.external, undefined);
+    assert.equal(turn.loadFor(text).name, 'dich');
+    assert.deepEqual([...turn.index.matchAll(/^- ([\w-]+):/gm)].map(match => match[1]), [...catalog.keys()]);
+    assert.equal(catalog.size, 7);
+    store.close();
+  }
+  assert.equal(warn.mock.callCount(), 3);
+  assert.doesNotMatch(JSON.stringify(warn.mock.calls.map(call => call.arguments)), /private (?:lock|hash) data/);
 });
 
 test('Discord indexes only the scoped intent and delivers the uppercase ClawHub fixture once byte for byte', async t => {
@@ -242,6 +295,7 @@ test('a matching digest with duplicate upstream YAML fails closed without exposi
 });
 
 test('a file whose bytes drift after approval cannot reach the model', async t => {
+  const warn = t.mock.method(console, 'warn', () => {});
   const { bytes, config } = fixture();
   const changed = Buffer.from(markdown.replace('Translate', 'DoNotRead'));
   assert.equal(changed.length, bytes.get('SKILL.md').length);
@@ -252,6 +306,8 @@ test('a file whose bytes drift after approval cannot reach the model', async t =
   assert.equal(result.code, 'unavailable');
   assert.equal(result.data, undefined);
   assert.match(session.replies[0].content, /chưa mở được skill/);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.doesNotMatch(JSON.stringify(warn.mock.calls[0].arguments), /DoNotRead/);
 });
 
 test('a whole skill that exceeds the 16 KiB JSON budget never sends a partial body', async t => {
