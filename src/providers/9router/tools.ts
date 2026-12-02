@@ -1,4 +1,5 @@
 import type { UsageLedger } from '../../budget/ledger.js';
+import { toolRate } from '../../budget/tool-pricing.js';
 import { createRouterImageEndpoint } from './images.js';
 import { createRouterToolRequest } from './tool-request.js';
 import { createRouterWebEndpoints } from './web.js';
@@ -14,7 +15,7 @@ export function createRouterTools(config: ToolConfig & { baseURL: string; apiKey
   return {
     canSearch: Boolean(config.searchModel),
     canFetch: Boolean(config.fetchModel),
-    canGenerate: Boolean(config.imageModel),
+    canGenerate: !!config.imageModel && toolRate('image', config.imageModel) !== undefined,
     ...createRouterWebEndpoints(config, request),
     generate: createRouterImageEndpoint(config, request),
   };

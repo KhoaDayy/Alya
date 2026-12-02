@@ -83,7 +83,9 @@ Alya gộp câu hỏi về nội dung 18+, tra web, tạo ảnh và tìm lịch 
 
 Trong `.env`, đặt `AI_WEB_SEARCH_MODEL=brave` hoặc `exa` để tìm web, và `AI_WEB_FETCH_MODEL=exa` để đọc trang. Dùng các provider đã kết nối trong 9router. `web_search` trả tiêu đề, liên kết và trích đoạn. `web_extract` đọc Markdown từ URL trong tin đang hỏi hoặc lượt tìm vừa chạy. Alya dẫn liên kết thực tế khi trả lời. [Skill search](https://raw.githubusercontent.com/decolua/9router/refs/heads/master/skills/9router-web-search/SKILL.md) · [Skill fetch](https://raw.githubusercontent.com/decolua/9router/refs/heads/master/skills/9router-web-fetch/SKILL.md) · [Công cụ Hermes](https://hermes-agent.nousresearch.com/docs/reference/tools-reference)
 
-`image_generate` cần `AI_IMAGE_MODEL=gemini/gemini-2.5-flash-image`, tài khoản Gemini có quyền tạo ảnh và `AI_VISION_ENABLED=true`. Alya kiểm tra prompt trước khi tạo, kiểm tra ảnh trả về rồi đính kèm file trên Discord. Chi phí tạo ảnh dựa trên mức trần theo số ảnh vì adapter Gemini hiện trả ảnh mà thiếu token usage. [Skill tạo ảnh](https://raw.githubusercontent.com/decolua/9router/refs/heads/master/skills/9router-image/SKILL.md) · [Giá Gemini Flash Image](https://aistudio.google.com/docs/models/gemini-2.5-flash-image#pricing)
+Để bật `image_generate`, cấu hình Cloudflare Account ID và Workers AI API token trong provider Cloudflare ở dashboard 9router. Cho phép key `alya` gọi route `cf/@cf/black-forest-labs/flux-2-klein-9b` và đặt `AI_VISION_ENABLED=true` để kiểm duyệt ảnh. Alya kiểm tra prompt trước khi tạo và duyệt ảnh trả về trước khi đính kèm trên Discord. Ledger ghi 0,015 USD cho mỗi ảnh 1024×1024 được provider xác nhận. [Skill tạo ảnh](https://raw.githubusercontent.com/decolua/9router/refs/heads/master/skills/9router-image/SKILL.md) · [Giá Cloudflare Workers AI](https://developers.cloudflare.com/workers-ai/platform/pricing/#image-model-pricing)
+
+Khi chưa đặt `AI_IMAGE_MODEL`, Alya mặc định dùng `cf/@cf/black-forest-labs/flux-2-klein-9b`. Với model chưa hỗ trợ, Alya ghi cảnh báo lúc khởi động, tắt tạo ảnh và vẫn đăng nhập Discord. Sau khi cấu hình provider Cloudflare, bỏ biến này hoặc đặt nó thành route mặc định để bật lại tạo ảnh. Đặt `AI_IMAGE_MODEL=` để chủ động tắt tạo ảnh.
 
 `clarify` cho Alya hỏi lại một câu khi thiếu dữ kiện. `search_history` hỗ trợ giới hạn theo ngày Việt Nam trong kênh hiện tại. Hạn mức nội bộ dùng chung giữa tìm và đọc web, còn tạo ảnh có hạn mức theo ngày riêng.
 
@@ -96,7 +98,7 @@ Khi thêm skill, đặt `name` trùng tên thư mục, viết `description` nêu
 | [Dịch](https://clawhub.ai/ivangdavila/skills/translate) | `Dịch sang tiếng Anh: Hẹn cậu ngày mai` | Model chat |
 | [Thời tiết](https://clawhub.ai/steipete/skills/weather) | `Xem dự báo mưa ở Hà Nội ngày mai` | `weather_forecast` dùng wttr.in, dự phòng Open-Meteo |
 | [Tra arXiv](https://clawhub.ai/ractorrr/skills/arxiv) | `Tìm bài arXiv về speculative decoding` | `web_search`, đọc bài bằng `web_extract` khi khả dụng |
-| [Tạo ảnh](https://clawhub.ai/bustes01/skills/text-to-image-free) | `Vẽ một chú mèo du hành vũ trụ theo kiểu màu nước` | `image_generate` qua 9router khi đã cấu hình model ảnh |
+| [Tạo ảnh](https://clawhub.ai/bustes01/skills/text-to-image-free) | `Vẽ một chú mèo du hành vũ trụ theo kiểu màu nước` | `image_generate` qua 9router khi đã bật tạo ảnh và kiểm duyệt ảnh |
 
 Chat và tổng kết dùng tin nhắn chữ. Với nhiều nguồn, Alya gắn số nguồn bấm được ngay cạnh từng ý và tắt xem trước liên kết. Ảnh tạo mới dùng Media Gallery của Components V2. Khi người dùng reply vào một tin có Components V2, Alya đọc được phần chữ trong tin của mình. [Discord Component Reference](https://docs.discord.com/developers/components/reference)
 

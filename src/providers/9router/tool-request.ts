@@ -14,6 +14,12 @@ type ToolResult<T> =
 const webLimit = 256 * 1024;
 const failedBeforeWork = new Set([400, 401, 402, 403, 404, 422, 429]);
 const endpoints: Record<ToolKind, string> = { search: 'search', fetch: 'web/fetch', image: 'images/generations' };
+const imageExecutionUnknown: ToolFailure = {
+  code: 'execution_unknown', message: 'Chưa xác định được kết quả tạo ảnh.',
+};
+const invalidImageData: ToolFailure = {
+  code: 'execution_failed', message: 'Ảnh trả về không hợp lệ.',
+};
 
 async function readJson(response: Response, max: number): Promise<unknown> {
   const reader = response.body?.getReader();
@@ -44,19 +50,21 @@ export function createRouterToolRequest(config: { baseURL: string; apiKey: strin
   }): Promise<ToolResult<T>> {
     const maximum = model ? toolRate(kind, model) : undefined;
     if (!model || maximum === undefined) return { status: 'unavailable' };
-    const unavailable = (failure: ToolFailure): ToolResult<T> =>
-      kind === 'image' ? { status: 'unavailable' } : { status: 'unavailable', failure };
+    const unavailable = (failure: ToolFailure): ToolResult<T> => ({ status: 'unavailable', failure });
+    const image = kind === 'image';
     return withAiSlot(async () => {
-      const parentSignal = kind === 'image' ? undefined : scope.signal;
-      if (parentSignal?.aborted || !scope.isAllowed()) return { status: 'cancelled' };
+      // An in-flight image request may still run and incur a charge after the turn ends.
+      const parentSignal = image ? undefined : scope.signal;
+      if (scope.signal?.aborted || !scope.isAllowed()) return { status: 'cancelled' };
       const held = ledger.reserveTool(scope.guildId, scope.userId, kind, model);
       if (held.status !== 'reserved') return { status: held.status === 'limit' ? 'limit' : 'unavailable' };
-      const timeout = AbortSignal.timeout(kind === 'image' ? 60_000 : 15_000);
+      const timeout = AbortSignal.timeout(image ? 60_000 : 15_000);
       try {
         const result = await send(new URL(endpoints[kind], base), {
           method: 'POST', redirect: 'error',
           headers: {
-            Authorization: `Bearer ${config.apiKey}`, 'Content-Type': 'application/json', 'X-9Router-Token-Saver': 'off',
+            ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}),
+            'Content-Type': 'application/json', 'X-9Router-Token-Saver': 'off',
           },
           body: JSON.stringify({ model, ...args }),
           signal: parentSignal ? AbortSignal.any([timeout, parentSignal]) : timeout,
@@ -64,21 +72,24 @@ export function createRouterToolRequest(config: { baseURL: string; apiKey: strin
         if (!result.ok) {
           if (failedBeforeWork.has(result.status)) ledger.settleTool(held.id, 0);
           await result.body?.cancel().catch(() => {});
-          return unavailable(researchHttpFailure(result.status));
+          const failure = researchHttpFailure(result.status);
+          return unavailable(image && result.status >= 500 && failure.code !== 'timeout' ? imageExecutionUnknown : failure);
         }
-        const data = await readJson(result, kind === 'image' ? 9 * 1024 * 1024 : webLimit);
+        const data = await readJson(result, image ? 9 * 1024 * 1024 : webLimit);
         const checked = parse(data);
         if (checked.cost === undefined || ledger.settleTool(held.id, checked.cost) !== 'settled') {
-          return unavailable(missingResearchData);
+          return unavailable(image ? invalidImageData : missingResearchData);
         }
-        if (parentSignal?.aborted || !scope.isAllowed()) return { status: 'cancelled' };
-        if (checked.value === undefined) return unavailable(missingResearchData);
+        if (scope.signal?.aborted || !scope.isAllowed()) return { status: 'cancelled' };
+        if (checked.value === undefined) return unavailable(image ? invalidImageData : missingResearchData);
         return checked.issues
           ? { status: 'ok', value: checked.value, issues: checked.issues }
           : { status: 'ok', value: checked.value };
       } catch (error) {
-        if (kind !== 'image' && (parentSignal?.aborted || !scope.isAllowed())) return { status: 'cancelled' };
-        return unavailable(researchRequestFailure(error, timeout));
+        if (!image && (parentSignal?.aborted || !scope.isAllowed())) return { status: 'cancelled' };
+        const failure = researchRequestFailure(error, timeout);
+        if (!image || failure.code === 'timeout') return unavailable(failure);
+        return unavailable(error instanceof SyntaxError ? invalidImageData : imageExecutionUnknown);
       }
     });
   };
