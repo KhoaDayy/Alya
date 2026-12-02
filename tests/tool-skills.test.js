@@ -80,6 +80,53 @@ test('every repository skill has valid Agent Skills frontmatter', () => {
   }
 });
 
+test('the catalog preserves a legacy one-line description with a colon and still checks tool requirements', async t => {
+  const fixtures = mkdtempSync(join(tmpdir(), 'alya-skill-legacy-description-'));
+  t.after(() => rmSync(fixtures, { recursive: true, force: true }));
+  const fields = [
+    'name: legacy-pdf',
+    'description: PDF: extract tables',
+    'requires_tool: web_extract',
+    'requires_any: [web_search, image_generate]',
+  ];
+  writeSkill(fixtures, 'legacy-pdf', fields);
+  writeSkill(fixtures, 'mixed-pdf', [
+    'name: mixed-pdf',
+    'description: PDF: extract tables',
+    'metadata: { requires_tool: image_generate }',
+  ]);
+  assert.throws(() => validateSkillFrontmatter('legacy-pdf', skillMarkdown(fields)));
+
+  const catalog = loadSkillCatalog(pathToFileURL(fixtures + sep));
+  assert.deepEqual([...catalog.keys()], ['legacy-pdf']);
+  assert.equal(createTurnSkills(new Set(['web_extract']), catalog), undefined);
+  const { index, tool } = createTurnSkills(new Set(['web_extract', 'web_search']), catalog);
+  assert.match(index, /^- legacy-pdf: PDF: extract tables$/m);
+  assert.equal(JSON.parse(await tool.execute('{"name":"legacy-pdf"}')).description, 'PDF: extract tables');
+});
+
+test('skill directories and declared names are compared in Unicode NFKC form', async t => {
+  const fixtures = mkdtempSync(join(tmpdir(), 'alya-skill-normalized-name-'));
+  t.after(() => rmSync(fixtures, { recursive: true, force: true }));
+  for (const [directory, declared] of [
+    ['cafe\u0301-guide', 'café-guide'],
+    ['café-model', 'cafe\u0301-model'],
+    ['ｃａｆｅ-tips', 'cafe-tips'],
+  ]) {
+    const fields = [`name: ${declared}`, 'description: Skill mẫu.'];
+    writeSkill(fixtures, directory, fields);
+  }
+
+  const catalog = loadSkillCatalog(pathToFileURL(fixtures + sep));
+  assert.deepEqual([...catalog.keys()].sort(), ['cafe-tips', 'café-guide', 'café-model']);
+  const { tool } = createTurnSkills(new Set(), catalog);
+  const view = JSON.parse(await tool.execute(JSON.stringify({ name: 'café-guide' })));
+  assert.equal(view.name, 'café-guide');
+  assert.equal(view.content, 'Nội dung mẫu.');
+  validateSkillFrontmatter('cafe\u0301-guide', skillMarkdown(['name: café-guide', 'description: Skill mẫu.']));
+  validateSkillFrontmatter('café-model', skillMarkdown(['name: cafe\u0301-model', 'description: Skill mẫu.']));
+});
+
 test('the frontmatter validator accepts standard YAML and optional fields', () => {
   const name = 'đọc-tài-liệu';
   const markdown = skillMarkdown([
