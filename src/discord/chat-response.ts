@@ -10,10 +10,9 @@ import type { MemoryService } from '../memory/memory.js';
 import { rememberRequest } from '../memory/remember-request.js';
 import { createRouterClient } from '../providers/9router/client.js';
 import type { GeneratedImage, RouterTools, WebSource } from '../providers/9router/tools.js';
-import type { ToolPermission } from '../tools/contracts.js';
+import type { ToolExecutionContext, ToolPermission } from '../tools/contracts.js';
 import { defineRecentHistoryTool } from '../tools/recent-history.js';
 import { createToolRegistry } from '../tools/registry.js';
-import { formatToolResult } from '../tools/result-budget.js';
 import { historyDenied, stateToolError } from '../tools/state-policy.js';
 import { imagesIn } from '../vision/attachments.js';
 import type { DiscordImage } from '../vision/attachments.js';
@@ -89,12 +88,14 @@ export function createChatResponder(options: ChatResponseOptions) {
     const currentSource = { ...scope, messageId: message.id, createdAt: message.createdTimestamp, content: text };
     const canRemember = () => canReadArchive() && Boolean(memory?.canRemember(currentSource));
     let saved = false;
+    let rememberInterrupted = false;
     let attempt: Promise<boolean> | undefined;
-    const remember = async () => {
-      if (!memory || !canRemember()) return stateToolError('denied', 'Không có quyền ghi nhớ tin nhắn này.');
-      attempt ??= memory.remember(currentSource, canReadArchive);
+    const remember = async (execution?: ToolExecutionContext) => {
+      const canWrite = () => (execution?.isAllowed() ?? true) && canRemember();
+      if (!memory || !canWrite()) return stateToolError('denied', 'Không có quyền ghi nhớ tin nhắn này.');
+      attempt ??= memory.remember(currentSource, canWrite);
       const written = await attempt;
-      if (!canRemember()) return stateToolError('denied', 'Không còn quyền ghi nhớ tin nhắn này.');
+      if (!canWrite()) return stateToolError('denied', 'Không còn quyền ghi nhớ tin nhắn này.');
       saved = written;
       return { saved };
     };
@@ -206,7 +207,15 @@ export function createChatResponder(options: ChatResponseOptions) {
       if (outcome === 'blocked') blockedTool = true;
       const code = outcome === 'limit' ? 'rate_limited' : outcome;
       return { code, message: 'Không thể cung cấp nội dung từ công cụ này.' };
-    }), undefined, { formatToolResult, onDispatch: event => options.trace?.record(scope, event) });
+    }), undefined, {
+      hasClarification: () => Boolean(research?.question()),
+      onDispatch: event => {
+        if (event.toolName === 'remember' && event.status === 'error' && event.code === 'execution_unknown') {
+          rememberInterrupted = true;
+        }
+        options.trace?.record(scope, event);
+      },
+    });
     if (blockedTool) return refuse('tool');
     if (result?.status === 'limit') return send(limitReply, false);
     content = result?.status === 'ok' ? result.content : undefined;
@@ -222,7 +231,8 @@ export function createChatResponder(options: ChatResponseOptions) {
         await remember().catch(error => console.warn('Lỗi ghi ký ức:', errorSummary(error)));
         if (saved) content = 'Ừ, tớ nhớ rồi.';
       }
-      if (!saved) content = 'Tớ chưa ghi được điều này vào bộ nhớ.';
+      if (rememberInterrupted) content = 'Tớ chưa xác định được điều này đã được ghi vào bộ nhớ hay chưa.';
+      else if (!saved) content = 'Tớ chưa ghi được điều này vào bộ nhớ.';
     }
     if (guard && content) {
       const outcome = await guard.screen(content, 'reply', turn);

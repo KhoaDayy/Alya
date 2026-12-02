@@ -61,12 +61,13 @@ export function defineHeartbeatManageTool(
       effects: ['read', 'write'],
       effectsForArgs: input => (input as z.output<typeof args>).action === 'list' ? ['read'] : ['read', 'write'],
       resultLimitBytes: 48 * 1024,
-    }, async input => {
-      if (!hasAccess()) return stateToolError('denied', 'Cậu không có quyền quản lý heartbeat.');
+    }, async (input, execution) => {
+      const canRun = () => (execution?.isAllowed() ?? true) && hasAccess();
+      if (!canRun()) return stateToolError('denied', 'Cậu không có quyền quản lý heartbeat.');
       const { action, id, cron, instruction, channel_id: destination, after_id: after } = input;
       if (action === 'list') {
         const allowed = await resolve(channelId);
-        if (!allowed?.()) return stateToolError('denied', 'Kênh này chưa đủ quyền để xem lịch.');
+        if (!canRun() || !allowed?.()) return stateToolError('denied', 'Kênh này chưa đủ quyền để xem lịch.');
         const visible = store.list(guildId).filter(item => item.channelId === channelId && item.id > (after ?? 0));
         const page = visible.slice(0, 10);
         return { schedules: page.map(item => describe(item, true)), next_after_id: visible.length > page.length ? page.at(-1)?.id : null };
@@ -89,7 +90,7 @@ export function defineHeartbeatManageTool(
         if (!cron || !instruction) return stateToolError('invalid_args', 'Cần biết chu kỳ và việc cần làm.');
         const target = destination ?? channelId;
         const allowed = await resolve(target);
-        if (!allowed?.() || changed) {
+        if (!canRun() || !allowed?.() || changed) {
           return stateToolError('denied', 'Kênh báo cáo cần có trong whitelist và đủ quyền xem, đọc, gửi.');
         }
         const created = store.create({ guildId, channelId: target, ownerId: author.id, cron, instruction }, message.id);
@@ -102,7 +103,7 @@ export function defineHeartbeatManageTool(
       if (!current) return stateToolError('invalid_args', 'Cần ID của lịch trong máy chủ này.');
       // The current channel is the authority for inspecting its own schedules.
       const canEdit = current.channelId === channelId ? hasAccess : await resolve(current.channelId);
-      const canMutate = () => !changed && canEdit?.();
+      const canMutate = () => canRun() && !changed && canEdit?.();
       if (!canMutate()) return stateToolError('denied', 'Cậu chưa có quyền thay đổi lịch này.');
       if (action === 'delete') {
         changed = store.delete(current);

@@ -183,7 +183,7 @@ test('weather asks for clarification even when wttr.in returned one of two match
   });
   const { run, research } = setup(t, async () => assert.fail('9router should not be called'));
   const result = await run('weather_forecast', { location: 'Springfield' });
-  assert.equal(result.code, 'invalid_args');
+  assert.deepEqual(result, { status: 'ok', data: { asked: true } });
   assert.match(research.question(), /địa điểm nào\?\n1\. Springfield, Illinois, Hoa Kỳ\n2\. Springfield, Massachusetts, Hoa Kỳ/);
   assert.equal(research.renderAnswer(research.question()), research.question());
   assert.equal(send.mock.callCount(), 2);

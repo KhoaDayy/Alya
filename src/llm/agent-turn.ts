@@ -6,9 +6,10 @@ import type { UsageLedger } from '../budget/ledger.js';
 import type { ToolOutcome } from '../db/tool-trace.js';
 import type { ToolDispatchEvent, ToolResult, ToolResultFormatter } from '../tools/contracts.js';
 import type { ToolRegistry } from '../tools/registry.js';
+import { formatToolResult as formatBudgetedResult, TOOL_RESULT_RESERVE_BYTES } from '../tools/result-budget.js';
 import { completeChat } from './completion.js';
 import type { ChatRequest } from './completion.js';
-import { dispatchTool, identityToolFormatter, safeToolResult, toolError } from './tool-dispatch.js';
+import { dispatchTool, safeToolResult, toolError } from './tool-dispatch.js';
 import type { ToolScreener } from './tool-dispatch.js';
 import { TurnInterrupted, withinDeadline } from './turn-deadline.js';
 
@@ -26,6 +27,7 @@ type TurnOptions = {
   limits?: Partial<typeof defaults>;
   now?: () => number;
   formatToolResult?: ToolResultFormatter;
+  hasClarification?: () => boolean;
   onDispatch?: (event: ToolDispatchEvent) => void;
 };
 
@@ -62,7 +64,7 @@ export async function runChatTurn(
   onToolRun?: (item: ToolOutcome) => void,
   options: TurnOptions = {},
 ) {
-  const { now = () => performance.now(), formatToolResult = identityToolFormatter, onDispatch } = options;
+  const { now = () => performance.now(), formatToolResult = formatBudgetedResult, hasClarification, onDispatch } = options;
   const limits = { ...defaults, ...options.limits };
   const turnId = randomUUID();
   const messages = [...request.messages];
@@ -83,7 +85,8 @@ export async function runChatTurn(
 
   while (remainingModelRequests > 0) {
     if (!isAllowed()) return { status: 'cancelled' as const };
-    const remainingCalls = limits.toolCalls - callIndex;
+    // Give each later result its full reserve while allowing one result to use the last few bytes.
+    const remainingCalls = Math.min(limits.toolCalls - callIndex, Math.ceil(remainingTurnBytes / TOOL_RESULT_RESERVE_BYTES));
     remainingModelRequests--;
     const canDispatch = !synthesize && remainingCalls > 0 && remainingModelRequests > 0;
     const definitions = canDispatch
@@ -112,7 +115,7 @@ export async function runChatTurn(
 
     messages.push({ role: 'assistant', content: model.content ?? null, tool_calls: calls });
     let clarified = false;
-    for (const call of calls) {
+    for (const [index, call] of calls.entries()) {
       const name = call.function.name;
       const started = now();
       const entry = registry.entry(name);
@@ -124,15 +127,18 @@ export async function runChatTurn(
         });
       let result: ToolResult = safeToolResult(dispatch.result);
       const resultLimitBytes = entry?.metadata.resultLimitBytes ?? 1024;
-      const formatInput = { toolName: entry ? name : 'unregistered', result, resultLimitBytes, remainingTurnBytes };
+      const reserve = (calls.length - index - 1) * TOOL_RESULT_RESERVE_BYTES;
+      const formatInput = {
+        toolName: entry ? name : 'unregistered', result, resultLimitBytes, remainingTurnBytes: remainingTurnBytes - reserve,
+      };
       let formatted;
       try {
         formatted = formatToolResult(formatInput);
       } catch {
         result = toolError('execution_failed');
-        formatted = identityToolFormatter({ ...formatInput, result });
+        formatted = formatBudgetedResult({ ...formatInput, result });
       }
-      remainingTurnBytes = Math.max(0, remainingTurnBytes - formatted.bytes);
+      remainingTurnBytes -= formatted.bytes;
       messages.push({ role: 'tool', tool_call_id: call.id, content: formatted.content });
 
       callIndex++;
@@ -148,7 +154,7 @@ export async function runChatTurn(
         outcome: event.status === 'error' ? (event.code === 'denied' ? 'denied' : 'error') : 'ok',
         durationMs: event.durationMs,
       }));
-      if (name === 'clarify' && dispatch.result.status === 'ok') clarified = true;
+      if (dispatch.result.status === 'ok' && (name === 'clarify' || hasClarification?.())) clarified = true;
       if (dispatch.interrupted) synthesize = true;
     }
     if (clarified) return { status: 'clarified' as const };

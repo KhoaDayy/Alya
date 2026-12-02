@@ -6,6 +6,7 @@ import { defineClarifyTool } from '../dist/tools/clarify.js';
 import { defineTool } from '../dist/tools/definition.js';
 import { defineHeartbeatManageTool } from '../dist/tools/heartbeat-manage.js';
 import { createToolRegistry } from '../dist/tools/registry.js';
+import { formatToolResult, TOOL_RESULT_RESERVE_BYTES } from '../dist/tools/result-budget.js';
 import { defineHistoryTool } from '../dist/tools/search-history.js';
 
 const call = (id, name, args = '{}') => ({ id, type: 'function', function: { name, arguments: args } });
@@ -102,13 +103,13 @@ test('schema errors and legacy argument checks keep a short correction for the m
   await turn.run({ options: { limits: { toolCalls: 5 } } });
   const results = readResults(turn.requests[1]);
   assert.equal(results[0][1].code, 'invalid_args');
-  assert.match(results[0][1].error, /cron/);
-  assert.doesNotMatch(results[0][1].error, /private/);
+  assert.match(results[0][1].message, /cron/);
+  assert.doesNotMatch(results[0][1].message, /private/);
   assert.deepEqual(results.slice(1), [
-    ['cron', { code: 'invalid_args', error: 'Lịch cron 5 trường không hợp lệ.' }],
-    ['range', { code: 'invalid_args', error: 'Ngày bắt đầu cần sớm hơn hoặc bằng ngày kết thúc.' }],
-    ['legacy-validation', { code: 'invalid_args', error: 'Cần nhập mã vùng.' }],
-    ['legacy-provider', { code: 'execution_failed', error: 'Công cụ không lấy được kết quả.' }],
+    ['cron', { status: 'error', code: 'invalid_args', message: 'Lịch cron 5 trường không hợp lệ.' }],
+    ['range', { status: 'error', code: 'invalid_args', message: 'Ngày bắt đầu cần sớm hơn hoặc bằng ngày kết thúc.' }],
+    ['legacy-validation', { status: 'error', code: 'invalid_args', message: 'Cần nhập mã vùng.' }],
+    ['legacy-provider', { status: 'error', code: 'execution_failed', message: 'Công cụ không lấy được kết quả.' }],
   ]);
 });
 
@@ -136,7 +137,8 @@ test('malformed and repeated IDs never enter the transcript or consume the call 
   const transcript = turn.requests[2].messages;
   assert.deepEqual(transcript.filter(item => item.role === 'assistant').flatMap(item => item.tool_calls.map(call => call.id)),
     ['one', 'two', 'three']);
-  assert.deepEqual(readResults(turn.requests[2]), [['one', { value: 1 }], ['two', { value: 2 }], ['three', { value: 3 }]]);
+  assert.deepEqual(readResults(turn.requests[2]), ['one', 'two', 'three'].map((id, index) =>
+    [id, { status: 'ok', data: { value: index + 1 } }]));
   assert.equal(calls, 3);
 });
 
@@ -273,7 +275,7 @@ test('validated arguments narrow the effects for retry and replay protection', a
   assert.deepEqual(invoked, ['list', 'list', 'update']);
   assert.deepEqual(turn.events.map(({ status, code, attempts }) => [code ?? status, attempts]),
     [['invalid_args', 0], ['ok', 2], ['unavailable', 1], ['denied', 0]]);
-  assert.deepEqual(readResults(turn.requests[1])[1], ['list', { schedules: [] }]);
+  assert.deepEqual(readResults(turn.requests[1])[1], ['list', { status: 'ok', data: { schedules: [] } }]);
 });
 
 test('a timed-out billable handler aborts once and skips shared-state work before synthesis', async t => {
@@ -331,13 +333,13 @@ test('deadline reports uncertain heartbeat writes and prevents replay if Discord
   await new Promise(resolve => setImmediate(resolve));
 
   assert.equal(fetches, 1);
-  assert.equal(writes, 1);
+  assert.equal(writes, 0);
   assert.deepEqual(turn.events.map(status),
     [['heartbeat_manage', 'execution_unknown', 1], ['heartbeat_manage', 'cancelled', 0]]);
   const results = readResults(turn.requests[1]);
   assert.deepEqual(results.map(([id, data]) => [id, data.code]),
     [['original', 'execution_unknown'], ['batch-replay', 'cancelled']]);
-  assert.match(results[0][1].error, /chưa xác định/i);
+  assert.match(results[0][1].message, /chưa xác định/i);
 });
 
 test('retry shares the first attempt deadline and can exhaust the whole turn deadline', async t => {
@@ -420,11 +422,10 @@ test('formatter receives screened partial data, byte allowance and safe errors, 
       return name === 'blocked' ? { code: 'blocked', message: 'Nội dung đã chặn.' } : raw;
     },
     options: {
-      limits: { resultLimitBytes: 200 },
+      limits: { resultLimitBytes: 300 },
       formatToolResult(args) {
         input.push(args);
-        const content = JSON.stringify(args.result);
-        return { content, bytes: Buffer.byteLength(content), truncated: args.toolName === 'partial' };
+        return formatToolResult(args);
       },
       onDispatch(event) {
         turn.events.push(event);
@@ -435,13 +436,49 @@ test('formatter receives screened partial data, byte allowance and safe errors, 
   assert.equal(result.content, 'Xong.');
   assert.equal(log.mock.callCount(), 1);
   assert.deepEqual(screened.map(([name]) => name), ['partial', 'blocked']);
-  assert.equal(input[0].remainingTurnBytes, 200);
-  assert.equal(input[1].remainingTurnBytes, 200 - Buffer.byteLength(JSON.stringify(input[0].result)));
+  assert.equal(input[0].remainingTurnBytes, 300 - TOOL_RESULT_RESERVE_BYTES);
+  assert.equal(input[1].remainingTurnBytes, 300 - Buffer.byteLength(JSON.stringify(input[0].result)));
   assert.equal(input[0].resultLimitBytes, 1_024);
   assert.equal(input[0].result.data.page, 'đã duyệt');
   assert.equal(input[1].result.code, 'blocked');
   assert.doesNotMatch(JSON.stringify(input), /raw rejected|provider private/);
   assert.deepEqual(turn.events.map(status), [['partial', 'partial', 1], ['blocked', 'blocked', 1]]);
-  assert.deepEqual(turn.events.map(event => event.truncated), [true, false]);
+  assert.deepEqual(turn.events.map(event => event.truncated), [false, false]);
   assert.doesNotMatch(JSON.stringify(turn.events), /đã duyệt|raw rejected|provider private/);
+});
+
+test('the runtime budgets UTF-8 across rounds and reserves results for pending calls', async () => {
+  const limit = 500;
+  const registry = createToolRegistry('discord', [
+    tool('history', () => ({ text: 'Tin đã duyệt 🌦️' })),
+    tool('long', () => ({ content: 'Nguồn dữ liệu 🌦️'.repeat(400) })),
+  ]);
+  const turn = setup(registry, round => {
+    if (round === 1) return { tool_calls: [call('history', 'history')] };
+    if (round === 2) return { tool_calls: [call('long', 'long'), call('bad-1', 'other'), call('bad-2', 'other')] };
+    return { content: 'Xong.' };
+  });
+  await turn.run({ options: { limits: { resultLimitBytes: limit } } });
+  const messages = turn.requests[2].messages.filter(message => message.role === 'tool');
+  assert.deepEqual(messages.map(message => message.tool_call_id), ['history', 'long', 'bad-1', 'bad-2']);
+  const [historyBytes, longBytes] = messages.map(message => Buffer.byteLength(message.content));
+  assert.ok(longBytes <= limit - historyBytes - 2 * TOOL_RESULT_RESERVE_BYTES);
+  assert.ok(messages.reduce((total, message) => total + Buffer.byteLength(message.content), 0) <= limit);
+  assert.deepEqual(readResults(turn.requests[2]).map(([, value]) => value.code ?? value.status),
+    ['ok', 'ok', 'denied', 'denied']);
+  assert.deepEqual(turn.events.map(event => event.truncated), [false, true, true, true]);
+});
+
+test('a failed custom formatter uses the same budget and exhaustion forces synthesis', async () => {
+  const registry = createToolRegistry('discord', [tool('read', () => ({ text: 'Không lọt vào transcript' }))]);
+  const turn = setup(registry, round => round === 1
+    ? { tool_calls: [call('first', 'read'), call('excess', 'read')] } : { content: 'Xong.' });
+  await turn.run({ options: {
+    limits: { resultLimitBytes: 1 },
+    formatToolResult() { throw new Error('Private formatter error'); },
+  } });
+  assert.deepEqual(readResults(turn.requests[1]), [['first', 0]]);
+  assert.equal(turn.requests[1].tools, undefined);
+  assert.deepEqual(turn.events.map(status), [['read', 'execution_failed', 1]]);
+  assert.equal(turn.events[0].truncated, true);
 });
