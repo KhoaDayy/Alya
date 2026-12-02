@@ -88,16 +88,18 @@ test('schema errors and legacy argument checks keep a short correction for the m
   const registry = createToolRegistry('discord', [
     heartbeatCreateTool(() => assert.fail('invalid cron reached Discord'), () => assert.fail('invalid cron was saved')),
     defineHistoryTool(() => assert.fail('invalid range reached the archive')),
+    tool('legacy_validation', () => ({ error: 'Cần nhập mã vùng.', code: 'invalid_args' })),
     tool('provider', () => ({ error: 'Ngày bắt đầu cần sớm hơn hoặc bằng ngày kết thúc.' })),
   ], new Set(['manage_heartbeat', 'read_archive']));
   const turn = setup(registry, round => round === 1 ? { tool_calls: [
     call('schema', 'heartbeat_manage', '{"action":"create","cron":3,"private-key":"private value"}'),
     call('cron', 'heartbeat_manage', '{"action":"create","cron":"bad cron","instruction":"Tóm tắt"}'),
     call('range', 'search_history', '{"query":"hẹn","after":"2026-12-09","before":"2026-12-01"}'),
+    call('legacy-validation', 'legacy_validation'),
     call('legacy-provider', 'provider'),
   ] } : { content: 'Đã hiểu.' });
 
-  await turn.run();
+  await turn.run({ options: { limits: { toolCalls: 5 } } });
   const results = readResults(turn.requests[1]);
   assert.equal(results[0][1].code, 'invalid_args');
   assert.match(results[0][1].error, /cron/);
@@ -105,6 +107,7 @@ test('schema errors and legacy argument checks keep a short correction for the m
   assert.deepEqual(results.slice(1), [
     ['cron', { code: 'invalid_args', error: 'Lịch cron 5 trường không hợp lệ.' }],
     ['range', { code: 'invalid_args', error: 'Ngày bắt đầu cần sớm hơn hoặc bằng ngày kết thúc.' }],
+    ['legacy-validation', { code: 'invalid_args', error: 'Cần nhập mã vùng.' }],
     ['legacy-provider', { code: 'execution_failed', error: 'Công cụ không lấy được kết quả.' }],
   ]);
 });

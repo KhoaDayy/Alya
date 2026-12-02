@@ -14,18 +14,6 @@ const messages: Record<ToolErrorCode, string> = {
   execution_unknown: 'Kết quả thao tác chưa xác định. Hãy kiểm tra trạng thái trước khi gửi lại.',
 };
 
-// These legacy validators return fixed correction text. Other untyped errors may contain internal data.
-const legacyValidationMessages = new Map<string, readonly string[]>([
-  ['search_history', ['Ngày bắt đầu cần sớm hơn hoặc bằng ngày kết thúc.']],
-  ['heartbeat_manage', [
-    'Cần nêu rõ kênh nhận báo cáo trong tin nhắn.',
-    'Lịch cron 5 trường không hợp lệ.',
-    'Cần biết chu kỳ và việc cần làm.',
-    'Cần ID của lịch trong máy chủ này.',
-    'Cần cho biết phần muốn sửa.',
-  ]],
-]);
-
 export function toolError(code: ToolErrorCode): Extract<ToolResult, { status: 'error' }> {
   return { status: 'error', code, message: messages[code] };
 }
@@ -49,7 +37,7 @@ function normalize(name: string, value: unknown): ToolResult {
     return { status: 'partial', data: value.data, issues: value.issues };
   }
   if (Object.hasOwn(value, 'error')) {
-    if (typeof value.error === 'string' && legacyValidationMessages.get(name)?.includes(value.error)) {
+    if (value.code === 'invalid_args' && typeof value.error === 'string') {
       return { status: 'error', code: 'invalid_args', message: value.error };
     }
     return toolError('execution_failed');
@@ -70,6 +58,7 @@ function normalize(name: string, value: unknown): ToolResult {
 }
 
 function modelFailure({ code, message }: ToolFailure) {
+  if (code === 'invalid_args') return { code, message: message.trim().slice(0, 300) || messages[code] };
   return { code, message: code === 'rate_limited' || code === 'execution_failed' ? messages[code] : message };
 }
 

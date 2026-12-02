@@ -1,5 +1,5 @@
 import type { Client } from 'discord.js';
-import { getReportChannel } from '../heartbeat/channel.js';
+import { canAccessReportChannel, getReportChannel } from '../heartbeat/channel.js';
 import { createHeartbeatScheduler } from '../heartbeat/scheduler.js';
 import { errorSummary } from '../logging.js';
 import { splitDiscordReply } from './reply-presentation.js';
@@ -12,10 +12,15 @@ export function startHeartbeat(client: Client, options: ScheduleOptions): () => 
     async resolve({ guildId, channelId, ownerId }) {
       const guild = client.guilds.cache.get(guildId);
       if (!guild?.available) return;
-      const actor = await guild.members.fetch({ user: ownerId, force: true, cache: false }).catch(() => undefined);
+      const actor = await guild.members.fetch({ user: ownerId, force: true }).catch(() => undefined);
       if (!actor) return;
       const channel = await getReportChannel(guild, channelId, actor);
       return channel && {
+        isAllowed: () => {
+          const member = guild.members.cache.get(ownerId);
+          const current = guild.channels.cache.get(channelId);
+          return Boolean(guild.available && member && current && canAccessReportChannel(current, member, guild.members.me));
+        },
         send: (content, nonce) => channel.send({
           content, allowedMentions: { parse: [] }, nonce, enforceNonce: true,
         }),
