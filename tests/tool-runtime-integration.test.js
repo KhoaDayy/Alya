@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createUsageLedger } from '../dist/budget/ledger.js';
 import { deepInfraChatRoute, jevModel } from '../dist/budget/pricing.js';
+import { createChannelWhitelist } from '../dist/db/channel-whitelist.js';
 import { openDatabase } from '../dist/db/database.js';
 import { createChannelIncidents } from '../dist/db/channel-incidents.js';
 import { createToolTrace } from '../dist/db/tool-trace.js';
@@ -9,6 +10,8 @@ import { createChatResponder } from '../dist/discord/chat-response.js';
 import { createHeartbeatManager } from '../dist/heartbeat/manage.js';
 import { createHeartbeatReports } from '../dist/heartbeat/report.js';
 import { createGuard } from '../dist/llm/guard.js';
+import { createArchive } from '../dist/memory/archive.js';
+import { createMemoryService } from '../dist/memory/memory.js';
 import { createRouterClient } from '../dist/providers/9router/client.js';
 import { createRouterTools } from '../dist/providers/9router/tools.js';
 import { createJev } from '../dist/providers/jev.js';
@@ -188,6 +191,58 @@ test('Discord asks about ambiguous weather and stops the whole batch after scree
   assert.deepEqual(traceCodes(trace), [
     ['weather_forecast', 'ok', 1, false], ['web_search', 'cancelled', 0, false],
   ]);
+});
+
+test('Discord keeps an explicit remember request when an earlier weather call asks for clarification', async t => {
+  const { db, ledger } = setup(t);
+  const archive = createArchive(db, () => time);
+  const channels = createChannelWhitelist(db);
+  channels.add(scope.guildId, scope.channelId);
+  archive.markNotice(scope);
+  const quote = 'tớ thích trồng sen đá';
+  const text = `Nhớ giúp tớ là ${quote}, rồi xem thời tiết ở Springfield giúp tớ.`;
+  const writes = [];
+  const store = { add: async (source, _scope, messageId, fact) => {
+    writes.push({ messageId, fact, original: source.content });
+    return messageId === '30';
+  } };
+  let prompts = 0;
+  t.mock.method(globalThis, 'fetch', async (input, options) => {
+    const url = new URL(input);
+    if (url.host === 'wttr.in') return new Response(null, { status: 503 });
+    if (url.host === 'geocoding-api.open-meteo.com') return Response.json({ results: [
+      { name: 'Springfield', admin1: 'Illinois', latitude: 39.78, longitude: -89.65 },
+      { name: 'Springfield', admin1: 'Massachusetts', latitude: 42.10, longitude: -72.59 },
+    ] });
+    assert.equal(url.pathname, '/v1/chat/completions');
+    const request = JSON.parse(options.body);
+    if (request.tools) {
+      prompts++;
+      return completion({ tool_calls: [
+        call('weather', 'weather_forecast', { location: 'Springfield' }), call('remember', 'remember'),
+      ] });
+    }
+    assert.equal(JSON.parse(request.messages[1].content).explicit, 'personal');
+    return completion({ content: JSON.stringify({ facts: [{ row: 0, scope: 'personal', quote }] }) });
+  });
+  const memory = createMemoryService({
+    archive, store, channels, allowedGuildIds: new Set([scope.guildId]), ledger,
+    router: createRouterClient(router), model: router.chatModel,
+  });
+  const respond = createChatResponder({
+    ledger, memory, router, guard: safeGuard, captionCache: {}, soul: 'Alya', routerTools: createRouterTools(router, ledger),
+  });
+  const question = 'Cậu muốn xem thời tiết ở địa điểm nào?\n1. Springfield, Illinois\n2. Springfield, Massachusetts';
+  for (const [id, expected] of [
+    ['30', question], ['31', `${question}\n\nTớ chưa ghi được điều này vào bộ nhớ.`],
+  ]) {
+    const { input, replies } = message(text, id);
+    archive.upsert({ ...scope, messageId: id, createdAt: time, content: text });
+    await respond(input, 'alya', undefined, allowed);
+    assert.deepEqual(replies.map(reply => reply.content), [expected]);
+  }
+  assert.equal(prompts, 2);
+  assert.deepEqual(writes, ['30', '31'].map(messageId => ({ messageId, fact: quote, original: text })));
 });
 
 test('both 9router HTTP paths receive abort signals and Discord discards the late result', { timeout: 5_000 }, async t => {

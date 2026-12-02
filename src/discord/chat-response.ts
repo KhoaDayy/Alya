@@ -226,13 +226,17 @@ export function createChatResponder(options: ChatResponseOptions) {
       if (content) content = research.renderAnswer(content);
       sources = research.citations();
     }
-    if (explicit && result?.status === 'ok') {
+    if (explicit && (result?.status === 'ok' || result?.status === 'clarified')) {
       if (!attempt) {
         await remember().catch(error => console.warn('Lỗi ghi ký ức:', errorSummary(error)));
-        if (saved) content = 'Ừ, tớ nhớ rồi.';
+        if (saved && result.status === 'ok') content = 'Ừ, tớ nhớ rồi.';
       }
-      if (rememberInterrupted) content = 'Tớ chưa xác định được điều này đã được ghi vào bộ nhớ hay chưa.';
-      else if (!saved) content = 'Tớ chưa ghi được điều này vào bộ nhớ.';
+      if (rememberInterrupted || !saved) {
+        const notice = rememberInterrupted
+          ? 'Tớ chưa xác định được điều này đã được ghi vào bộ nhớ hay chưa.'
+          : 'Tớ chưa ghi được điều này vào bộ nhớ.';
+        content = result.status === 'clarified' && content ? `${content}\n\n${notice}` : notice;
+      }
     }
     if (guard && content) {
       const outcome = await guard.screen(content, 'reply', turn);
