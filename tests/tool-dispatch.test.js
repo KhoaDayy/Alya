@@ -109,6 +109,15 @@ test('schema errors and legacy argument checks keep a short correction for the m
   ]);
 });
 
+test('direct execute preserves the cancellation signal captured by a legacy adapter', async () => {
+  const controller = new AbortController();
+  const scoped = tool('scoped', (_, execution) => ({
+    cancelled: (execution?.signal ?? controller.signal).aborted,
+  }));
+  controller.abort();
+  assert.deepEqual(JSON.parse(await scoped.execute('{}')), { cancelled: true });
+});
+
 test('malformed and repeated IDs never enter the transcript or consume the call budget', async () => {
   let calls = 0;
   const registry = createToolRegistry('discord', [tool('read', () => ({ value: ++calls }))]);

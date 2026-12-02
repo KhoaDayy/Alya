@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { ToolExecutionContext, ToolFailure, ToolMetadata } from './contracts.js';
 
 type PreparedTool =
-  | { status: 'ok'; args: unknown; run: (context: ToolExecutionContext) => unknown }
+  | { status: 'ok'; args: unknown; run: (context?: ToolExecutionContext) => unknown }
   | ({ status: 'error' } & ToolFailure);
 
 type ToolOptions = Omit<ToolMetadata, 'availability'> & Partial<Pick<ToolMetadata, 'availability'>>;
@@ -21,7 +21,7 @@ export function defineTool<Schema extends z.ZodType>(
   description: string,
   schema: Schema,
   options: ToolOptions,
-  run: (args: z.output<Schema>, context: ToolExecutionContext) => unknown,
+  run: (args: z.output<Schema>, context?: ToolExecutionContext) => unknown,
 ): ChatTool {
   const parameters = z.toJSONSchema(schema, { target: 'draft-7', io: 'input' });
   delete parameters.$schema;
@@ -52,7 +52,7 @@ export function defineTool<Schema extends z.ZodType>(
       try {
         const prepared = prepare(args);
         if (prepared.status === 'error') return JSON.stringify({ error: prepared.message });
-        return JSON.stringify(await prepared.run({ signal: new AbortController().signal, isAllowed: () => true }));
+        return JSON.stringify(await prepared.run());
       } catch {
         console.warn(`Lỗi công cụ ${name}.`);
         return JSON.stringify({ error: 'Công cụ không lấy được kết quả.' });
