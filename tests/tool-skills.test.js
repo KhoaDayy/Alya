@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, sep } from 'node:path';
+import { basename, join, sep } from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { MessageType } from 'discord.js';
@@ -73,10 +73,11 @@ test('malformed skill metadata excludes only the offending file', async t => {
 
 test('every repository skill has valid Agent Skills frontmatter', () => {
   const root = new URL('../skills/', import.meta.url);
-  for (const entry of readdirSync(root, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const file = new URL(`${entry.name}/SKILL.md`, root);
-    assert.doesNotThrow(() => validateSkillFrontmatter(entry.name, readFileSync(file, 'utf8')), entry.name);
+  for (const entry of readdirSync(root, { withFileTypes: true, recursive: true })) {
+    if (!entry.isFile() || entry.name !== 'SKILL.md') continue;
+    const name = basename(entry.parentPath);
+    const file = join(entry.parentPath, entry.name);
+    assert.doesNotThrow(() => validateSkillFrontmatter(name, readFileSync(file, 'utf8')), file);
   }
 });
 

@@ -111,6 +111,7 @@ function createExternalTurnSkill(input: {
     external: {
       alias: skill.alias,
       digest: skill.rawManifestSha256,
+      instructions: skill.instructions,
       isActive: skill.isActive,
       allowsTool: (name: string) => skill.allowedTools.has(name),
       isToolAllowed: (name: string) => name === 'skill_view' || (opened() && skill.allowedTools.has(name) && toolAvailable(name)),
