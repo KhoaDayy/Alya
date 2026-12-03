@@ -18,10 +18,14 @@ export type ExternalSkillLock = {
   readonly category?: string;
 };
 
+type ExternalSkillSnapshot = {
+  readonly lock: ExternalSkillLock;
+  readonly isActive: () => boolean;
+  readonly readFile: (path: string) => Uint8Array | undefined;
+};
+
 export type ExternalSkillSource = {
-  readonly snapshot: (scope: ExternalSkillScope) => readonly ExternalSkillLock[];
-  readonly isActive: (scope: ExternalSkillScope, lock: ExternalSkillLock) => boolean;
-  readonly readFile: (scope: ExternalSkillScope, lock: ExternalSkillLock, path: string) => Uint8Array | undefined;
+  readonly snapshot: (scope: ExternalSkillScope) => readonly ExternalSkillSnapshot[];
 };
 
 // Profiles map upstream needs to existing Alya adapters. Names in package metadata never grant access.
@@ -37,7 +41,7 @@ export type ExternalSkillProfile = {
   readonly rawManifestSha256: string;
   readonly alias: string;
   readonly description: string;
-  /** A required adapter must be available for the index and provide verified results after loading. */
+  /** A required adapter must be available for the index and provide verified results during the turn. */
   readonly requiredTools: readonly RuntimeTool[] | ((input: { text: string; replyText?: string }) => readonly RuntimeTool[]);
   readonly optionalTools?: readonly RuntimeTool[];
   readonly references?: readonly string[];
@@ -70,17 +74,18 @@ export function listExternalSkills(
   const { source, profiles } = config;
   try {
     if (!profiles.length) return [];
-    const locks = source.snapshot(scope);
+    const snapshot = source.snapshot(scope);
     const candidates = profiles.flatMap(profile => {
       const { alias, id, canonicalId, rawManifestSha256, optionalTools = [], instructions } = profile;
       if (!safeAlias.test(alias) || alias.normalize('NFKC').toLowerCase() !== alias || [...alias].length > 64 ||
           !sha256Hex.test(rawManifestSha256)) return [];
       const description = skillIndexDescription(profile.description);
       if (!description) return [];
-      const matches = locks.filter(lock => lock.canonicalId === canonicalId && lock.rawManifestSha256 === rawManifestSha256 &&
+      const matches = snapshot.filter(({ lock }) => lock.canonicalId === canonicalId && lock.rawManifestSha256 === rawManifestSha256 &&
         lock.intentProfile === id && lock.verdict === 'clean' && (lock.alias === undefined || lock.alias === alias));
-      const [lock] = matches;
-      if (matches.length !== 1 || !lock || !source.isActive(scope, lock)) return [];
+      const [skill] = matches;
+      if (matches.length !== 1 || !skill?.isActive()) return [];
+      const { lock } = skill;
       const requiredTools = typeof profile.requiredTools === 'function' ? profile.requiredTools(input) : profile.requiredTools;
       const allowedTools = new Set([...requiredTools, ...optionalTools].filter(name =>
         runtimeTools.includes(name) &&
@@ -98,7 +103,7 @@ export function listExternalSkills(
       const category = lock.category && categoryName.test(lock.category) ? lock.category : 'external';
       const isActive = () => {
         try {
-          return source.isActive(scope, lock) && requiredTools.every(toolAvailable);
+          return skill.isActive() && requiredTools.every(toolAvailable);
         } catch {
           warnUnverifiedSkill();
           return false;
@@ -112,7 +117,7 @@ export function listExternalSkills(
           const path = filePath ?? 'SKILL.md';
           const file = files.get(path);
           try {
-            const bytes = source.readFile(scope, lock, path);
+            const bytes = skill.readFile(path);
             if (!bytes) return;
             if (!file || bytes.byteLength !== file.byteLength || createHash('sha256').update(bytes).digest('hex') !== file.sha256) {
               warnUnverifiedSkill();

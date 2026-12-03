@@ -43,12 +43,17 @@ function fixture({ skill = markdown, files = {}, policy = {}, lock: overrides = 
   };
   const reads = [];
   const source = {
-    snapshot: turnScope => active && hasScope(turnScope) ? [lock] : [],
-    isActive: (turnScope, pin) => active && hasScope(turnScope) && pin === lock,
-    readFile(turnScope, pin, path) {
-      assert.ok(source.isActive(turnScope, pin));
-      reads.push(path);
-      return bytes.get(path);
+    snapshot(turnScope) {
+      const isActive = () => active && hasScope(turnScope);
+      return isActive() ? [{
+        lock,
+        isActive,
+        readFile(path) {
+          assert.ok(isActive());
+          reads.push(path);
+          return bytes.get(path);
+        },
+      }] : [];
     },
   };
   return { config: { source, profiles: [profile] }, reads, bytes, revoke: () => { active = false; } };
@@ -92,38 +97,43 @@ function chat(t, externalSkills, steps, extras = {}) {
   };
 }
 
-test('the P2 reader opens readonly and rechecks the active lock, capability changes and revocation', async t => {
+test('the readonly reader takes one bundle snapshot and rechecks policy changes, removal and revocation', async t => {
   const { config, bytes } = fixture();
-  const [lock] = config.source.snapshot(scope);
+  const [{ lock }] = config.source.snapshot(scope);
   const profile = config.profiles[0];
   let active = { lock, files: bytes };
   let revoked = false;
+  const listActive = t.mock.fn(() => active ? [active] : []);
   const openStore = t.mock.fn(() => ({
-    listActive: () => active ? [active] : [],
-    readActive(id) {
+    listActive,
+    readActiveLock(id) {
       assert.equal(id, profile.canonicalId);
-      return active;
-    },
-    isRevoked(digest) {
-      assert.equal(digest, profile.rawManifestSha256);
-      return revoked;
+      if (!revoked) return active?.lock;
     },
     close: t.mock.fn(),
   }));
   const path = 'fixtures/skills-store.sqlite';
   const store = await openExternalSkills([profile], { path, openStore });
   assert.deepEqual(openStore.mock.calls[0].arguments, [resolve(path), { readonly: true }]);
-  assert.deepEqual(store.source.snapshot(scope), [lock]);
-  assert.equal(store.source.isActive(scope, lock), true);
-  assert.deepEqual(store.source.readFile(scope, lock, 'SKILL.md'), Buffer.from(markdown));
+  const [snapshot] = store.source.snapshot(scope);
+  assert.deepEqual(snapshot.lock, lock);
+  assert.equal(snapshot.isActive(), true);
+  assert.deepEqual(snapshot.readFile('SKILL.md'), Buffer.from(markdown));
+  assert.deepEqual(snapshot.readFile(ref), Buffer.from(reference));
+  assert.equal(listActive.mock.callCount(), 1);
 
   active = { ...active, lock: { ...lock, allowedCapabilities: ['skill_view'] } };
-  assert.equal(store.source.isActive(scope, lock), false);
-  assert.equal(store.source.readFile(scope, lock, 'SKILL.md'), undefined);
+  assert.equal(snapshot.isActive(), false);
+  assert.equal(snapshot.readFile('SKILL.md'), undefined);
+  active = undefined;
+  assert.equal(snapshot.isActive(), false);
+  assert.equal(snapshot.readFile('SKILL.md'), undefined);
+  assert.deepEqual(store.source.snapshot(scope), []);
+  assert.equal(listActive.mock.callCount(), 2);
   active = { lock, files: bytes };
   revoked = true;
-  assert.equal(store.source.isActive(scope, lock), false);
-  assert.equal(store.source.readFile(scope, lock, 'SKILL.md'), undefined);
+  assert.equal(snapshot.isActive(), false);
+  assert.equal(snapshot.readFile('SKILL.md'), undefined);
   store.close();
   assert.equal(openStore.mock.calls[0].result.close.mock.callCount(), 1);
 });
@@ -163,21 +173,20 @@ test('missing or corrupt readonly stores warn without exposing the SQLite error'
 
 test('corrupt active locks or hashes never expose a skill', async t => {
   const { config, bytes } = fixture();
-  const [lock] = config.source.snapshot(scope);
+  const [{ lock }] = config.source.snapshot(scope);
   const warn = t.mock.method(console, 'warn', () => {});
   const text = 'Dịch sang tiếng Việt đoạn này';
-  for (const failure of ['listActive', 'readActive', 'rootHash']) {
+  for (const failure of ['listActive', 'readActiveLock', 'rootHash']) {
     const active = { lock: failure === 'rootHash' ? { ...lock, skillSha256: '0'.repeat(64) } : lock, files: bytes };
     const store = await openExternalSkills(config.profiles, { openStore: () => ({
       listActive() {
         if (failure === 'listActive') throw new Error('private lock data');
         return [active];
       },
-      readActive() {
-        if (failure === 'readActive') throw new Error('private hash data');
-        return active;
+      readActiveLock() {
+        if (failure === 'readActiveLock') throw new Error('private hash data');
+        return active.lock;
       },
-      isRevoked: () => false,
       close() {},
     }) });
     assert.equal(createTurnSkills({ config: store, scope, text, toolAvailable: () => true }), undefined);
@@ -255,7 +264,7 @@ test('pins are limited to active snapshots, required tools and the current Disco
   const provider = { canFetch: false };
   const session = chat(t, {
     profiles: [...config.profiles, ...optional.config.profiles],
-    source: { ...config.source, snapshot: channel => [...config.source.snapshot(channel), ...optional.config.source.snapshot(channel)] },
+    source: { snapshot: channel => [...config.source.snapshot(channel), ...optional.config.source.snapshot(channel)] },
   }, [
     { tool_calls: [view('provider-off')] }, { content: 'Gửi tớ đoạn văn nhé.' },
     { tool_calls: [view('wrong-channel')] }, { content: 'Gửi tớ đoạn văn nhé.' },

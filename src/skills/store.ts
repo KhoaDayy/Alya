@@ -209,16 +209,26 @@ export function openSkillStore(path: string, options: { readonly?: boolean } = {
       }
     }
 
-    const readActive = db.transaction((id: string): VerifiedSkill | undefined => {
+    function activeRevision(id: string) {
       const current = headFor(id);
       if (!current || current.action === 'remove' || current.action === 'revoke') return;
       const revision = getCheckedRevision(id, current.key);
       if (isRevoked(revision.lock.rawManifestSha256)) return;
-      return verifyGeneration(revision);
+      return revision;
+    }
+
+    const readActive = db.transaction((id: string): VerifiedSkill | undefined => {
+      const revision = activeRevision(id);
+      if (revision) return verifyGeneration(revision);
+    });
+    const readActiveLock = db.transaction((id: string): SkillGenerationLock | undefined => {
+      const lock = activeRevision(id)?.lock;
+      if (lock?.verdict === 'clean' && lock.scannerVersion === currentScanner) return lock;
     });
 
     const reader = {
       readActive: (id: string) => readActive.deferred(id),
+      readActiveLock: (id: string) => readActiveLock.deferred(id),
       listActive: (): VerifiedSkill[] => db.transaction(() => getHeads.all().flatMap(({ id }) => readActive(id) ?? [])).deferred(),
       isRevoked: (digest: string) => db.transaction(() => isRevoked(digestSchema.parse(digest))).deferred(),
       close: () => db.close(),
