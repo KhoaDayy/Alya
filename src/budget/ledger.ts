@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3';
 import type { CompletionUsage } from 'openai/resources/completions';
 import { createUsageRepository } from '../db/usage-ledger.js';
 import { deepInfraChatRoute, monthlyLimitPicos, priceChatUsage, rateForRoute, reserveAtRate } from './pricing.js';
-import { toolRate } from './tool-pricing.js';
+import { toolReservationPicos } from './tool-pricing.js';
 import type { ToolKind } from './tool-pricing.js';
 
 const monthFormat = new Intl.DateTimeFormat('sv-SE', {
@@ -32,16 +32,17 @@ export function createUsageLedger(db: Database.Database, now = () => new Date())
     const rate = rateForRoute(route);
     return rate ? reserveCost(now(), guildId, userId, route, reserveAtRate(rate)) : { status: 'unpriced' as const };
   });
-  const reserveTool = repository.immediate((guildId: string, userId: string, kind: ToolKind, model: string) => {
-    const cost = toolRate(kind, model);
+  const reserveTool = repository.immediate((guildId: string, userId: string, kind: ToolKind, model: string, fallbackPicos?: number) => {
+    const cost = toolReservationPicos(kind, model, fallbackPicos);
     if (cost === undefined) return { status: 'unpriced' as const };
     const timestamp = now();
     const day = dayFormat.format(timestamp);
     const bucket = kind === 'image' ? 'image' : 'web';
     if (repository.toolUses(day, userId, bucket) >= (bucket === 'image' ? 5 : 20)) return { status: 'limit' as const };
     const held = reserveCost(timestamp, guildId, userId, `${kind}:${model}`, cost);
-    if (held.status === 'reserved') repository.useTool(day, userId, bucket);
-    return held;
+    if (held.status !== 'reserved') return held;
+    repository.useTool(day, userId, bucket);
+    return { ...held, cost };
   });
 
   return {

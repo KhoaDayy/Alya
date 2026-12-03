@@ -37,19 +37,24 @@ async function readJson(response: Response, max: number): Promise<unknown> {
   }
 }
 
-export function createRouterToolRequest(config: { baseURL: string; apiKey: string }, ledger: UsageLedger, send: typeof fetch) {
+export function createRouterToolRequest(config: {
+  baseURL: string;
+  apiKey: string;
+  searchPricePicos?: number;
+  fetchPricePicos?: number;
+}, ledger: UsageLedger, send: typeof fetch) {
   const base = new URL(config.baseURL.replace(/\/+$/, '') + '/');
+  const fallbackPrices = { search: config.searchPricePicos, fetch: config.fetchPricePicos };
   return async function request<T>(kind: ToolKind, model: string | undefined, scope: ToolScope, args: object, parse: (data: unknown) => {
     value?: T; cost?: number; issues?: readonly ToolFailure[];
   }): Promise<ToolResult<T>> {
-    const maximum = model ? toolRate(kind, model) : undefined;
-    if (!model || maximum === undefined) return { status: 'unavailable' };
+    if (!model || kind === 'image' && toolRate(kind, model) === undefined) return { status: 'unavailable' };
     const unavailable = (failure: ToolFailure): ToolResult<T> =>
       kind === 'image' ? { status: 'unavailable' } : { status: 'unavailable', failure };
     return withAiSlot(async () => {
       const parentSignal = kind === 'image' ? undefined : scope.signal;
       if (parentSignal?.aborted || !scope.isAllowed()) return { status: 'cancelled' };
-      const held = ledger.reserveTool(scope.guildId, scope.userId, kind, model);
+      const held = ledger.reserveTool(scope.guildId, scope.userId, kind, model, kind === 'image' ? undefined : fallbackPrices[kind]);
       if (held.status !== 'reserved') return { status: held.status === 'limit' ? 'limit' : 'unavailable' };
       const timeout = AbortSignal.timeout(kind === 'image' ? 60_000 : 15_000);
       try {
@@ -62,13 +67,15 @@ export function createRouterToolRequest(config: { baseURL: string; apiKey: strin
           signal: parentSignal ? AbortSignal.any([timeout, parentSignal]) : timeout,
         });
         if (!result.ok) {
-          if (failedBeforeWork.has(result.status)) ledger.settleTool(held.id, 0);
+          // A combo may have run other providers before returning this status.
+          if (failedBeforeWork.has(result.status) && toolRate(kind, model) !== undefined) ledger.settleTool(held.id, 0);
           await result.body?.cancel().catch(() => {});
           return unavailable(researchHttpFailure(result.status));
         }
         const data = await readJson(result, kind === 'image' ? 9 * 1024 * 1024 : webLimit);
         const checked = parse(data);
-        if (checked.cost === undefined || ledger.settleTool(held.id, checked.cost) !== 'settled') {
+        const cost = checked.cost ?? (kind !== 'image' && checked.value !== undefined ? held.cost : undefined);
+        if (cost === undefined || ledger.settleTool(held.id, cost) !== 'settled') {
           return unavailable(missingResearchData);
         }
         if (parentSignal?.aborted || !scope.isAllowed()) return { status: 'cancelled' };

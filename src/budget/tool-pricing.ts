@@ -1,9 +1,8 @@
 import { picosPerUsd } from './pricing.js';
 
-export const searchModels = ['brave', 'exa'] as const;
-export const fetchModel = 'exa';
 export const imageModel = 'gemini/gemini-2.5-flash-image';
-export type ToolKind = 'search' | 'fetch' | 'image';
+export type WebToolKind = 'search' | 'fetch';
+export type ToolKind = WebToolKind | 'image';
 
 const unit = (usd: number) => Math.round(usd * picosPerUsd);
 // Gemini 2.5 Flash Image has a 64K input and 32K output bound. Worst case reserves every
@@ -21,6 +20,13 @@ export const toolRates = {
 export function toolRate(kind: ToolKind, model: string) {
   const rates: Readonly<Record<string, number>> = toolRates[kind];
   return Object.hasOwn(rates, model) ? rates[model] : undefined;
+}
+
+export function toolReservationPicos(kind: ToolKind, model: string, fallbackPicos?: number) {
+  const rate = toolRate(kind, model);
+  if (rate !== undefined || kind === 'image') return rate;
+  if (fallbackPicos === undefined) return Math.max(...Object.values(toolRates[kind]));
+  if (Number.isSafeInteger(fallbackPicos) && fallbackPicos > 0) return fallbackPicos;
 }
 
 export function estimateImagePicos(images: number) {

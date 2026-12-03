@@ -2,6 +2,7 @@ import { isIP } from 'node:net';
 import { z } from 'zod';
 import { picosPerUsd } from '../../budget/pricing.js';
 import { toolRate } from '../../budget/tool-pricing.js';
+import type { WebToolKind } from '../../budget/tool-pricing.js';
 import type { RouterToolRequest, ToolScope } from './tool-request.js';
 import { missingResearchData } from '../research-http.js';
 
@@ -19,8 +20,8 @@ const page = z.object({
 });
 const costUsage = z.object({
   queries_used: z.number().int().min(0).max(1).optional(),
-  search_cost_usd: z.number().min(0).optional(),
-  fetch_cost_usd: z.number().min(0).optional(),
+  search_cost_usd: z.number().min(0).nullish(),
+  fetch_cost_usd: z.number().min(0).nullish(),
 });
 
 export function publicWebUrl(input: string): string | undefined {
@@ -35,16 +36,19 @@ export function publicWebUrl(input: string): string | undefined {
   return url.href;
 }
 
-function webCost(data: unknown, kind: 'search' | 'fetch', model: string | undefined): number | undefined {
+function webCost(data: unknown, kind: WebToolKind, model: string | undefined): number | undefined {
   const parsed = webResponse.safeParse(data);
-  if (!parsed.success || !model) return;
+  if (!parsed.success) return;
   const { provider, usage } = parsed.data;
-  if (provider !== (model === 'brave' ? 'brave-search' : model)) return -1;
-  if (usage === undefined) return toolRate(kind, model);
+  const providerModel = provider === 'brave-search' ? 'brave' : provider;
+  const rate = toolRate(kind, providerModel);
+  if (rate === undefined || providerModel !== model || usage == null) return rate;
+
+  // Preserve reported-cost accounting for the direct Brave and Exa routes.
   const details = costUsage.safeParse(usage);
   if (!details.success) return -1;
   const usd = kind === 'search' ? details.data.search_cost_usd : details.data.fetch_cost_usd;
-  return usd === undefined ? toolRate(kind, model) : Math.round(usd * picosPerUsd);
+  return usd == null ? rate : Math.round(usd * picosPerUsd);
 }
 
 export function createRouterWebEndpoints(config: { searchModel?: string; fetchModel?: string }, request: RouterToolRequest) {

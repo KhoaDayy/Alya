@@ -7,7 +7,13 @@ export type { GeneratedImage } from './images.js';
 export { publicWebUrl } from './web.js';
 export type { WebSource } from './web.js';
 
-type ToolConfig = { searchModel?: string; fetchModel?: string; imageModel?: string };
+type ToolConfig = {
+  searchModel?: string;
+  fetchModel?: string;
+  imageModel?: string;
+  searchPricePicos?: number;
+  fetchPricePicos?: number;
+};
 
 export function createRouterTools(config: ToolConfig & { baseURL: string; apiKey: string }, ledger: UsageLedger, send = fetch) {
   const request = createRouterToolRequest(config, ledger, send);

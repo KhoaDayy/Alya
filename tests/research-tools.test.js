@@ -4,6 +4,7 @@ import { MessageFlags } from 'discord.js';
 import { createUsageLedger } from '../dist/budget/ledger.js';
 import { picosPerUsd } from '../dist/budget/pricing.js';
 import { imageModel } from '../dist/budget/tool-pricing.js';
+import { readToolConfig } from '../dist/config.js';
 import { openDatabase } from '../dist/db/database.js';
 import { createToolRegistry } from '../dist/tools/registry.js';
 import { defineHistoryTool } from '../dist/tools/search-history.js';
@@ -51,6 +52,64 @@ test('web tools use provider IDs, restrict extract to user/search URLs, and atta
   assert.doesNotMatch(cited, /S999|https:\/\/unverified/);
   assert.equal(ledger.summary().spent, 0.007 * picosPerUsd);
   assert.equal(ledger.summary().reserved, 0);
+});
+
+for (const { kind, response, override, reserved, spent } of [
+  { kind: 'search', response: { provider: 'brave-search', usage: { queries_used: 1, search_cost_usd: 0.001 } },
+    reserved: 0.007, spent: 0.005 },
+  { kind: 'search', response: { provider: 'exa' }, reserved: 0.007, spent: 0.007 },
+  { kind: 'search', response: { provider: 'tavily', usage: { search_cost_usd: 0 } }, reserved: 0.007, spent: 0.007 },
+  { kind: 'search', response: { usage: { search_cost_usd: 0 } }, reserved: 0.007, spent: 0.007 },
+  { kind: 'search', response: { provider: 'search-combo' }, override: '0.02', reserved: 0.02, spent: 0.02 },
+  { kind: 'fetch', response: { provider: 'exa', usage: { fetch_cost_usd: null } },
+    override: '0.003', reserved: 0.003, spent: 0.001 },
+  { kind: 'fetch', response: { provider: 'jina-reader', usage: { fetch_cost_usd: 0 } },
+    reserved: 0.001, spent: 0.001 },
+  { kind: 'fetch', response: {}, override: '0.003', reserved: 0.003, spent: 0.003 },
+]) {
+  test(`${kind} combo reserves ${reserved} and settles ${spent} for provider ${response.provider ?? 'missing'}`, async t => {
+    const db = openDatabase(':memory:');
+    t.after(() => db.close());
+    const ledger = createUsageLedger(db);
+    const model = `${kind}-combo`;
+    const envPrefix = `AI_WEB_${kind.toUpperCase()}`;
+    const toolConfig = readToolConfig({ [`${envPrefix}_MODEL`]: model, [`${envPrefix}_PRICE_USD`]: override });
+    const isSearch = kind === 'search';
+    const publicUrl = 'https://example.org/';
+    const payload = isSearch ? { results: [{ url: publicUrl }] } : { url: publicUrl, content: { text: 'Page' } };
+    const api = createRouterTools({ ...config, ...toolConfig }, ledger, async (url, options) => {
+      assert.equal(url.pathname, isSearch ? '/v1/search' : '/v1/web/fetch');
+      assert.equal(JSON.parse(options.body).model, model);
+      assert.equal(ledger.summary().reserved, reserved * picosPerUsd);
+      assert.equal(ledger.summary().spent, 0);
+      return Response.json({ ...payload, ...response });
+    });
+    const result = isSearch ? await api.search('news', scope) : await api.fetch(publicUrl, scope);
+    assert.equal(result.status, 'ok');
+    assert.equal(ledger.summary().spent, spent * picosPerUsd);
+    assert.equal(ledger.summary().reserved, 0);
+    assert.equal(ledger.summary().unpriced, 0);
+  });
+}
+
+test('a failed combo retains its reservation and an underfunded combo fails closed', async t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  const ledger = createUsageLedger(db);
+  const failed = createRouterTools({ ...config, searchModel: 'search-combo' }, ledger,
+    async () => new Response(null, { status: 429 }));
+  assert.equal((await failed.search('news', scope)).status, 'unavailable');
+  assert.equal(ledger.summary().spent, 0);
+  assert.equal(ledger.summary().reserved, 0.007 * picosPerUsd);
+
+  const toolConfig = readToolConfig({ AI_WEB_SEARCH_MODEL: 'search-combo', AI_WEB_SEARCH_PRICE_USD: '0.004' });
+  const underfunded = createRouterTools({ ...config, ...toolConfig }, ledger,
+    async () => Response.json({ provider: 'brave-search', results: [] }));
+  assert.equal((await underfunded.search('news', scope)).status, 'unavailable');
+  assert.equal(ledger.summary().spent, 0);
+  assert.equal(ledger.summary().reserved, 0.011 * picosPerUsd);
+  assert.equal(ledger.summary().unpriced, 1);
+  assert.equal(ledger.reserveTool('guild', 'author', 'search', 'search-combo').status, 'unpriced');
 });
 
 test('daily tool quota is shared across guilds and rolls over at midnight in Vietnam', t => {

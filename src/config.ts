@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { deepInfraChatRoute, geminiVisionRoute } from './budget/pricing.js';
-import { fetchModel, imageModel, searchModels } from './budget/tool-pricing.js';
+import { deepInfraChatRoute, geminiVisionRoute, picosPerUsd } from './budget/pricing.js';
+import { imageModel } from './budget/tool-pricing.js';
 import { discordActionNames } from './tools/contracts.js';
 import type { DiscordAction } from './tools/contracts.js';
 
@@ -51,10 +51,20 @@ const jevSchema = z.object({
   }).default('https://api.typesafe.ai/v1'),
 });
 
+const webModel = z.union([z.literal(''), z.string().regex(/^[a-z0-9][a-z0-9._:-]*(?:\/[a-z0-9][a-z0-9._:-]*)*$/i)]).default('');
+const webPrice = z.union([
+  z.literal('').transform(() => undefined),
+  z.string().regex(/^(?:\d+(?:\.\d+)?|\.\d+)$/)
+    .transform(value => Math.round(Number(value) * picosPerUsd))
+    .pipe(z.number().int().positive()),
+]).optional();
+
 const toolSchema = z.object({
-  AI_WEB_SEARCH_MODEL: z.enum(['', ...searchModels]).default(''),
-  AI_WEB_FETCH_MODEL: z.enum(['', fetchModel]).default(''),
+  AI_WEB_SEARCH_MODEL: webModel,
+  AI_WEB_FETCH_MODEL: webModel,
   AI_IMAGE_MODEL: z.enum(['', imageModel]).default(''),
+  AI_WEB_SEARCH_PRICE_USD: webPrice,
+  AI_WEB_FETCH_PRICE_USD: webPrice,
 });
 
 export class ConfigurationError extends Error {}
@@ -111,5 +121,7 @@ export function readToolConfig(env = process.env) {
     searchModel: config.AI_WEB_SEARCH_MODEL || undefined,
     fetchModel: config.AI_WEB_FETCH_MODEL || undefined,
     imageModel: config.AI_IMAGE_MODEL || undefined,
+    searchPricePicos: config.AI_WEB_SEARCH_PRICE_USD,
+    fetchPricePicos: config.AI_WEB_FETCH_PRICE_USD,
   };
 }
