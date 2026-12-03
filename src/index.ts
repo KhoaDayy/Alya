@@ -97,11 +97,12 @@ async function main(): Promise<void> {
     })();
     const actionRules = ai ? config.actionRules : [];
     const actionStore = createDiscordActionStore(db);
+    const channelAllowed = (guildId: string, channelId: string) => channels.has(guildId, channelId);
     const actionPolicy = createDiscordActionPolicy({ reader: createDiscordActionReader(client), actionRules,
-      allowedGuildIds: config.allowedGuildIds, isChannelAllowed: (guildId, channelId) => channels.has(guildId, channelId) });
+      allowedGuildIds: config.allowedGuildIds, isChannelAllowed: channelAllowed });
     const actionExecutor = createDiscordActionExecutor({ store: actionStore, policy: actionPolicy,
       transport: createDiscordActionTransport(config.token), routeFor: pinActionRoute });
-    const actionInteractions = createDiscordActionInteractions({ store: actionStore, policy: actionPolicy, executor: actionExecutor,
+    const actionInteractions = createDiscordActionInteractions({ store: actionStore, policy: actionPolicy, executor: actionExecutor, channelAllowed,
       ai: ai && router ? { router: ai, model: router.chatModel } : undefined, ledger, trace });
     stopActionInteractions = actionInteractions.close;
     client.once(Events.ClientReady, actionInteractions.startRecovery);

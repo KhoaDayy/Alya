@@ -63,10 +63,11 @@ function outcomeText(result: Outcome, action: DiscordMessageAction): string {
   }
 }
 
-export function createDiscordActionInteractions({ executor, store, policy, ledger, ai, trace, now = Date.now }: {
+export function createDiscordActionInteractions({ executor, store, policy, channelAllowed, ledger, ai, trace, now = Date.now }: {
   executor: Executor;
   store: DiscordActionStore;
   policy: DiscordActionPolicy;
+  channelAllowed: (guildId: string, channelId: string) => boolean;
   ledger: UsageLedger;
   ai?: { router: OpenAI; model: string };
   trace?: ToolTrace;
@@ -90,14 +91,14 @@ export function createDiscordActionInteractions({ executor, store, policy, ledge
     expirations.delete(id);
   }
 
-  function expireCard(interaction: MessageContextMenuCommandInteraction, id: string): void {
-    clearExpiration(id);
-    const row = store.get(id);
-    if (!row || (row.status !== 'pending' && row.status !== 'expired')) return;
-    if (store.finish(id, 'pending', 'expired') === 'expired') {
-      void track(interaction.editReply(response(expired)).then(() => {}).catch(error => {
-        console.warn('Không thể đóng thẻ ghim đã hết hạn:', errorSummary(error));
-      }));
+  async function expireCard(interaction: MessageContextMenuCommandInteraction, id: string): Promise<void> {
+    expirations.delete(id);
+    try {
+      const row = store.get(id);
+      if ((row?.status === 'pending' || row?.status === 'expired') &&
+        store.finish(id, 'pending', 'expired') === 'expired') await interaction.editReply(response(expired));
+    } catch (error) {
+      console.warn('Không thể đóng thẻ ghim đã hết hạn:', errorSummary(error));
     }
   }
 
@@ -112,8 +113,8 @@ export function createDiscordActionInteractions({ executor, store, policy, ledge
 
     const timeoutMs = 35_000;
     const signal = AbortSignal.any([stopped.signal, AbortSignal.timeout(timeoutMs)]);
-    const isActive = () => !signal.aborted && interaction.ephemeral === true;
     const scope = { guildId: context.guildId, channelId: context.channelId };
+    const isActive = () => !signal.aborted && interaction.ephemeral === true && channelAllowed(scope.guildId, scope.channelId);
     const attempt: { proposal?: Preview } = {};
     let published = false;
     try {
@@ -131,8 +132,7 @@ export function createDiscordActionInteractions({ executor, store, policy, ledge
       const toolTrace = { turnId, callId: `${turnId}:1` };
       const propose = async (action: DiscordMessageAction, execution: ToolExecutionContext) => {
         const card = await interaction.fetchReply();
-        if (!card.flags.has(MessageFlags.Ephemeral) || card.channelId !== context.channelId ||
-          card.interactionMetadata?.id !== context.sourceId) return toolError('denied');
+        if (!card.flags.has(MessageFlags.Ephemeral) || card.channelId !== context.channelId) return toolError('denied');
         const proposal = await executor.propose(context, action, card.id, execution, toolTrace);
         attempt.proposal = proposal;
         switch (proposal.status) {
@@ -188,6 +188,10 @@ export function createDiscordActionInteractions({ executor, store, policy, ledge
       }
 
       const { beforePinned, expiresAt, id } = proposal;
+      if (expiresAt <= now()) {
+        await interaction.editReply(response(expired));
+        return;
+      }
       const pinning = action === pinMessageAction;
       const link = `https://discord.com/channels/${context.guildId}/${context.channelId}/${context.messageId}`;
       await interaction.editReply({
@@ -206,12 +210,9 @@ export function createDiscordActionInteractions({ executor, store, policy, ledge
       });
       published = true;
       if (!stopped.signal.aborted) {
-        const timer = setTimeout(() => expireCard(interaction, id), Math.max(0, expiresAt - now()));
+        const timer = setTimeout(() => { void track(expireCard(interaction, id)); }, Math.max(0, expiresAt - now()));
         expirations.set(id, timer.unref());
       }
-    } catch (error) {
-      console.warn('Không thể chuẩn bị đề xuất ghim:', errorSummary(error));
-      await interaction.editReply(response('Alya chưa tạo được đề xuất ghim hoặc bỏ ghim.'));
     } finally {
       if (!published && attempt.proposal?.status === 'pending') store.finish(attempt.proposal.id, 'pending', 'cancelled');
     }
@@ -248,7 +249,10 @@ export function createDiscordActionInteractions({ executor, store, policy, ledge
     handle(interaction: Interaction): Promise<void> | undefined {
       if (stopped.signal.aborted) return;
       if (interaction.isMessageContextMenuCommand() && interaction.commandName === pinPilotCommand.name) {
-        return track(preview(interaction));
+        return track(preview(interaction).catch(async error => {
+          console.warn('Không thể chuẩn bị đề xuất ghim:', errorSummary(error));
+          if (interaction.ephemeral === true) await interaction.editReply(response('Alya chưa tạo được đề xuất ghim hoặc bỏ ghim.'));
+        }));
       }
       if (interaction.isButton() && interaction.customId.startsWith(buttonPrefix)) return track(press(interaction));
     },

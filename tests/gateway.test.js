@@ -6,9 +6,10 @@ import { createUsageLedger } from '../dist/budget/ledger.js';
 import { createChannelWhitelist } from '../dist/db/channel-whitelist.js';
 import { openDatabase } from '../dist/db/database.js';
 import { createToolTrace } from '../dist/db/tool-trace.js';
+import { pinPilotCommand } from '../dist/discord/action-interactions.js';
 import { registerGateway } from '../dist/discord/gateway.js';
 
-function wireGateway(t) {
+function wireGateway(t, actionRules, actionInteractions) {
   const db = openDatabase(':memory:');
   t.after(() => db.close());
   const channels = createChannelWhitelist(db);
@@ -18,7 +19,7 @@ function wireGateway(t) {
     on: (event, handler) => handlers.set(event, handler),
     once: (event, handler) => handlers.set(event, handler),
   };
-  registerGateway(client, new Set(['server-test']), channels, createUsageLedger(db), undefined, trace);
+  registerGateway(client, new Set(['server-test']), channels, createUsageLedger(db), undefined, trace, actionRules, actionInteractions);
   return { channels, handlers, trace };
 }
 
@@ -79,6 +80,19 @@ test('startup and joins register commands in allowed guilds and leave other guil
   await handlers.get(Events.GuildCreate)(guild('joined-outside'));
   assert.deepEqual(registered, [['server-test', 'alya'], ['server-test', 'memory']]);
   assert.deepEqual(left, ['outside-at-start', 'joined-outside']);
+});
+
+test('the pin context menu is registered only for a configured pilot guild with a model', async t => {
+  t.mock.method(console, 'info', () => {});
+  for (const [guildId, enabled, expected] of [
+    ['server-test', true, true], ['server-test', false, false], ['different-guild', true, false],
+  ]) {
+    const { handlers } = wireGateway(t, [{ guildId, channelId: 'test-channel', action: 'discord_pin_message' }], { enabled });
+    const registered = [];
+    const guild = { id: 'server-test', available: true, commands: { create: async command => { registered.push(command); } } };
+    await handlers.get(Events.ClientReady)({ user: { id: 'bot' }, guilds: { cache: new Collection([[guild.id, guild]]) } });
+    assert.equal(registered.includes(pinPilotCommand), expected);
+  }
 });
 
 test('only managers in an allowed guild can change the whitelist', async (t) => {

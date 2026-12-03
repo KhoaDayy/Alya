@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  ApplicationCommandType, ChannelType, Client, Events, InteractionType, Message, MessageFlags, MessageType,
+  ApplicationCommandType, ButtonInteraction, ChannelType, Client, ComponentType, Events, InteractionType, Message,
+  MessageContextMenuCommandInteraction, MessageFlags, MessageType,
   PermissionFlagsBits, Routes, UserContextMenuCommandInteraction,
 } from 'discord.js';
 import { createUsageLedger } from '../dist/budget/ledger.js';
@@ -9,10 +10,14 @@ import { deepInfraChatRoute, jevModel } from '../dist/budget/pricing.js';
 import { createChannelWhitelist } from '../dist/db/channel-whitelist.js';
 import { openDatabase } from '../dist/db/database.js';
 import { createChannelIncidents } from '../dist/db/channel-incidents.js';
+import { createDiscordActionStore } from '../dist/db/discord-actions.js';
 import { createToolTrace } from '../dist/db/tool-trace.js';
+import { createDiscordActionExecutor, createDiscordActionTransport } from '../dist/discord/action-executor.js';
+import { createDiscordActionInteractions, pinActionRoute, pinPilotCommand } from '../dist/discord/action-interactions.js';
 import { createDiscordActionPolicy, createDiscordActionReader } from '../dist/discord/action-policy.js';
 import { createChatResponder } from '../dist/discord/chat-response.js';
 import { registerChat } from '../dist/discord/chat.js';
+import { registerGateway } from '../dist/discord/gateway.js';
 import { memberInfoCommand } from '../dist/discord/member-info-interaction.js';
 import { createHeartbeatManager } from '../dist/heartbeat/manage.js';
 import { createHeartbeatReports } from '../dist/heartbeat/report.js';
@@ -22,6 +27,9 @@ import { createMemoryService } from '../dist/memory/memory.js';
 import { createRouterClient } from '../dist/providers/9router/client.js';
 import { createRouterTools } from '../dist/providers/9router/tools.js';
 import { createJev } from '../dist/providers/jev.js';
+import { definePinMessageTool, pinMessageAction as pin } from '../dist/tools/discord/pin-message.js';
+import { defineUnpinMessageTool, unpinMessageAction as unpin } from '../dist/tools/discord/unpin-message.js';
+import { createToolRegistry } from '../dist/tools/registry.js';
 
 const router = { baseURL: 'https://router.invalid/v1', apiKey: 'ROUTER_SECRET',
   chatModel: deepInfraChatRoute, visionEnabled: false };
@@ -61,6 +69,277 @@ const completion = message => Response.json({
 const results = request => request.messages.filter(({ role }) => role === 'tool');
 const parsedResult = ({ content }) => JSON.parse(content);
 const traceCodes = trace => trace.recent(scope).reverse().map(row => [row.tool, row.resultCode, row.attempts, row.truncated]);
+
+function pinFixture(t, actions = [pin, unpin]) {
+  const { db, ledger, trace } = setup(t);
+  const channels = createChannelWhitelist(db);
+  let serial = 190000000000000000n;
+  const id = () => String(++serial);
+  const [guildId, channelId, requester, botId, messageId, moderator, otherGuild, otherChannel, pinRole] = Array.from({ length: 9 }, id);
+  const allowedGuildIds = new Set([guildId, otherGuild]);
+  const actionRules = actions.map(action => ({ guildId, channelId, action }));
+  channels.add(guildId, channelId);
+  const client = new Client({ intents: [] });
+  const user = id => ({ id, username: 'test', bot: id === botId, system: false });
+  const modelRequests = [];
+  const writes = [];
+  const reads = [];
+  const state = { pinned: false, messagePresent: true, blocked: new Set(), status: 204, now: time,
+    calls: request => [call('proposal', JSON.parse(request.messages.at(-1).content).pinned ? unpin : pin)] };
+  const now = () => state.now;
+  const store = createDiscordActionStore(db, now);
+  const channelAllowed = (guild, channel) => channels.has(guild, channel);
+  const { ViewChannel, ReadMessageHistory, PinMessages, UseApplicationCommands, ManageMessages } = PermissionFlagsBits;
+  const policy = createDiscordActionPolicy({ allowedGuildIds, actionRules,
+    isChannelAllowed: channelAllowed,
+    reader: {
+      botId: () => botId,
+      guild: async id => ({ id, roles: [
+        { id, permissions: String(ViewChannel | ReadMessageHistory | UseApplicationCommands | ManageMessages) },
+        { id: pinRole, permissions: String(PinMessages) },
+      ] }),
+      channel: async id => ({ id, type: ChannelType.GuildText, guild_id: guildId, permission_overwrites: [] }),
+      member: async (_guild, id) => ({ user: user(id), roles: state.blocked.has(id) ? [] : [pinRole] }),
+      async message(channel, message) {
+        reads.push([channel, message]);
+        if (!state.messagePresent) throw new Error('Message gone');
+        return { id: message, channel_id: channel, type: MessageType.Default, pinned: state.pinned };
+      },
+      async isThreadMember() { assert.fail('Not a thread'); },
+    },
+  });
+  const transport = createDiscordActionTransport('fake-token', async (url, { method }) => {
+    writes.push([method, new URL(url).pathname]);
+    if (state.status === 204) state.pinned = method === 'PUT';
+    return new Response(null, { status: state.status });
+  });
+  const executor = createDiscordActionExecutor({ store, policy, transport, routeFor: pinActionRoute, now });
+  const ai = { router: { chat: { completions: { async create(request) {
+    modelRequests.push(request);
+    return { model: deepInfraChatRoute, usage: { prompt_tokens: 500, completion_tokens: 20 },
+      choices: [{ message: { content: 'Đã duyệt. @everyone', tool_calls: state.calls(request) } }] };
+  } } } }, model: deepInfraChatRoute };
+  const interactions = createDiscordActionInteractions({ executor, store, policy, channelAllowed, ledger, ai, trace, now });
+  t.after(interactions.close);
+  const handlers = new Map();
+  const gateway = { on: (event, handle) => handlers.set(event, handle), once: (event, handle) => handlers.set(event, handle) };
+  registerGateway(gateway, allowedGuildIds, channels, ledger, undefined, trace, actionRules, interactions);
+  const dispatch = input => handlers.get(Events.InteractionCreate)(input);
+
+  function card() {
+    const sourceId = id();
+    const cardId = id();
+    const source = { id: sourceId, guild_id: guildId, application_id: botId, channel: { id: channelId },
+      member: { user: user(requester), roles: [pinRole] }, app_permissions: '0', entitlements: [],
+      authorizing_integration_owners: { 0: guildId } };
+    const metadata = { id: sourceId, type: InteractionType.ApplicationCommand,
+      user: user(requester), authorizing_integration_owners: { 0: guildId } };
+    const message = { id: cardId, channel_id: channelId, author: user(botId), flags: MessageFlags.Ephemeral,
+      interaction_metadata: metadata };
+    const command = new MessageContextMenuCommandInteraction(client, { ...source, type: InteractionType.ApplicationCommand,
+      data: { type: ApplicationCommandType.Message, name: pinPilotCommand.name, target_id: messageId,
+        resolved: { messages: { [messageId]: { id: messageId, channel_id: channelId, content: 'PRIVATE TARGET CONTENT' } } } },
+    });
+    const edits = [];
+    const acks = [];
+    const unavailableReplies = [];
+    command.deferReply = async ({ flags }) => {
+      acks.push(flags);
+      command.deferred = true;
+      command.ephemeral = flags === MessageFlags.Ephemeral;
+    };
+    command.fetchReply = async () => new Message(client, message);
+    command.editReply = async data => { edits.push(data); };
+
+    function button(index = 0, overrides = {}, changes = {}) {
+      const original = edits.find(edit => edit.components.length)?.components[0].components[index].custom_id;
+      const click = new ButtonInteraction(client, { ...source, id: id(), type: InteractionType.MessageComponent,
+        data: { component_type: ComponentType.Button, custom_id: original }, message: { ...message, ...changes }, ...overrides,
+      });
+      click.deferUpdate = async () => { acks.push('update'); };
+      click.editReply = command.editReply;
+      click.reply = click.followUp = async data => { unavailableReplies.push(data); };
+      return click;
+    }
+    return { command, button, open: () => dispatch(command), edits, acks, unavailableReplies, cardId, sourceId, metadata };
+  }
+  const actionsInDb = () => db.prepare('SELECT id, action, status, card_message_id, source_id, turn_id, call_id FROM discord_pending_actions ORDER BY rowid').all();
+  return { dispatch, card, state, channels, modelRequests, writes, reads, guildId, channelId, requester, botId, messageId,
+    moderator, otherGuild, otherChannel, id, user, actionsInDb, trace };
+}
+
+test('the message menu previews the exact target and a confirmed unpin reverses a pin', async t => {
+  const f = pinFixture(t);
+  const card = f.card();
+  await card.open();
+  assert.deepEqual(card.acks, [MessageFlags.Ephemeral]);
+  assert.deepEqual(f.writes, []);
+  assert.deepEqual(f.modelRequests[0].tools.map(tool => tool.function.name), [pin, unpin]);
+  assert.doesNotMatch(JSON.stringify(f.modelRequests[0]), /PRIVATE TARGET CONTENT|19000000000000000/);
+  const preview = card.edits[0];
+  assert.match(preview.content, /Chưa ghim → Đã ghim/);
+  assert.match(preview.content, new RegExp(`/channels/${f.guildId}/${f.channelId}/${f.messageId}`));
+  assert.doesNotMatch(preview.content, /Đã duyệt|@everyone/);
+  assert.deepEqual(preview.allowedMentions, { parse: [] });
+  const [confirm, cancel] = preview.components[0].components;
+  const [pending] = f.actionsInDb();
+  assert.equal(pending.status, 'pending');
+  assert.equal(pending.card_message_id, card.cardId);
+  assert.equal(pending.source_id, card.sourceId);
+  assert.ok(confirm.custom_id.endsWith(pending.id) && cancel.custom_id.endsWith(pending.id));
+  assert.ok(!confirm.custom_id.includes(f.messageId));
+  assert.ok(f.trace.recent(f).some(row => row.turnId === pending.turn_id && row.callId === pending.call_id));
+
+  await Promise.all([f.dispatch(card.button()), f.dispatch(card.button())]);
+  assert.equal(f.modelRequests.length, 1);
+  const route = `/api/v10/channels/${f.channelId}/messages/pins/${f.messageId}`;
+  assert.deepEqual(f.writes, [['PUT', route]]);
+  assert.equal(f.state.pinned, true);
+  assert.deepEqual(card.edits.at(-1).components, []);
+  const undo = f.card();
+  await undo.open();
+  assert.match(undo.edits[0].content, /Đã ghim → Chưa ghim/);
+  await f.dispatch(undo.button());
+  assert.deepEqual(f.writes, [['PUT', route], ['DELETE', route]]);
+  assert.equal(f.state.pinned, false);
+  assert.equal(f.modelRequests.length, 2);
+  assert.ok(f.reads.every(([channel, message]) => channel === f.channelId && message === f.messageId));
+});
+
+test('copied controls and mismatched requester, guild, channel or source cannot consume the real card', async t => {
+  const f = pinFixture(t);
+  const card = f.card();
+  await card.open();
+  const sameRoleModerator = { member: { user: f.user(f.moderator), roles: card.command.member.roles } };
+  for (const button of [
+    card.button(0, sameRoleModerator), card.button(1, sameRoleModerator),
+    card.button(0, {}, { id: f.id() }), card.button(0, { guild_id: f.otherGuild }),
+    card.button(0, { channel: { id: f.otherChannel } }), card.button(0, { id: card.sourceId }),
+    card.button(0, {}, { interaction_metadata: { ...card.metadata, id: f.id() } }),
+    card.button(0, {}, { flags: 0 }),
+  ]) await f.dispatch(button);
+  assert.equal(card.unavailableReplies.length, 8);
+  assert.ok(card.unavailableReplies.every(reply => reply.flags === MessageFlags.Ephemeral));
+  assert.deepEqual(card.acks, [MessageFlags.Ephemeral]);
+  assert.equal(f.actionsInDb()[0].status, 'pending');
+  assert.deepEqual(f.writes, []);
+  await f.dispatch(card.button());
+  assert.equal(f.writes.length, 1);
+});
+
+test('the button rechecks both actors, scope and the selected message after preview', async t => {
+  for (const [name, change] of [
+    ['requester loses PIN_MESSAGES', f => f.state.blocked.add(f.requester)],
+    ['bot loses PIN_MESSAGES', f => f.state.blocked.add(f.botId)],
+    ['channel removed', f => f.channels.remove(f.guildId, f.channelId)],
+    ['message deleted', f => { f.state.messagePresent = false; }],
+    ['another moderator pins the target', f => { f.state.pinned = true; }],
+  ]) await t.test(name, async t => {
+    const f = pinFixture(t);
+    const card = f.card();
+    await card.open();
+    change(f);
+    await f.dispatch(card.button());
+    assert.equal(f.actionsInDb()[0].status, 'denied');
+    assert.deepEqual(card.edits.at(-1).components, []);
+    assert.deepEqual(f.writes, []);
+  });
+});
+
+test('cancelled and expired controls and already-satisfied states perform no wire write', async t => {
+  const f = pinFixture(t, [pin]);
+  f.state.calls = () => [call('proposal', pin)];
+  const cancelled = f.card();
+  await cancelled.open();
+  await f.dispatch(cancelled.button(1));
+  await f.dispatch(cancelled.button());
+  assert.match(cancelled.edits.at(-1).content, /Đã hủy/);
+  const expired = f.card();
+  await expired.open();
+  f.state.now += 120_000;
+  await f.dispatch(expired.button());
+  assert.match(expired.edits.at(-1).content, /hết hạn/);
+  f.state.pinned = true;
+  const noop = f.card();
+  await noop.open();
+  assert.match(noop.edits.at(-1).content, /đã được ghim/);
+  assert.deepEqual(noop.edits.at(-1).components, []);
+  assert.deepEqual(f.actionsInDb().map(row => row.status), ['cancelled', 'expired', 'no_op']);
+  assert.deepEqual(f.writes, []);
+});
+
+test('an untouched card removes its controls when the pending action expires', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = pinFixture(t);
+  const card = f.card();
+  await card.open();
+  assert.equal(card.edits[0].components.length, 1);
+  f.state.now += 120_000;
+  t.mock.timers.tick(120_000);
+  assert.deepEqual(card.edits.at(-1).components, []);
+  assert.match(card.edits.at(-1).content, /hết hạn/);
+  assert.equal(f.actionsInDb()[0].status, 'expired');
+  assert.deepEqual(f.writes, []);
+});
+
+test('a failed preview edit cancels the pending action before showing the fallback', async t => {
+  t.mock.method(console, 'warn', () => {});
+  const f = pinFixture(t);
+  const card = f.card();
+  const editReply = card.command.editReply;
+  card.command.editReply = async data => {
+    if (data.components.length) throw new Error('Preview write failed');
+    assert.equal(f.actionsInDb()[0].status, 'cancelled');
+    await editReply(data);
+  };
+  await card.open();
+  assert.match(card.edits.at(-1).content, /chưa tạo được đề xuất/);
+  assert.deepEqual(f.writes, []);
+  const fresh = f.card();
+  await fresh.open();
+  assert.equal(fresh.edits.at(-1).components.length, 1);
+});
+
+test('disabled or unoffered actions, extra arguments and multiple tool calls produce no pending write', async t => {
+  const disabled = pinFixture(t, []);
+  await disabled.card().open();
+  assert.deepEqual(disabled.reads, []);
+  assert.deepEqual(disabled.modelRequests, []);
+  const f = pinFixture(t, [pin]);
+  for (const calls of [
+    [call('unoffered', unpin)], [call('foreign', 'send_message')], [call('extra', pin, { message_id: f.id() })],
+    [call('one', pin), call('two', pin)], [],
+  ]) {
+    f.state.calls = () => calls;
+    const card = f.card();
+    await card.open();
+    assert.deepEqual(card.edits.at(-1).components, []);
+  }
+  assert.ok(f.modelRequests.every(request => request.tools.length === 1 && request.tools[0].function.name === pin));
+  for (const define of [definePinMessageTool, defineUnpinMessageTool]) {
+    const tool = define(() => assert.fail('Missing authorization'));
+    assert.deepEqual(tool.definition.function.parameters.properties, {});
+    assert.equal(tool.definition.function.parameters.additionalProperties, false);
+    assert.equal(JSON.parse(await tool.execute('{}')).code, 'denied');
+    assert.equal(createToolRegistry('heartbeat', [tool], new Set([pin, unpin])).status(tool.definition.function.name), 'wrong_turn');
+  }
+  assert.deepEqual(f.actionsInDb(), []);
+  assert.deepEqual(f.writes, []);
+});
+
+test('an ambiguous Discord response is reported once with no retry or second model turn', async t => {
+  const f = pinFixture(t);
+  const card = f.card();
+  await card.open();
+  f.state.status = 502;
+  await f.dispatch(card.button());
+  await f.dispatch(card.button());
+  assert.equal(f.writes.length, 1);
+  assert.equal(f.modelRequests.length, 1);
+  assert.equal(f.actionsInDb()[0].status, 'execution_unknown');
+  assert.match(card.edits.at(-1).content, /Chưa xác định.*Chưa ghim/);
+  assert.deepEqual(card.edits.at(-1).components, []);
+});
 
 function deferred() {
   let resolve;
