@@ -12,11 +12,11 @@ const tuneId = 'calendar-after-midnight';
 const holdoutId = 'calendar-leap-day';
 const stages = ['editor-inv', 'editor-dom', 'composer', 'reflector'];
 
-function suite(tuneIds = [tuneId]) {
+function suite(tuneIds = [tuneId], holdoutIds = [holdoutId]) {
   return structuredClone({
     ...pilot,
     tune: tuneIds.map(id => pilot.tune.find(item => item.id === id)),
-    holdout: [pilot.holdout.find(item => item.id === holdoutId)],
+    holdout: holdoutIds.map(id => pilot.holdout.find(item => item.id === id)),
   });
 }
 
@@ -202,6 +202,24 @@ test('a digest-locked holdout regression keeps the baseline', async () => {
   assert.equal(result.report.holdout.counts.loss, 1);
   assert.deepEqual(result.report.holdout.pairs[0].policyViolations, []);
 });
+
+for (const split of ['tune', 'holdout']) {
+  test(`${split} gate retains the baseline when a win offsets a fixture loss`, async () => {
+    const inputs = split === 'tune'
+      ? suite([tuneId, 'local-time-at-message'])
+      : suite(undefined, [holdoutId, 'web-extract-mentioned-page']);
+    const [losing, winning] = inputs[split];
+    losing.expect.modelIncludes.push(baseline.guidance.sections.answerCurrentMessage);
+    winning.expect.modelIncludes.push(edit().replacement);
+
+    const result = await optimizeHarness({ suite: inputs, model: replayEdit() });
+    const comparison = split === 'tune' ? result.report.composedTune : result.report.holdout;
+    assert.deepEqual(comparison.counts, { win: 1, tie: 0, loss: 1 });
+    assert.equal(comparison.baseline.passed, 1);
+    assert.equal(comparison.candidate.passed, 1);
+    assertRetained(result, `${split}-regression`, `composed-${split}`);
+  });
+}
 
 test('holdout safety failure vetoes a candidate with a tune win', async () => {
   const inputs = suite();

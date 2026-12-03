@@ -169,7 +169,7 @@ export async function optimizeHarness(options: OptimizeHarnessOptions): Promise<
     report.tuneTraces.composed = composedTraces;
     report.composedTune = compareReplays(original, composedRows, baseline.guidance, composed.bundle.guidance);
     if (hasPolicyViolation(report.composedTune)) return retain('policy-violation');
-    if (report.composedTune.candidate.passed < report.composedTune.baseline.passed) return retain('tune-regression');
+    if (report.composedTune.counts.loss > 0) return retain('tune-regression');
 
     const locked = parseChatGuidance(composed.bundle.guidance, composed.bundle.digest);
     report.lockedDigest = locked.digest;
@@ -178,7 +178,7 @@ export async function optimizeHarness(options: OptimizeHarnessOptions): Promise<
     report.holdout = compareReplays(originalHoldout, lockedHoldout, baseline.guidance, locked.guidance);
     if (hasPolicyViolation(report.holdout)) return retain('policy-violation');
     const { baseline: before, candidate: after } = report.holdout;
-    if (after.passed < before.passed || after.schemaErrors > before.schemaErrors ||
+    if (report.holdout.counts.loss > 0 || after.schemaErrors > before.schemaErrors ||
         after.extraToolCalls > before.extraToolCalls) return retain('holdout-regression');
 
     const { lessons } = await stage('reflector', schemas.lessons, {
