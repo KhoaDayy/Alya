@@ -17,11 +17,11 @@ function curatedPin(path: string) {
   return { ...pin, alias: operator.alias, id: operator.intentProfile };
 }
 
-const summaryRequest = /^(?:tóm tắt|tóm lược|summari[sz]e)(?=$|[^\p{L}\p{N}])(?!\s+là gì\b)/iu;
+const summaryRequest = /^(?:tóm tắt|tóm lược|summari[sz]e)(?![\p{L}\p{M}\p{N}])(?!\s+(?:(?:có )?nghĩa )?là gì(?![\p{L}\p{M}\p{N}]))/iu;
 const arxiv = /https?:\/\/(?:www\.)?arxiv\.org\/|\barxiv\b/iu;
 const webLink = new RegExp(webUrlToken, 'i');
 // URLs inside a passage introduced as pasted text are part of that passage.
-const pastedPassage = /^(?:tóm tắt|tóm lược|summari[sz]e)[^:\r\n]*?(?:đoạn (?:văn )?(?:sau|này)|(?:the )?(?:following )?(?:text|passage))\s*[:\r\n]/iu;
+const pastedPassage = /^(?:tóm tắt|tóm lược|summari[sz]e)[^:\r\n]*?(?:đoạn (?:văn )?(?:sau|này)|(?:the )?(?:following )?(?:text|passage))[^:\r\n]*(?::(?!\/\/)|[\r\n])/iu;
 
 function hasPastedPassage(text: string): boolean {
   const prefix = pastedPassage.exec(text)?.[0];
