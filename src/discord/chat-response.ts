@@ -21,6 +21,7 @@ import { withToolDescription } from '../tools/definition.js';
 import { defineRecentHistoryTool } from '../tools/recent-history.js';
 import { createToolRegistry } from '../tools/registry.js';
 import { formatToolResult } from '../tools/result-budget.js';
+import { searchHistoryDescriptionPrefix } from '../tools/search-history.js';
 import type { HistoryRange } from '../tools/search-history.js';
 import { historyDenied, stateToolError } from '../tools/state-policy.js';
 import { imagesIn } from '../vision/attachments.js';
@@ -110,7 +111,7 @@ export function createChatResponder(options: ChatResponseOptions) {
   function describeTool(name: string) {
     switch (name) {
       case 'search_history':
-        return `Tìm tin lưu trong 90 ngày của đúng kênh hiện tại, có thể giới hạn theo ngày. ${toolDescriptions.search_history} Khi dẫn tin, dùng URL do công cụ trả.`;
+        return `${searchHistoryDescriptionPrefix} ${toolDescriptions.search_history} Khi dẫn tin, dùng URL do công cụ trả.`;
       case 'search_recent_messages':
         return `${toolDescriptions.search_recent_messages}, cùng kênh Discord.`;
       case 'clarify':
