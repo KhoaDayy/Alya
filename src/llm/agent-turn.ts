@@ -8,7 +8,7 @@ import type { ToolDispatchEvent, ToolResult, ToolResultFormatter } from '../tool
 import { withToolDescription } from '../tools/definition.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import { formatToolResult as formatBudgetedResult, TOOL_RESULT_RESERVE_BYTES } from '../tools/result-budget.js';
-import { completeChat } from './completion.js';
+import { completeChat, userReplyTimeoutMs } from './completion.js';
 import type { ChatRequest } from './completion.js';
 import { dispatchTool, safeToolResult, toolError } from './tool-dispatch.js';
 import type { ToolScreener } from './tool-dispatch.js';
@@ -18,11 +18,34 @@ const defaults = {
   toolCalls: 4,
   modelRequests: 5,
   modelTimeoutMs: 25_000,
+  continuations: 3,
   // Image generation can take 60 seconds, followed or preceded by vision and guard requests.
   toolTimeoutMs: 130_000,
   turnTimeoutMs: 180_000,
   resultLimitBytes: 64 * 1024,
 };
+
+const continueReply = 'Viết tiếp đúng chỗ câu trả lời trước bị dừng. Chỉ trả về phần tiếp theo, giữ khoảng trắng hoặc xuống dòng cần thiết ở điểm nối, không nhắc lại phần đã viết.';
+const sentenceEnd = /[.!?…]+["”’»*_)\]]*(?:[ \t]*\[S\d+\])*(?=\s|$)/gi;
+
+function completeSentences(content: string): string {
+  let end = 0;
+  let offset = 0;
+  let fence = 0;
+  for (const line of content.split('\n')) {
+    const ticks = /^\s*(`{3,})/.exec(line)?.[1]?.length;
+    if (ticks && !fence) fence = ticks;
+    else if (fence && ticks && ticks >= fence && /^\s*`+\s*$/.test(line)) fence = 0;
+    else if (!fence) {
+      const listMarkerLength = /^\s*(?:>\s*)*\d+\.(?:\s+|$)/.exec(line)?.[0].length ?? 0;
+      for (const match of line.matchAll(sentenceEnd)) {
+        if (match.index >= listMarkerLength) end = offset + match.index + match[0].length;
+      }
+    }
+    offset += line.length + 1;
+  }
+  return content.slice(0, end).trim();
+}
 
 type TurnOptions = {
   limits?: Partial<typeof defaults>;
@@ -71,7 +94,8 @@ export async function runChatTurn(
     now = () => performance.now(), formatToolResult = formatBudgetedResult,
     isToolAllowed, describeTool, hasClarification, onDispatch,
   } = options;
-  const limits = { ...defaults, ...options.limits };
+  const modelTimeoutMs = request.userReply ? userReplyTimeoutMs : defaults.modelTimeoutMs;
+  const limits = { ...defaults, modelTimeoutMs, ...options.limits };
   const turnId = randomUUID();
   const messages = [...request.messages];
   const usedIds = new Set<string>();
@@ -84,6 +108,35 @@ export async function runChatTurn(
     active &&= !signal?.aborted && channelAllowed();
     return active;
   };
+  async function complete(input: ChatRequest['messages'], tools?: ChatRequest['tools']) {
+    try {
+      return await withinDeadline(signal, Math.min(limits.modelTimeoutMs, remainingTime()), modelSignal =>
+        completeChat(router, ledger, { ...request, messages: input, tools, isAllowed, signal: modelSignal }));
+    } catch (error) {
+      if (error instanceof TurnInterrupted) return { status: error.code };
+      if (error instanceof APIConnectionTimeoutError) return { status: 'timeout' as const };
+      throw error;
+    }
+  }
+
+  async function finishReply(first: string) {
+    let content = first;
+    for (let round = 0; round < limits.continuations; round++) {
+      if (!isAllowed()) return { status: 'cancelled' as const };
+      const next = await complete([
+        ...messages,
+        ...(content ? [{ role: 'assistant' as const, content }] : []),
+        { role: 'user', content: continueReply },
+      ]);
+      if (!isAllowed() || next.status === 'cancelled') return { status: 'cancelled' as const };
+      if (next.status !== 'ok' || remainingTime() <= 0) break;
+      if (next.finishReason !== 'length' && next.finishReason !== 'stop' && next.finishReason !== undefined) break;
+      if (!next.content) break;
+      content += next.content;
+      if (next.finishReason !== 'length') return { ...next, content: content.trim() };
+    }
+    return { status: 'ok' as const, content: completeSentences(content), incomplete: true };
+  }
   let remainingModelRequests = limits.modelRequests;
   let remainingTurnBytes = limits.resultLimitBytes;
   let callIndex = 0;
@@ -102,24 +155,13 @@ export async function runChatTurn(
     const modelTools = describeTool
       ? definitions.map(tool => withToolDescription(tool, describeTool(tool.function.name)))
       : definitions;
-    let model;
-    try {
-      model = await withinDeadline(signal, Math.min(limits.modelTimeoutMs, remainingTime()), modelSignal =>
-        completeChat(router, ledger, {
-          ...request,
-          messages: [...messages],
-          tools: modelTools.length ? modelTools : undefined,
-          isAllowed,
-          signal: modelSignal,
-        }));
-    } catch (error) {
-      if (error instanceof TurnInterrupted) return { status: error.code };
-      if (error instanceof APIConnectionTimeoutError) return { status: 'timeout' as const };
-      throw error;
-    }
+    const model = await complete([...messages], modelTools.length ? modelTools : undefined);
     if (!isAllowed()) return { status: 'cancelled' as const };
     if (remainingTime() <= 0) return { status: 'timeout' as const };
-    if (model.status !== 'ok' || !canDispatch || !Array.isArray(model.toolCalls) || model.toolCalls.length === 0) return model;
+    if (model.status !== 'ok') return model;
+    if (request.userReply && model.finishReason === 'length') return finishReply(model.content ?? '');
+    model.content = model.content?.trim();
+    if (!canDispatch || !Array.isArray(model.toolCalls) || model.toolCalls.length === 0) return model;
     const calls = takeCalls(model.toolCalls, usedIds, remainingCalls);
     if (calls.length === 0) return model;
 

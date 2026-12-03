@@ -163,11 +163,11 @@ test('ordinary replies and recaps stay plain, while web citations are compact an
   const first = { url: 'https://example.org/first', title: 'Nguồn đầu' };
   const second = { url: 'https://example.org/second', title: 'Nguồn tiếp' };
   const single = 'Một ý [Nguồn đầu](https://example.org/first).';
-  assert.deepEqual(buildDiscordReply(compactSourceLinks(single, [first])), {
+  assert.deepEqual(buildDiscordReply(compactSourceLinks(single, [first]), undefined, [first]), {
     content: single, flags: MessageFlags.SuppressEmbeds,
   });
   const detail = compactSourceLinks(`${single} Ý khác [Nguồn tiếp](https://example.org/second).`, [first, second]);
-  assert.deepEqual(buildDiscordReply(detail), {
+  assert.deepEqual(buildDiscordReply(detail, undefined, [first, second]), {
     content: 'Một ý [(1)](https://example.org/first). Ý khác [(2)](https://example.org/second).',
     flags: MessageFlags.SuppressEmbeds,
   });

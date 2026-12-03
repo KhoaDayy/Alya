@@ -1,10 +1,10 @@
 import { publicWebUrl } from '../providers/9router/tools.js';
 import type { WebSource } from '../providers/9router/tools.js';
-import { sourceLink, sourceListIntro } from './reply-presentation.js';
+import { sourceLink, sourceListIntro, webUrlToken } from './reply-presentation.js';
+export { webUrlToken } from './reply-presentation.js';
 
 type Evidence = WebSource & { source_id: string };
 
-export const webUrlToken = String.raw`https?:\/\/(?:[^\s<>"\x60()\[\]]|\([^\s<>"\x60()]*\)|\[[^\s<>"\x60\[\]]*\])+`;
 const markdownLink = new RegExp(String.raw`\[([^\]\n]+)\]\(<?(${webUrlToken})>?\)`, 'gi');
 const bareUrl = new RegExp(`<?(${webUrlToken})>?`, 'gi');
 
