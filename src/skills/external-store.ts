@@ -16,7 +16,8 @@ function createStoredSkillSource(store: ReadonlySkillStore): ExternalSkillSource
     const active = store.readActive(expected.canonicalId);
     const lock = active?.lock;
     if (lock?.rawManifestSha256 === expected.rawManifestSha256 && lock.canonicalId === expected.canonicalId &&
-        lock.verdict === 'clean' && lock.alias === expected.alias && lock.intentProfile === expected.intentProfile &&
+        lock.verdict === 'clean' && lock.alias === expected.alias && lock.category === expected.category &&
+        lock.intentProfile === expected.intentProfile &&
         lock.allowedCapabilities.length === expected.allowedCapabilities.length &&
         lock.allowedCapabilities.every(name => expected.allowedCapabilities.includes(name))) return active;
   }

@@ -15,6 +15,7 @@ export type ExternalSkillLock = {
   readonly allowedCapabilities: readonly string[];
   readonly intentProfile: string;
   readonly alias?: string | null;
+  readonly category?: string;
 };
 
 export type ExternalSkillSource = {
@@ -36,19 +37,19 @@ export type ExternalSkillProfile = {
   readonly rawManifestSha256: string;
   readonly alias: string;
   readonly description: string;
-  /** A required adapter must be available at selection and provide verified results before a final answer. */
+  /** A required adapter must be available for the index and provide verified results after loading. */
   readonly requiredTools: readonly RuntimeTool[] | ((text: string) => readonly RuntimeTool[]);
   readonly optionalTools?: readonly RuntimeTool[];
   readonly references?: readonly string[];
   readonly instructions?: string;
-  /** Match the current user's request within the approved intent. Omit for explicit-only skills. */
-  readonly matches?: (text: string, scope: ExternalSkillScope, explicit: boolean) => boolean;
 };
 
 export type ExternalSkills = { readonly source: ExternalSkillSource; readonly profiles: readonly ExternalSkillProfile[] };
 
 const sha256Hex = /^[a-f0-9]{64}$/;
 const safeAlias = /^[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*$/u;
+const categoryName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+const referenceText = /\.(?:md|markdown|txt|json|ya?ml|csv|tsv)$/iu;
 
 function warnUnverifiedSkill(): void {
   console.warn('Không xác minh được dữ liệu skill ngoài.');
@@ -60,21 +61,17 @@ function isReferencePath(path: string): boolean {
       !/[. ]$/.test(segment) && !/[. ]$/.test(segment.normalize('NFKC')) && !/[/:\\]/.test(segment.normalize('NFKC')));
 }
 
-export function selectExternalSkill(
+export function listExternalSkills(
   config: ExternalSkills,
   scope: ExternalSkillScope,
   text: string,
-  explicitAlias: string | undefined,
   toolAvailable: (name: string) => boolean,
 ) {
   const { source, profiles } = config;
   try {
-    const matchedProfiles = profiles.filter(profile =>
-      (explicitAlias === undefined || profile.alias === explicitAlias) &&
-      (profile.matches?.(text, scope, explicitAlias !== undefined) ?? (explicitAlias !== undefined)));
-    if (!matchedProfiles.length) return;
+    if (!profiles.length) return [];
     const locks = source.snapshot(scope);
-    const candidates = matchedProfiles.flatMap(profile => {
+    const candidates = profiles.flatMap(profile => {
       const { alias, id, canonicalId, rawManifestSha256, optionalTools = [], instructions } = profile;
       if (!safeAlias.test(alias) || alias.normalize('NFKC').toLowerCase() !== alias || [...alias].length > 64 ||
           !sha256Hex.test(rawManifestSha256)) return [];
@@ -89,15 +86,16 @@ export function selectExternalSkill(
         runtimeTools.includes(name) &&
         lock.allowedCapabilities.includes(name === 'search_recent_messages' ? 'search_history' : name) && toolAvailable(name)));
       if (!requiredTools.every(name => allowedTools.has(name))) return [];
-      const references = new Set((profile.references ?? []).filter(isReferencePath));
       const files = new Map(lock.files.map(file => [file.path, file]));
       const entry = files.get('SKILL.md');
       if (!entry || !sha256Hex.test(entry.sha256) || entry.sha256 !== lock.skillSha256) {
         warnUnverifiedSkill();
         return [];
       }
-      const canReadReference = (path: string) =>
-        lock.allowedCapabilities.includes('skill_view') && references.has(path) && files.has(path);
+      const references = [...files.keys()].filter(path => isReferencePath(path) && referenceText.test(path) &&
+        (/^(?:references|assets)\//u.test(path) ||
+          (lock.allowedCapabilities.includes('skill_view') && profile.references?.includes(path))));
+      const category = lock.category && categoryName.test(lock.category) ? lock.category : 'external';
       const isActive = () => {
         try {
           return source.isActive(scope, lock) && requiredTools.every(toolAvailable);
@@ -106,11 +104,11 @@ export function selectExternalSkill(
           return false;
         }
       };
-      return [{ alias, description, rawManifestSha256, instructions,
+      return [{ alias, category, description, rawManifestSha256, instructions, references,
         requiredTools: new Set<string>(requiredTools), allowedTools: new Set<string>(allowedTools),
-        isActive, canReadReference,
+        isActive,
         read(filePath?: string) {
-          if (filePath !== undefined && !canReadReference(filePath)) return;
+          if (filePath !== undefined && !references.includes(filePath)) return;
           const path = filePath ?? 'SKILL.md';
           const file = files.get(path);
           try {
@@ -130,8 +128,11 @@ export function selectExternalSkill(
         },
       }];
     });
-    if (candidates.length === 1) return candidates[0];
+    const aliases = new Map<string, number>();
+    for (const { alias } of candidates) aliases.set(alias, (aliases.get(alias) ?? 0) + 1);
+    return candidates.filter(({ alias }) => aliases.get(alias) === 1);
   } catch {
     warnUnverifiedSkill();
+    return [];
   }
 }
