@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { Worker } from 'node:worker_threads';
-import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
+import type { ChatCompletionMessageParam, ChatCompletionTool } from 'openai/resources/chat/completions';
 import type { ToolTrace } from '../db/tool-trace.js';
 import type { HarnessFixture, ReplayInput } from './fixtures.js';
 
@@ -12,7 +12,7 @@ export type ReplayResult = {
   fixtureId: string;
   replies: { targetId: string; content: string }[];
   toolTrace: (StoredRun & { call: Call | undefined })[];
-  modelRequests: { messages: ChatCompletionMessageParam[]; offered: string[] }[];
+  modelRequests: { messages: ChatCompletionMessageParam[]; offered: string[]; tools: ChatCompletionTool[] }[];
   blocked: string[];
   fallbackRequests: number;
   recallRequests: number;

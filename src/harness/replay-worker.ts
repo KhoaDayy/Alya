@@ -55,7 +55,8 @@ async function runReplay(fixture: ReplayInput): Promise<ReplayResult> {
       const index = result.modelRequests.length;
       const step = adapters.model[index];
       if (!step) return failAdapter('chat completion');
-      result.modelRequests.push({ messages: body.messages, offered: (body.tools ?? []).flatMap(tool => (
+      const tools = body.tools ?? [];
+      result.modelRequests.push({ messages: body.messages, tools, offered: tools.flatMap(tool => (
         tool.type === 'function' ? [tool.function.name] : []
       )) });
       message = 'text' in step ? { content: step.text } : {
