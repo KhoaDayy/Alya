@@ -218,9 +218,10 @@ export function createChatResponder(options: ChatResponseOptions) {
     }) : undefined;
     let blockedTool = false;
     const researchRouter = options.routerTools;
+    const replyText = replyChain[0]?.content;
     const research = researchRouter && guard && route
       ? createResearchTools(researchRouter, guard, vision, turn, text, route, () => { blockedTool = true; },
-        replyChain[0]?.content, !heartbeatAction)
+        replyText, !heartbeatAction)
       : undefined;
     const inspectImages = hasImagesToInspect ? {
       enabled: vision.enabled,
@@ -266,8 +267,7 @@ export function createChatResponder(options: ChatResponseOptions) {
     const disclosedMetadata = new Set<() => Promise<boolean>>();
     const registry = createToolRegistry('discord', tools, permissions);
     const skills = !heartbeatAction && options.externalSkills ? createTurnSkills({
-      config: options.externalSkills, scope,
-      text: route?.needsWeb && replyChain[0] ? [text, replyChain[0].content].join('\n') : text,
+      config: options.externalSkills, scope, text, replyText,
       toolAvailable(name) {
         if (registry.status(name) !== 'available') return false;
         switch (name) {

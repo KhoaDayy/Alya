@@ -36,7 +36,8 @@ export const externalSkillProfiles: readonly ExternalSkillProfile[] = [
   {
     ...curatedPin('skills/research/summarize'),
     description: 'Tóm tắt đoạn văn hoặc URL công khai đã gửi.',
-    requiredTools: text => webLink.test(text) && !hasPastedPassage(text) ? ['web_extract'] : [],
+    requiredTools: ({ text, replyText }) => !hasPastedPassage(text) && (webLink.test(text) || webLink.test(replyText ?? ''))
+      ? ['web_extract'] : [],
     optionalTools: ['clarify'],
     instructions: 'Tóm tắt đoạn được dán hoặc nội dung thực sự đọc được từ URL người dùng gửi. Dùng web_extract cho URL làm nguồn và chỉ trích dẫn bằng mã Alya cấp. Nếu bị chặn, chỉ đọc được một phần hoặc thiếu transcript cần thiết, nêu phần thiếu và hỏi người dùng dán nội dung. Với bài arXiv, nêu rõ khi chỉ đọc được abstract. Chỉ nêu mốc thời gian, trang và trích dẫn có trong nguồn đã đọc.',
   },

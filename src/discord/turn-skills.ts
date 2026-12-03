@@ -9,10 +9,10 @@ export function asksForChannelRecap(text: string): boolean {
 }
 
 export function createTurnSkills(input: {
-  config: ExternalSkills; scope: ExternalSkillScope; text: string; toolAvailable: (name: string) => boolean;
+  config: ExternalSkills; scope: ExternalSkillScope; text: string; replyText?: string; toolAvailable: (name: string) => boolean;
 }) {
-  const { config, scope, text, toolAvailable } = input;
-  const candidates = listExternalSkills(config, scope, text, toolAvailable)
+  const { config, scope, text, replyText, toolAvailable } = input;
+  const candidates = listExternalSkills(config, scope, { text, replyText }, toolAvailable)
     .sort((a, b) => a.category.localeCompare(b.category) || a.alias.localeCompare(b.alias));
   if (!candidates.length) return;
 

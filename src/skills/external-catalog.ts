@@ -38,7 +38,7 @@ export type ExternalSkillProfile = {
   readonly alias: string;
   readonly description: string;
   /** A required adapter must be available for the index and provide verified results after loading. */
-  readonly requiredTools: readonly RuntimeTool[] | ((text: string) => readonly RuntimeTool[]);
+  readonly requiredTools: readonly RuntimeTool[] | ((input: { text: string; replyText?: string }) => readonly RuntimeTool[]);
   readonly optionalTools?: readonly RuntimeTool[];
   readonly references?: readonly string[];
   readonly instructions?: string;
@@ -64,7 +64,7 @@ function isReferencePath(path: string): boolean {
 export function listExternalSkills(
   config: ExternalSkills,
   scope: ExternalSkillScope,
-  text: string,
+  input: { text: string; replyText?: string },
   toolAvailable: (name: string) => boolean,
 ) {
   const { source, profiles } = config;
@@ -81,7 +81,7 @@ export function listExternalSkills(
         lock.intentProfile === id && lock.verdict === 'clean' && (lock.alias === undefined || lock.alias === alias));
       const [lock] = matches;
       if (matches.length !== 1 || !lock || !source.isActive(scope, lock)) return [];
-      const requiredTools = typeof profile.requiredTools === 'function' ? profile.requiredTools(text) : profile.requiredTools;
+      const requiredTools = typeof profile.requiredTools === 'function' ? profile.requiredTools(input) : profile.requiredTools;
       const allowedTools = new Set([...requiredTools, ...optionalTools].filter(name =>
         runtimeTools.includes(name) &&
         lock.allowedCapabilities.includes(name === 'search_recent_messages' ? 'search_history' : name) && toolAvailable(name)));

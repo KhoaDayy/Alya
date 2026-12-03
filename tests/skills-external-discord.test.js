@@ -143,7 +143,7 @@ function chat(t, externalSkills, steps, fetchPage = () => assert.fail('unexpecte
     ledger: { reserveChat: () => ({ status: 'reserved', id: 1 }), settleChat: () => 'settled' },
     router, soul: 'Alya', captionCache: {}, externalSkills,
     guard: {
-      route: async ({ replyContext }) => ({ ...route, needsWeb: replyContext.some(text => text.includes(url)) }),
+      route: async () => route,
       screen: async () => 'safe',
     },
     routerTools: { canFetch: true, async fetch(link) { fetched.push(link); return fetchPage(link); } },
@@ -234,7 +234,7 @@ test('summarize reads a user URL with the native adapter and renders only verifi
   assert.deepEqual(session.fetched, [url]);
 });
 
-test('the model can pick summarize to read the linked page in a direct reply', async t => {
+test('the model can pick summarize to read a direct reply link without a web intent flag', async t => {
   const { runtime, install } = await pilot(t);
   install();
   const parent = `Bài viết về thời gian tải: ${url}`;
