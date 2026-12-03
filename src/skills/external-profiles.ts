@@ -51,4 +51,34 @@ export const externalSkillProfiles: readonly ExternalSkillProfile[] = [
     requiredTools: [],
     instructions: 'Dựa trên dữ kiện người dùng đã cung cấp. Khi thiếu tiêu chí thiết yếu, hỏi một câu ngắn trước khi đề xuất. Tách giả định khỏi dữ kiện và mô tả việc có thể làm dưới dạng đề xuất.',
   },
+  {
+    ...curatedPin('optional-skills/creative/social-media-content-calendar'),
+    description: 'Lập lịch nội dung và bản nháp bài đăng theo chiến dịch.',
+    requiredTools: [],
+    instructions: 'Lập lịch nội dung và viết bản nháp từ brief, dữ kiện và tài sản người dùng mô tả trong chat. Đánh dấu tuyên bố chưa có nguồn và tài sản cần chuẩn bị. Trả lịch và bản nháp trong chat để người dùng duyệt. Khi được yêu cầu mở tệp, tạo ảnh, đặt lịch hoặc đăng bài, nói rõ giới hạn và giao bản nháp cho người dùng.',
+  },
+  {
+    ...curatedPin('optional-skills/creative/songwriting-and-ai-music'),
+    description: 'Soạn lời nhạc và prompt mô tả âm nhạc.',
+    requiredTools: [],
+    instructions: 'Soạn lời nhạc gốc hoặc prompt mô tả âm thanh và diễn tiến bài hát. Trả lời và prompt dưới dạng văn bản trong chat. Khi người dùng yêu cầu tạo bản thu, nói rõ Alya chỉ soạn được lời và prompt. Không gọi dịch vụ tạo nhạc hoặc hứa gửi audio.',
+  },
+  {
+    ...curatedPin('skills/productivity/document-to-action-items'),
+    description: 'Rút nghĩa vụ, thời hạn và đầu việc từ đoạn tài liệu đã dán.',
+    requiredTools: [],
+    instructions: 'Dùng nội dung tài liệu người dùng dán trong chat hoặc tin được reply. Trích dẫn mục hoặc cụm từ thực sự có trong đoạn và để rõ người phụ trách, mốc hạn chưa xác định. Trả danh sách đầu việc đề xuất trong chat. Nếu chỉ có tệp hoặc URL, yêu cầu dán đoạn cần xử lý. Không tuyên bố đã đọc tệp, chạy OCR hoặc tạo bản ghi.',
+  },
+  {
+    ...curatedPin('skills/productivity/meeting-action-items'),
+    description: 'Rút quyết định, cam kết và mốc hạn từ ghi chú cuộc họp.',
+    requiredTools: [],
+    instructions: 'Dùng transcript hoặc ghi chú người dùng cung cấp trong chat. Tách quyết định, đề xuất và cam kết, giữ bằng chứng sẵn có và đánh dấu trường còn thiếu. Trả biên bản và đầu việc đề xuất trong chat. Khi được yêu cầu, chỉ soạn bản nháp ticket hoặc tin nhắn. Không hứa truy xuất bản ghi, cập nhật tracker hoặc gửi follow-up.',
+  },
+  {
+    ...curatedPin('skills/productivity/weekly-review-planning'),
+    description: 'Tổng kết tuần và đề xuất kế hoạch từ ghi chú, lịch được cung cấp.',
+    requiredTools: [],
+    instructions: 'Dùng cam kết, đầu việc và thông tin lịch do người dùng đưa trong chat. Nêu rõ khoảng thời gian, giới hạn thời gian và phần dữ liệu còn thiếu. Trả tổng kết và kế hoạch đề xuất trong chat. Không hứa đọc hộp thư, đồng bộ lịch, cập nhật task hoặc tự chạy định kỳ.',
+  },
 ];

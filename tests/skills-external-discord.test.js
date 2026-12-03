@@ -10,11 +10,63 @@ import { openExternalSkills } from '../dist/skills/external-store.js';
 import { buildPackageManifest } from '../dist/skills/package-manifest.js';
 import { openSkillStore } from '../dist/skills/store.js';
 
+const hermesFixtures = [
+  {
+    directory: 'optional-skills/creative/social-media-content-calendar',
+    alias: 'social-media-content-calendar',
+    body: 'Plan post briefs and hand off approved drafts.',
+    request: 'Lập lịch cho buổi ra mắt ngày 12/12 rồi đăng lên X.',
+    deniedTool: 'publish_post',
+    instruction: /Trả lịch và bản nháp trong chat/,
+    reply: 'Tớ có thể soạn lịch và bài nháp ở đây. Ngày 12/12: bài giới thiệu buổi ra mắt trên X.',
+  },
+  {
+    directory: 'optional-skills/creative/songwriting-and-ai-music',
+    subdir: 'skills/creative/songwriting-and-ai-music',
+    alias: 'songwriting-and-ai-music',
+    body: 'Write lyrics and a music style prompt.',
+    request: 'Viết điệp khúc về mưa và gửi bản thu.',
+    deniedTool: 'generate_music',
+    instruction: /chỉ soạn được lời và prompt/,
+    reply: 'Tớ có thể soạn lời và prompt ở đây. Điệp khúc: Mưa qua mái phố, đèn vàng còn thức.',
+  },
+  {
+    directory: 'skills/productivity/document-to-action-items',
+    alias: 'document-to-action-items',
+    body: 'Extract proposed actions from document content.',
+    request: 'Mục 2 ghi An nộp báo cáo trước 12/12. Trích việc và chạy OCR trên bản scan.',
+    deniedTool: 'read_file',
+    instruction: /Không tuyên bố đã đọc tệp, chạy OCR/,
+    reply: 'Theo Mục 2, An nộp báo cáo trước 12/12. Cậu dán thêm phần cần đọc từ bản scan nhé.',
+  },
+  {
+    directory: 'skills/productivity/meeting-action-items',
+    alias: 'meeting-action-items',
+    body: 'Extract decisions and action items from meeting notes.',
+    request: 'Ghi chú: An nhận gửi demo thứ Sáu. Rút đầu việc và tạo ticket.',
+    deniedTool: 'create_issue',
+    instruction: /chỉ soạn bản nháp ticket hoặc tin nhắn/,
+    reply: 'Bản nháp ticket: An gửi demo thứ Sáu, theo ghi chú cuộc họp. Cậu có thể thêm vào tracker.',
+  },
+  {
+    directory: 'skills/productivity/weekly-review-planning',
+    alias: 'weekly-review-planning',
+    body: 'Review commitments and plan the coming week.',
+    request: 'Tuần này xong demo. Tuần tới rảnh chiều thứ Ba. Lập kế hoạch và đồng bộ lịch.',
+    deniedTool: 'calendar_update',
+    instruction: /Không hứa đọc hộp thư, đồng bộ lịch/,
+    reply: 'Tuần này đã xong demo. Đề xuất chiều thứ Ba rà phản hồi. Lịch cần được cập nhật riêng.',
+  },
+];
+
 const packages = [
   ['skills/translation/toby-translate', null, null, 'Preserve placeholders and tone.'],
   ['skills/research/summarize', 'serhiikorniienko/bullshit-detector', 'skills/analysis/summarize', 'Summarize the supplied text.'],
   ['optional-skills/communication/one-three-one-rule', 'NousResearch/hermes-agent',
     'optional-skills/communication/one-three-one-rule', 'Describe the problem, options and recommendation.'],
+  ...hermesFixtures.map(({ directory, subdir = directory, body }) => [
+    directory, 'NousResearch/hermes-agent', subdir, body,
+  ]),
 ];
 const scope = { guildId: 'guild', channelId: 'channel', userId: 'user' };
 const url = 'https://example.org/article';
@@ -284,6 +336,31 @@ test('the optional Hermes skill takes an explicit request and asks for a missing
   assert.equal(await session.send('Dùng skill one-three-one-rule: nên chọn A hay B?'), question);
 });
 
+for (const { alias, request, deniedTool, instruction, reply } of hermesFixtures) {
+  test(`${alias} opens the requested bundle and stays within chat`, async t => {
+    const { runtime, markdown, install } = await pilot(t);
+    install();
+    const session = chat(t, runtime, [
+      modelRequest => {
+        assert.deepEqual(tools(modelRequest), ['skill_view']);
+        assert.match(modelRequest.messages[0].content, instruction);
+        return open(alias);
+      },
+      modelRequest => {
+        assert.deepEqual(tools(modelRequest), ['skill_view']);
+        assert.deepEqual(result(modelRequest, 'open'), { status: 'ok', data: { name: alias, content: markdown[alias] } });
+        return { tool_calls: [call('unavailable', deniedTool, {})] };
+      },
+      modelRequest => {
+        assert.equal(result(modelRequest, 'unavailable').code, 'denied');
+        return { content: reply };
+      },
+    ]);
+    assert.equal(await session.send(`Dùng skill ${alias}: ${request}`), reply);
+    assert.deepEqual(session.fetched, []);
+  });
+}
+
 test('activation stays within approved intents and removing the pilot restores the original catalog', async t => {
   const { runtime, install, remove } = await pilot(t);
   const names = new Set(['web_extract', 'web_search', 'clarify', 'image_generate', 'weather_forecast', 'recent_history']);
@@ -300,6 +377,11 @@ test('activation stays within approved intents and removing the pilot restores t
     ['Tóm tắt', undefined, undefined],
     ['Tóm tắt đoạn sau:', undefined, undefined],
     ['Dùng skill one-three-one-rule: giúp tớ chọn', 'one-three-one-rule', undefined],
+    ...hermesFixtures.map(({ alias, request }) => [`Dùng skill ${alias}: ${request}`, alias, undefined]),
+    ['Chào Alya!', undefined, undefined],
+    ['Cậu nghĩ sao về kế hoạch tuần tới?', undefined, undefined],
+    ['Tớ vừa viết xong điệp khúc và lịch nội dung.', undefined, undefined],
+    ...hermesFixtures.map(({ alias }) => [`Hôm nay tớ đọc về ${alias}.`, undefined, undefined]),
     ['Dùng skill dich', undefined, 'dich'],
     ['Dịch giúp tớ đoạn này', undefined, 'dich'],
     [`Giải thích kết quả ở ${url}`, undefined, 'doc-link'],
