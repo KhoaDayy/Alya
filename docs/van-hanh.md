@@ -13,7 +13,9 @@
 2. Kết nối DeepInfra trong dashboard. Nếu cần cấu hình thủ công, tạo provider **OpenAI Compatible** loại **Chat Completions** với prefix `deepinfra` và base URL `https://api.deepinfra.com/v1/openai`. Kiểm tra cả hai route `deepinfra/tencent/Hy4-flash` và `deepinfra/BAAI/bge-m3`. BGE-M3 tạo embedding 1.024 chiều cho bộ nhớ. [Hy4-flash](https://deepinfra.com/tencent/Hy4-flash/api) · [BGE-M3](https://deepinfra.com/BAAI/bge-m3)
 3. Bật **Require API Key**, tạo key riêng cho Alya và giới hạn key theo các route cần dùng. Giữ route chat cố định và tắt fallback sang model khác, retry tính phí và các chế độ sửa prompt cho kết nối Alya. Client gửi `X-9Router-Token-Saver: off`. [Client 9router của Alya](../src/providers/9router/client.ts)
 4. Nếu dùng vision, kết nối Gemini và cấp quyền gọi `gemini/gemini-2.5-flash`. Bật `AI_VISION_ENABLED=true` sau khi kiểm tra route. Để tạo ảnh trên `main`, cấp thêm quyền cho `gemini/gemini-2.5-flash-image` và đặt route đó trong `AI_IMAGE_MODEL`. Alya sàng lọc prompt và ảnh trả về trước khi gửi file. [Bảng giá và tên model được chấp nhận](../src/budget/pricing.ts)
-5. Nếu dùng web, kết nối Brave hoặc Exa theo `AI_WEB_SEARCH_MODEL`. Đặt `AI_WEB_FETCH_MODEL=exa` để đọc URL trong yêu cầu, trong tin được reply trực tiếp khi cần tra web, hoặc từ lượt tìm hiện tại. [Adapter web](../src/providers/9router/web.ts)
+5. Nếu dùng web, kết nối Brave hoặc Exa theo `AI_WEB_SEARCH_MODEL`. Đặt `AI_WEB_FETCH_MODEL=exa` để đọc URL công khai trong tin đang hỏi, tin được reply trực tiếp hoặc kết quả tìm ở lượt đó. [Adapter web](../src/providers/9router/web.ts)
+
+Trong mỗi lượt chat thường, Alya cấp `web_search` và `web_extract` theo cấu hình của từng provider. Model tự gọi `web_search` khi gặp thông tin chưa chắc hoặc có thể đã thay đổi, kể cả khi guard đánh giá yêu cầu không cần tra web. Với lời chào hoặc xã giao, model trả lời trực tiếp. Alya kiểm duyệt kết quả web và chuyển mã nguồn hợp lệ như `[S1]` thành liên kết trong câu trả lời. Nội dung trang là dữ liệu tham khảo. [Công cụ web của Hermes](https://hermes-agent.nousresearch.com/docs/user-guide/features/web-search)
 
 Sau khi điền cấu hình và build, chạy lệnh tương ứng. Cả hai kiểm tra `/api/health`, rồi gửi một request tính phí đến model. Lệnh thứ hai gửi ảnh mẫu. Ledger được ghi vào cùng `SQLITE_PATH` với bot nếu dùng chung cấu hình. [Mã kiểm tra 9router](../src/llm/check-router.ts)
 
@@ -45,7 +47,9 @@ Trace giữ metadata lời gọi trong bảy ngày, gồm mã lượt, thứ t�
 
 ## Kho skill ngoài
 
-Sau khi cập nhật, các skill chỉ xuất hiện trong Discord khi gói đã được cài và kích hoạt trong kho tương ứng với pin/profile của bản deploy. Một kho mới cần cài trước khi dùng skill. Công cụ gốc như dự báo và tra cứu vẫn được cấp theo cấu hình, quyền và yêu cầu của lượt chat.
+System prompt của mỗi lượt chat thường có danh mục skill đang hoạt động và công cụ được cấp, với tên và mô tả ngắn theo nhóm. Skill chỉ vào danh mục khi gói đã cài, đang hoạt động, khớp pin và profile của bản deploy, và có đủ công cụ bắt buộc. Model tự đối chiếu yêu cầu với danh mục, mở tối đa một skill phù hợp bằng `skill_view(name)` rồi mới làm, hoặc trả lời trực tiếp nếu không có skill liên quan. [Cơ chế nạp skill của Hermes](https://hermes-agent.nousresearch.com/docs/user-guide/features/skills)
+
+`skill_view(name)` trả nguyên văn `SKILL.md`, gồm cả frontmatter. Sau khi mở skill, model có thể gọi `skill_view(name, file_path)` với tệp văn bản xuất hiện trong `references` của kết quả. Alya kiểm lại manifest, SHA-256 và quyền trước khi trả dữ liệu. Nếu tệp vượt hạn mức của tool hoặc ngân sách lượt, Alya trả lỗi để tránh gửi tệp dở dang. Nội dung skill, tệp tham chiếu và kết quả web là dữ liệu. Dispatcher chỉ cấp những công cụ có trong profile và khả dụng trong lượt sau khi skill được mở. Alya nêu rõ khi thiếu công cụ để thực hiện một việc.
 
 CLI chạy độc lập với Discord. Cả CLI và bot dùng `ALYA_SKILLS_STORE`, mặc định `data/skills-store.sqlite`. Nếu đặt đường dẫn riêng, cung cấp biến cho môi trường của cả hai tiến trình. CLI đọc biến từ shell. Tài khoản vận hành cần quyền ghi kho và thư mục chứa nó. Bot mở kho ở chế độ chỉ đọc. Khởi động lại bot nếu kho mới được tạo sau khi bot đã chạy.
 
@@ -55,18 +59,18 @@ CLI chạy độc lập với Discord. Cả CLI và bot dùng `ALYA_SKILLS_STORE
 | skills.sh | `skills-sh:<owner>/<repo>/<slug>` | `--commit <40-hex>` |
 | Hermes | `hermes:<category>/<slug>` hoặc `hermes:optional/<category>/<slug>` | `--commit <40-hex>` |
 
-Các profile hiện dùng được trong Discord nằm cùng pin trong repo. Chọn một thư mục và chạy từ thư mục gốc sau `npm run build`.
+Các profile dùng được trong Discord nằm cùng pin trong repo. Có thể yêu cầu bằng lời tự nhiên như trong bảng hoặc gọi tên skill.
 
 | Thư mục | Cách gọi trong kênh đã bật |
 | --- | --- |
 | [skills/translation/translate-agent](../skills/translation/translate-agent/) | “@Alya dịch sang tiếng Việt …” hoặc “@Alya dùng skill translate-agent: dịch tin này sang tiếng Anh”. Có thể reply tin cần dịch. Alya trả phần văn bản đã dịch trong chat. |
 | [skills/research/summarize](../skills/research/summarize/) | “@Alya tóm tắt đoạn sau …”, “@Alya đọc https://example.org/bai-viet” hoặc “@Alya tóm tắt https://arxiv.org/abs/2601.00001”. Luồng URL cần `web_extract`. |
-| [optional-skills/communication/one-three-one-rule](../optional-skills/communication/one-three-one-rule/) | “@Alya dùng skill one-three-one-rule: giúp tớ chọn giữa các phương án này …”. |
-| [optional-skills/creative/social-media-content-calendar](../optional-skills/creative/social-media-content-calendar/) | “@Alya dùng skill social-media-content-calendar: lập lịch nội dung hai tuần từ brief này …”. Lịch, brief tài sản và bài nháp được trả trong chat để duyệt. |
-| [optional-skills/creative/songwriting-and-ai-music](../optional-skills/creative/songwriting-and-ai-music/) | “@Alya dùng skill songwriting-and-ai-music: soạn lời và prompt cho bài indie folk về …”. Alya trả văn bản. Khâu tạo bản thu dùng công cụ riêng. |
-| [skills/productivity/document-to-action-items](../skills/productivity/document-to-action-items/) | “@Alya dùng skill document-to-action-items: trích nghĩa vụ và mốc hạn từ đoạn sau …”. Dán văn bản có mục hoặc số trang nếu có. Kết quả là đầu việc đề xuất trong chat. |
-| [skills/productivity/meeting-action-items](../skills/productivity/meeting-action-items/) | “@Alya dùng skill meeting-action-items: rút quyết định và đầu việc từ ghi chú sau …”. Dán ghi chú hoặc transcript. Alya trả biên bản và bản nháp đầu việc trong chat. |
-| [skills/productivity/weekly-review-planning](../skills/productivity/weekly-review-planning/) | “@Alya dùng skill weekly-review-planning: tổng kết tuần với các cam kết và lịch sau …”. Dán thông tin lịch, việc và ghi chú. Alya trả đề xuất cho tuần tới và nêu phần dữ liệu còn thiếu. |
+| [optional-skills/communication/one-three-one-rule](../optional-skills/communication/one-three-one-rule/) | “@Alya giúp tớ chọn giữa ba phương án này …”. |
+| [optional-skills/creative/social-media-content-calendar](../optional-skills/creative/social-media-content-calendar/) | “@Alya lập lịch nội dung hai tuần từ brief này …”. Lịch, brief tài sản và bài nháp được trả trong chat để duyệt. |
+| [optional-skills/creative/songwriting-and-ai-music](../optional-skills/creative/songwriting-and-ai-music/) | “@Alya soạn lời và prompt cho bài indie folk về …”. Alya trả văn bản. Khâu tạo bản thu dùng công cụ riêng. |
+| [skills/productivity/document-to-action-items](../skills/productivity/document-to-action-items/) | “@Alya trích nghĩa vụ và mốc hạn từ đoạn tài liệu sau …”. Dán văn bản có mục hoặc số trang nếu có. Kết quả là đầu việc đề xuất trong chat. |
+| [skills/productivity/meeting-action-items](../skills/productivity/meeting-action-items/) | “@Alya rút quyết định và đầu việc từ ghi chú cuộc họp sau …”. Dán ghi chú hoặc transcript. Alya trả biên bản và bản nháp đầu việc trong chat. |
+| [skills/productivity/weekly-review-planning](../skills/productivity/weekly-review-planning/) | “@Alya tổng kết tuần và lên kế hoạch với các cam kết sau …”. Dán thông tin lịch, việc và ghi chú. Alya trả đề xuất cho tuần tới và nêu phần dữ liệu còn thiếu. |
 
 Sáu pin Hermes trong bảng dùng cùng [commit `6bbc299e52dc418fdf1b8387546a9b6a693bc078`](https://github.com/NousResearch/hermes-agent/commit/6bbc299e52dc418fdf1b8387546a9b6a693bc078). Các gói dùng giấy phép MIT. CLI giữ metadata tác giả và byte của giấy phép cùng gói. Năm profile mới chỉ dùng chat, với `allowedCapabilities: []`. Các bước đọc tệp hoặc connector, OCR, tạo tài sản, đăng bài, ghi tracker và cập nhật lịch nằm ngoài phạm vi của các profile này.
 
@@ -116,7 +120,7 @@ Profile CLI có thể đặt `alias`, `category`, `intentProfile` và `allowedCa
 
 | Mảng cũ | Gói đang dùng hoặc công cụ trực tiếp |
 | --- | --- |
-| Dịch | `translate-agent` dùng intent dịch rõ ràng hoặc cách gọi đích danh. |
+| Dịch | Model có thể chọn `translate-agent` khi người dùng cần dịch đoạn đã dán hoặc tin được reply. |
 | Đọc link và tóm tắt | `summarize` dùng đoạn dán hoặc URL đọc được. `web_extract` vẫn xử lý các yêu cầu đọc link thông thường. |
 | Thời tiết | Dùng `weather_forecast` trực tiếp. |
 | Tóm tắt kênh | Dùng `recent_history` ở kênh được cấp quyền đọc kho lịch sử. |

@@ -15,10 +15,10 @@ Alya là bot Discord viết bằng TypeScript. Bot trả lời khi được ment
 ## Tính năng
 
 - **Chat và bộ nhớ.** Alya hiểu chuỗi reply, tìm tin bằng SQLite FTS trong kênh hiện tại và có thể đọc trích đoạn quanh một kết quả. Mem0 OSS lưu ký ức cá nhân theo người và kênh, cùng ký ức chung của kênh. Người dùng quản lý dữ liệu của mình qua `/memory`.
-- **Web, thời tiết và vision.** Alya tìm và đọc trang qua 9router, dẫn nguồn đã dùng và tra dự báo qua wttr.in với Open-Meteo dự phòng. Khi bật vision, bot có thể đọc ảnh đính kèm và ảnh liên quan trong ngữ cảnh Discord.
+- **Web, thời tiết và vision.** Khi đã cấu hình 9router, Alya tự tìm nguồn cho thông tin chưa chắc hoặc có thể đã đổi và dẫn nguồn đã dùng. Lời chào và chat xã giao được trả lời trực tiếp. Dự báo dùng wttr.in với Open-Meteo dự phòng. Khi bật vision, Alya có thể đọc ảnh liên quan trong ngữ cảnh Discord.
 - **Heartbeat.** Quản trị viên Alya đặt lịch qua chat để nhắc một lần, lặp theo khoảng thời gian hoặc chạy theo cron. Báo cáo gửi vào kênh lưu lịch và tắt ping.
 - **Kiểm duyệt và theo dõi.** Jev sàng lọc đầu vào, kết quả công cụ và lời đáp. Hy4-flash phân loại dự phòng. `/alya usage` xem ledger chi phí và `/alya trace` xem hoạt động công cụ.
-- **Skill.** Alya dùng gói Agent Skills nguyên văn từ ClawHub, skills.sh và Hermes. Sau khi cập nhật, phải cài và kích hoạt các pin trong kho để Discord dùng được skill. Dịch và đọc/tóm tắt link có gói ngoài. Thời tiết, tóm tắt kênh, tìm bài arXiv, tin mới và tạo ảnh dùng công cụ trực tiếp. [Danh mục và cách gọi](docs/van-hanh.md#kho-skill-ngoài)
+- **Skill.** Alya tự chọn skill phù hợp từ các gói Agent Skills đã cài và kích hoạt. Model gọi `skill_view` để đọc nguyên văn trước khi làm. Người dùng có thể mô tả việc cần làm hoặc nhắc tên skill. [Danh mục và cách dùng](docs/van-hanh.md#kho-skill-ngoài)
 - **Pilot Discord.** Mặc định tắt. Pilot cho phép đọc tên máy chủ, tên hiển thị của thành viên và ghim hoặc bỏ ghim qua thẻ xác nhận riêng tư.
 - **Tạo ảnh.** Mặc định tắt. `main` hỗ trợ Gemini Flash Image qua 9router khi đã bật vision. Route Cloudflare FLUX đang ở [PR #12](https://github.com/KhoaDayy/Alya/pull/12).
 
@@ -39,7 +39,7 @@ src/
 └── db/ · budget/      SQLite, migration, trace và ledger
 ```
 
-Gateway lọc guild và kênh, tải ngữ cảnh rồi chuyển lượt qua **guard → registry và policy → dispatcher → result-budget → trace**. Guard phân loại yêu cầu. Registry chọn tool theo quyền và trạng thái dịch vụ. Dispatcher kiểm tra tham số, kiểm lại quyền và chạy tuần tự. Result-budget giới hạn dữ liệu trả về model, trace ghi metadata từng lời gọi. Chat và heartbeat dùng chung vòng gọi model. Guard kiểm tra lời đáp trước khi gửi.
+Gateway lọc guild và kênh, tải ngữ cảnh rồi chuyển lượt qua **guard → registry và policy → dispatcher → result-budget → trace**. Guard kiểm duyệt và cung cấp tín hiệu định tuyến. Registry cấp tool theo quyền và trạng thái dịch vụ. System prompt của lượt chat thường liệt kê skill đủ điều kiện và công cụ sẵn có theo nhóm để model tự chọn. Dispatcher kiểm tra tham số, kiểm lại quyền và chạy tuần tự. Result-budget giới hạn dữ liệu trả về model, trace ghi metadata từng lời gọi. Chat và heartbeat dùng chung vòng gọi model. Guard kiểm tra lời đáp trước khi gửi.
 
 ## Cài đặt nhanh
 
