@@ -52,7 +52,7 @@ export function createUsageLedger(db: Database.Database, now = () => new Date())
     settleTool(id: number | bigint, cost: number) {
       const pending = repository.reservation(id);
       if (!pending) return 'settled';
-      if (!Number.isSafeInteger(cost) || cost < 0 || cost > pending.cost) {
+      if (!Number.isSafeInteger(cost) || cost < 0) {
         repository.markUnpriced(id, pending.model);
         return 'unpriced';
       }

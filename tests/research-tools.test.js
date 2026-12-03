@@ -56,7 +56,9 @@ test('web tools use provider IDs, restrict extract to user/search URLs, and atta
 
 for (const { kind, response, override, reserved, spent } of [
   { kind: 'search', response: { provider: 'brave-search', usage: { queries_used: 1, search_cost_usd: 0.001 } },
-    reserved: 0.007, spent: 0.005 },
+    reserved: 0.007, spent: 0.001 },
+  { kind: 'search', response: { provider: 'brave-search', usage: { queries_used: 2, search_cost_usd: 0.012 } },
+    reserved: 0.007, spent: 0.012 },
   { kind: 'search', response: { provider: 'exa' }, reserved: 0.007, spent: 0.007 },
   { kind: 'search', response: { provider: 'tavily', usage: { search_cost_usd: 0 } }, reserved: 0.007, spent: 0.007 },
   { kind: 'search', response: { usage: { search_cost_usd: 0 } }, reserved: 0.007, spent: 0.007 },
@@ -65,6 +67,7 @@ for (const { kind, response, override, reserved, spent } of [
     override: '0.003', reserved: 0.003, spent: 0.001 },
   { kind: 'fetch', response: { provider: 'jina-reader', usage: { fetch_cost_usd: 0 } },
     reserved: 0.001, spent: 0.001 },
+  { kind: 'fetch', response: { usage: { fetch_cost_usd: 0.008 } }, reserved: 0.001, spent: 0.008 },
   { kind: 'fetch', response: {}, override: '0.003', reserved: 0.003, spent: 0.003 },
 ]) {
   test(`${kind} combo reserves ${reserved} and settles ${spent} for provider ${response.provider ?? 'missing'}`, async t => {
@@ -92,7 +95,7 @@ for (const { kind, response, override, reserved, spent } of [
   });
 }
 
-test('a failed combo retains its reservation and an underfunded combo fails closed', async t => {
+test('a failed combo retains its reservation and settlement above the hold reduces the remaining budget', async t => {
   const db = openDatabase(':memory:');
   t.after(() => db.close());
   const ledger = createUsageLedger(db);
@@ -105,11 +108,11 @@ test('a failed combo retains its reservation and an underfunded combo fails clos
   const toolConfig = readToolConfig({ AI_WEB_SEARCH_MODEL: 'search-combo', AI_WEB_SEARCH_PRICE_USD: '0.004' });
   const underfunded = createRouterTools({ ...config, ...toolConfig }, ledger,
     async () => Response.json({ provider: 'brave-search', results: [] }));
-  assert.equal((await underfunded.search('news', scope)).status, 'unavailable');
-  assert.equal(ledger.summary().spent, 0);
-  assert.equal(ledger.summary().reserved, 0.011 * picosPerUsd);
-  assert.equal(ledger.summary().unpriced, 1);
-  assert.equal(ledger.reserveTool('guild', 'author', 'search', 'search-combo').status, 'unpriced');
+  assert.equal((await underfunded.search('news', scope)).status, 'ok');
+  assert.equal(ledger.summary().spent, 0.005 * picosPerUsd);
+  assert.equal(ledger.summary().reserved, 0.007 * picosPerUsd);
+  assert.equal(ledger.summary().unpriced, 0);
+  assert.equal(ledger.reserveTool('guild', 'author', 'search', 'search-combo', 4_988_500_000_000).status, 'limit');
 });
 
 test('daily tool quota is shared across guilds and rolls over at midnight in Vietnam', t => {
