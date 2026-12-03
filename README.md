@@ -60,6 +60,48 @@ Khi log báo Alya đã online và đăng ký slash command, thử các lệnh sa
 
 Khởi động lại Alya rồi chạy `/alya channel list` lần nữa để kiểm tra dữ liệu đã lưu. SQLite mặc định ở `data/alya.sqlite`.
 
+## Pilot công cụ Discord
+
+Các công cụ Discord mặc định tắt. Thêm guild thử vào `ALLOWED_GUILD_IDS`, dùng `/alya channel add` để bật một kênh văn bản thử, rồi đặt `DISCORD_ACTION_ALLOWLIST` trong môi trường triển khai và khởi động lại Alya. Mỗi mục có dạng `guild_id:channel_id:action`, phân cách bằng dấu phẩy. Thay hai ID mẫu bằng ID của guild và kênh thử.
+
+```dotenv
+DISCORD_ACTION_ALLOWLIST=111111111111111111:222222222222222222:discord_pin_message,111111111111111111:222222222222222222:discord_unpin_message
+```
+
+Có thể bật riêng `discord_get_server_info` hoặc `discord_get_member_info` theo cùng cú pháp. Với hai công cụ đọc, bot và người yêu cầu cần `VIEW_CHANNEL`. Để dùng menu chọn thành viên, người yêu cầu còn cần `USE_APPLICATION_COMMANDS`.
+
+Với ghim và bỏ ghim, cấp `VIEW_CHANNEL`, `READ_MESSAGE_HISTORY` và `PIN_MESSAGES` cho cả bot lẫn vai trò người thử trong kênh pilot. Người thử cần thêm `USE_APPLICATION_COMMANDS`. Giữ scope cài đặt `bot` và `applications.commands`. Để `Administrator` tắt cho role của bot. [Quyền Discord](https://docs.discord.com/developers/topics/permissions#permissions-bitwise-permission-flags) · [API ghim và bỏ ghim](https://docs.discord.com/developers/resources/message#pin-message)
+
+Trong guild thử, dùng tin nhắn mẫu và mở **Ứng dụng → Alya · Ghim hoặc bỏ ghim** trên chính tin đó. Kiểm tra link và trạng thái trên thẻ riêng tư. Bấm **Xác nhận** trong hai phút bằng tài khoản đã mở thẻ, rồi mở lại menu để bỏ ghim. Thử thêm với thành viên thiếu `PIN_MESSAGES` và ở kênh ngoài pilot. Cả hai lần phải bị từ chối và trạng thái ghim phải giữ nguyên.
+
+### Tắt ghi khẩn cấp
+
+1. Dừng mọi tiến trình Alya dùng cấu hình pilot. Xóa hai loại mục `discord_pin_message` và `discord_unpin_message` khỏi `DISCORD_ACTION_ALLOWLIST`. Đặt biến thành rỗng để tắt cả các công cụ đọc Discord.
+2. Trong đúng file `SQLITE_PATH`, chạy transaction dưới đây bằng SQLite khi các tiến trình đã dừng. Transaction hủy các đề xuất ghim/bỏ ghim có thể chờ thực thi và lưu một sự kiện audit cho mỗi đề xuất.
+3. Khởi động lại với cấu hình mới. Khi đối chiếu các thao tác từng ở trạng thái `sending` hoặc `execution_unknown`, kiểm tra trạng thái ghim trên Discord trước khi quyết định làm lại. Nếu bật pilot trở lại, dùng menu để tạo đề xuất mới.
+
+```sql
+BEGIN IMMEDIATE;
+INSERT INTO discord_action_audit (action_id, event, reason, occurred_at)
+SELECT id, 'cancelled', 'pilot_disabled', unixepoch() * 1000
+FROM discord_pending_actions
+WHERE status IN ('proposed', 'pending', 'claimed');
+UPDATE discord_pending_actions
+SET status = 'cancelled', updated_at = unixepoch() * 1000
+WHERE status IN ('proposed', 'pending', 'claimed');
+COMMIT;
+```
+
+### Theo dõi pilot
+
+Dùng `/alya trace` trong kênh pilot để xem tool bị từ chối, gồm `denied` và `invalid_args`. Tra `discord_action_audit` cùng `discord_pending_actions` để xem các đề xuất đã được lưu. Hai bảng liên kết qua `discord_action_audit.action_id = discord_pending_actions.id`. Các trường `turn_id` và `call_id` nối đề xuất với `tool_runs`.
+
+- `denied` sau khi có đề xuất cần được đối chiếu với quyền của requester và bot, allowlist và trạng thái đích. Xem mã `reason` trong audit.
+- `execution_unknown` nghĩa là cần đối chiếu trạng thái ghim thực tế trước khi gửi lại. Xem sự kiện `reconciled` và lý do tương ứng nếu đã có kết quả đọc lại.
+- `rate_limited` với lý do `discord_rate_limit` là giới hạn từ Discord (429 hoặc cooldown của REST). Chờ giới hạn qua trước khi tạo đề xuất mới. Lý do `claim_quota` là giới hạn của Alya.
+
+Rà soát các từ chối bất ngờ, kết quả chưa xác định và 429 trong guild thử trước khi thêm kênh hoặc guild.
+
 ## Lịch Heartbeat
 
 Tài khoản trong `BOT_ADMIN_IDS` có thể mention Alya để tạo và quản lý lịch trong kênh đã bật. Báo cáo luôn gửi về kênh lưu lịch và tắt ping người dùng.
