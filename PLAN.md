@@ -177,7 +177,7 @@ Persona đang dùng nằm trong [SOUL.md](SOUL.md). Nội dung mô tả động 
 
 | Mốc | Nội dung | Kiểm chứng |
 |---|---|---|
-| M0 | Khung dự án, config, DB, migration, whitelist, slash command khung. Hướng dẫn cài 9router với key `alya`, route `deepinfra/tencent/Hy4-flash` và Caveman/Ponytail/RTK tắt | `npm test`, bot online trên server test, gọi thử Hy4-flash qua 9router |
+| M0 | Khung dự án, config, DB, migration, whitelist, slash command khung. Hướng dẫn cài 9router với key `alya`, route `deepinfra/tencent/Hy4-flash` và Caveman/Ponytail/RTK tắt | `pnpm test`, bot online trên server test, gọi thử Hy4-flash qua 9router |
 | M1 | Trả lời mention/reply + SOUL + ngữ cảnh nhiều người + hàng đợi + ledger + chặn ngân sách | Chat thử nhóm 3 người, kiểm tra tên/ngữ cảnh |
 | M2 | Vision: ảnh chính + caption ảnh phụ + cache | Gửi 1 ảnh, rồi 4 ảnh trong một tin |
 | M3 | Bộ nhớ: mem0 OSS (kiểm tra vector store lưu ra đĩa), embedder bge-m3 qua 9router, tool `remember`, `search_history`, review ngầm, lọc nhạy cảm, `/memory` | Kể một sở thích, khởi động lại bot, hôm sau hỏi lại. `/memory forget` xóa sạch. Kể số điện thoại thì không bị lưu |

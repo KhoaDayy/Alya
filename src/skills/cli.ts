@@ -20,7 +20,7 @@ const options = {
   'expect-sha256': { type: 'string' }, profile: { type: 'string' }, json: { type: 'boolean' },
   revoke: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
 } as const;
-const usage = `Usage: npm run skills -- <command>
+const usage = `Usage: pnpm run skills <command>
   install <id> (--version <semver> | --commit <40-hex>) [--profile <file>] [--activate --expect-sha256 <digest>]
   update  <id> (--version <semver> | --commit <40-hex>) [--profile <file>] [--activate --expect-sha256 <digest>]
   list [--json]

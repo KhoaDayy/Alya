@@ -43,7 +43,7 @@ Gateway lọc guild và kênh, tải ngữ cảnh rồi chuyển lượt qua **g
 
 ## Cài đặt nhanh
 
-Dùng **Node.js 22 từ 22.12 trở lên**. Chạy tại thư mục gốc của repo. Nếu chưa có `.env`, tạo từ [mẫu](.env.example).
+Dùng **Node.js 22 từ 22.13 trở lên** và **pnpm 11.18.0**. Chạy tại thư mục gốc của repo. Nếu chưa có `.env`, tạo từ [mẫu](.env.example).
 
 ```powershell
 Copy-Item .env.example .env
@@ -72,12 +72,12 @@ Lấy token và ID máy chủ theo phần [Thiết lập Discord](#thiết-lập
 Kết nối DeepInfra trong 9router và cấp cho key của Alya hai route `deepinfra/tencent/Hy4-flash` và `deepinfra/BAAI/bge-m3` cho chat và embedding. Thêm route Gemini, Brave hoặc Exa theo tính năng cần dùng. Alya gọi `jev-1.14.0` trực tiếp qua TypeSafe khi có key. [Cấu hình và kiểm tra 9router](docs/van-hanh.md#9router-và-kiểm-tra-provider)
 
 ```sh
-npm ci
-npm run build
-npm start
+pnpm install --frozen-lockfile
+pnpm run build
+pnpm start
 ```
 
-Có thể dùng `npm.cmd` trên Windows nếu PowerShell chặn script `npm.ps1`. Khi để trống `AI_API_KEY`, bot vẫn đăng ký slash command và có thể quản lý kênh. Sau khi bot online, dùng `/alya channel add` rồi mention Alya trong kênh đó để thử chat.
+Có thể dùng `pnpm.cmd` trên Windows nếu PowerShell chặn script `pnpm.ps1`. Khi để trống `AI_API_KEY`, bot vẫn đăng ký slash command và có thể quản lý kênh. Sau khi bot online, dùng `/alya channel add` rồi mention Alya trong kênh đó để thử chat.
 
 ## Thiết lập Discord
 
@@ -95,8 +95,8 @@ Có thể dùng `npm.cmd` trên Windows nếu PowerShell chặn script `npm.ps1`
 | `/alya trace` | Xem riêng tối đa 20 lời gọi công cụ gần đây trong kênh được phép mà người gọi có quyền xem. |
 | `/memory view`, `/memory off`, `/memory on`, `/memory forget` | Xem ký ức, tắt lưu và tra cứu bộ nhớ, bật lại, hoặc xóa ký ức cùng bản lưu tin của mình trong máy chủ. Các phản hồi đều riêng tư. |
 
-- **Cài skill.** Sau `npm run build`, chạy `.\scripts\install-skills.ps1` từ thư mục gốc để cài và kích hoạt toàn bộ pin. Có thể chạy `npm run skills -- --help` để cài từng gói. [Hướng dẫn cài, gỡ và rollback](docs/van-hanh.md#kho-skill-ngoài)
-- **Nâng cấp kho skill.** Sau khi triển khai, `toby-translate` vẫn hiện là `active` nếu đã được kích hoạt trong kho cũ. Alya bỏ qua gói này trong Discord. Chạy `npm run skills -- remove clawhub:tobeyrebecca/toby-translate` trên kho đó để gỡ gói.
+- **Cài skill.** Sau `pnpm run build`, chạy `.\scripts\install-skills.ps1` từ thư mục gốc để cài và kích hoạt toàn bộ pin. Dùng `pnpm run skills --help` để xem cách cài từng gói. [Hướng dẫn cài, gỡ và rollback](docs/van-hanh.md#kho-skill-ngoài)
+- **Nâng cấp kho skill.** Sau khi triển khai, `toby-translate` vẫn hiện là `active` nếu đã được kích hoạt trong kho cũ. Alya bỏ qua gói này trong Discord. Chạy `pnpm run skills remove clawhub:tobeyrebecca/toby-translate` trên kho đó để gỡ gói.
 - **Ghim thử.** Thêm các action `discord_pin_message` và `discord_unpin_message` vào `DISCORD_ACTION_ALLOWLIST` cho kênh thử và khởi động lại. Chọn **Ứng dụng → Alya · Ghim hoặc bỏ ghim** trên tin nhắn rồi xác nhận. Khi cần tắt gấp, dừng bot, bỏ các action ghi và hủy đề xuất còn chờ trước khi khởi động lại. [Quyền, kiểm tra và tắt khẩn cấp](docs/van-hanh.md#pilot-discord)
 - **Lịch.** Mention Alya trong kênh đã bật, ví dụ “nhắc tớ họp lúc 09:00 ngày mai”, “tóm tắt kênh mỗi 30 phút” hoặc “báo cáo mỗi tối lúc 21:00” (cron `0 21 * * *` theo giờ Việt Nam). [Quản lý lịch và chạy bù](docs/van-hanh.md#heartbeat)
 - **Dữ liệu.** Migration SQLite chạy tự động khi mở DB. Mặc định, DB chính là `data/alya.sqlite`, vector Mem0 ở `data/alya.sqlite.mem0` và kho skill ở `data/skills-store.sqlite`. [Sao lưu và khôi phục](docs/van-hanh.md#dữ-liệu-và-sao-lưu)
@@ -104,11 +104,11 @@ Có thể dùng `npm.cmd` trên Windows nếu PowerShell chặn script `npm.ps1`
 ## Phát triển
 
 ```sh
-npm test
-npm test -- --test-concurrency=1
+pnpm test
+pnpm test --test-concurrency=1
 ```
 
-`npm test` tự build. Dùng lệnh thứ hai để chạy tuần tự trên máy ít tài nguyên.
+`pnpm test` tự build. Dùng lệnh thứ hai để truyền `--test-concurrency=1` cho Node.js và chạy các tệp test tuần tự. Đặt các cờ ngay sau tên script khi gọi qua pnpm.
 
 - **Tool.** Dùng [`defineTool`](src/tools/definition.ts) với schema Zod và metadata về quyền, loại lượt, hiệu ứng, giới hạn kết quả. Đưa tool vào danh sách truyền cho registry ở [lượt chat](src/discord/chat-response.ts) hoặc [báo cáo heartbeat](src/heartbeat/report.ts). Heartbeat chỉ nhận tool đọc.
 - **Slash command.** Tạo `src/commands/entries/<tên>.command.ts` và export default một `SlashCommand` có `definition` và `execute`. Registry tự nạp file đã build và bot đăng ký lệnh theo guild.

@@ -9,7 +9,7 @@
 
 ## 9router và kiểm tra provider
 
-1. Chạy 9router trên loopback nếu dùng cùng máy với Alya. Endpoint mặc định của Alya là `http://127.0.0.1:20128/v1`. Với 9router CLI trên Windows, chạy `npx.cmd 9router --host 127.0.0.1 --port 20128` và dùng terminal khác để tiếp tục. [9router CLI](https://github.com/decolua/9router/tree/master/cli)
+1. Chạy 9router trên loopback nếu dùng cùng máy với Alya. Endpoint mặc định của Alya là `http://127.0.0.1:20128/v1`. Với 9router CLI trên Windows, chạy `pnpm dlx 9router --host 127.0.0.1 --port 20128` và dùng terminal khác để tiếp tục. [9router CLI](https://github.com/decolua/9router/tree/master/cli)
 2. Kết nối DeepInfra trong dashboard. Nếu cần cấu hình thủ công, tạo provider **OpenAI Compatible** loại **Chat Completions** với prefix `deepinfra` và base URL `https://api.deepinfra.com/v1/openai`. Kiểm tra cả hai route `deepinfra/tencent/Hy4-flash` và `deepinfra/BAAI/bge-m3`. BGE-M3 tạo embedding 1.024 chiều cho bộ nhớ. [Hy4-flash](https://deepinfra.com/tencent/Hy4-flash/api) · [BGE-M3](https://deepinfra.com/BAAI/bge-m3)
 3. Bật **Require API Key**, tạo key riêng cho Alya và giới hạn key theo các route cần dùng. Giữ route chat cố định và tắt fallback sang model khác, retry tính phí và các chế độ sửa prompt cho kết nối Alya. Client gửi `X-9Router-Token-Saver: off`. [Client 9router của Alya](../src/providers/9router/client.ts)
 4. Nếu dùng vision, kết nối Gemini và cấp quyền gọi `gemini/gemini-2.5-flash`. Bật `AI_VISION_ENABLED=true` sau khi kiểm tra route. Để tạo ảnh trên `main`, cấp thêm quyền cho `gemini/gemini-2.5-flash-image` và đặt route đó trong `AI_IMAGE_MODEL`. Alya sàng lọc prompt và ảnh trả về trước khi gửi file. [Bảng giá và tên model được chấp nhận](../src/budget/pricing.ts)
@@ -20,8 +20,8 @@ Trong mỗi lượt chat thường, Alya cấp `web_search` và `web_extract` th
 Sau khi điền cấu hình và build, chạy lệnh tương ứng. Cả hai kiểm tra `/api/health`, rồi gửi một request tính phí đến model. Lệnh thứ hai gửi ảnh mẫu. Ledger được ghi vào cùng `SQLITE_PATH` với bot nếu dùng chung cấu hình. [Mã kiểm tra 9router](../src/llm/check-router.ts)
 
 ```sh
-npm run check:router
-npm run check:router -- --vision
+pnpm run check:router
+pnpm run check:router --vision
 ```
 
 Nếu thiếu `JEV_API_KEY` hoặc Jev không trả kết quả dùng được trong thời gian giới hạn, guard dùng Hy4-flash dự phòng. Khi cấu hình Jev, key nằm ở TypeSafe và lượt gọi dùng chung ledger của bot. [Tích hợp Jev](../src/providers/jev.ts)
@@ -77,9 +77,9 @@ Sáu pin Hermes trong bảng dùng cùng [commit `6bbc299e52dc418fdf1b8387546a9b
 Chạy từ thư mục gốc để cài và kích hoạt mọi pin trong `skills/` và `optional-skills/`.
 
 ```powershell
-npm run build
+pnpm run build
 .\scripts\install-skills.ps1
-npm run skills -- list --json
+pnpm run skills list --json
 ```
 
 Script bỏ qua gói đã active đúng pin và profile, dùng `update` nếu gói đang active với cấu hình khác, và dừng khi staging lệch pin hoặc bị chặn. CLI kiểm tra frontmatter `name`, `description` và tên thư mục theo chuẩn Agent Skills trước khi duyệt gói. Toàn văn `SKILL.md` được giữ nguyên byte. [Đặc tả Agent Skills](https://agentskills.io/specification)
@@ -87,7 +87,7 @@ Script bỏ qua gói đã active đúng pin và profile, dùng `update` nếu g�
 Sau khi triển khai bản dùng `translate-agent`, `toby-translate` vẫn có trạng thái `active` trong những kho đã kích hoạt gói này. Runtime Discord bỏ qua gói cũ. Chạy lệnh sau trên kho đang dùng để gỡ gói.
 
 ```powershell
-npm run skills -- remove clawhub:tobeyrebecca/toby-translate
+pnpm run skills remove clawhub:tobeyrebecca/toby-translate
 ```
 
 Để cài riêng một gói, đặt `$skillDir` thành thư mục tương ứng trong bảng. Mẫu PowerShell tự chọn cờ theo loại pin.
@@ -97,27 +97,27 @@ $skillDir = 'skills/translation/translate-agent'
 $pin = Get-Content -Raw "$skillDir/pin.json" | ConvertFrom-Json
 $revision = if ($pin.commit) { @('--commit', $pin.commit) } else { @('--version', $pin.version) }
 $installArgs = @('install', $pin.canonicalId) + $revision + @('--profile', "$skillDir/profile.json")
-npm run skills -- @installArgs
+pnpm run skills @installArgs
 ```
 
 Kiểm tra trạng thái `staged`, verdict `clean`, danh sách file, capability và trường `sha256` khớp `rawManifestSha256` trong pin trước khi kích hoạt. Lần kích hoạt dùng lại chính bytes đã staging và cùng profile.
 
 ```powershell
-npm run skills -- @installArgs --activate --expect-sha256 $pin.rawManifestSha256
-npm run skills -- list --json
+pnpm run skills @installArgs --activate --expect-sha256 $pin.rawManifestSha256
+pnpm run skills list --json
 ```
 
 Khi cập nhật, dùng `update` thay `install` ở cả hai bước, với pin và profile mới. Khi gỡ, có thể thêm `--revoke` để chặn digest đó trên mọi ID dùng chung bundle. Kho giữ các bản đã tải để audit và rollback.
 
 ```powershell
-npm run skills -- remove $pin.canonicalId
+pnpm run skills remove $pin.canonicalId
 ```
 
 Để rollback, lấy SHA-256 của một generation đã từng được duyệt. Thay giá trị mẫu trước khi chạy. Triển khai lại pin và profile runtime tương ứng với generation đó để Discord nhận bản cũ.
 
 ```powershell
 $previousSha256 = '<sha256-của-generation-đã-duyệt>'
-npm run skills -- rollback $pin.canonicalId --expect-sha256 $previousSha256
+pnpm run skills rollback $pin.canonicalId --expect-sha256 $previousSha256
 ```
 
 Profile CLI có thể đặt `alias`, `category`, `intentProfile` và `allowedCapabilities`. Mặc định gói chưa có alias và chưa được cấp công cụ. Runtime còn đối chiếu profile, digest và quyền tại từng lượt. Skill ngoài chạy như hướng dẫn văn bản trong chat. Quét tĩnh hỗ trợ cách ly gói có vấn đề. Khi tài liệu upstream của summarize nhắc `fetch-content`, chỉ cài gói summarize. Bản tóm tắt qua reply vào tin có URL cũng có luồng Discord sẵn có.
