@@ -45,7 +45,7 @@ test('help at the actual operator entry point does not open the bot or create a 
     encoding: 'utf8', env: { ...process.env, ALYA_SKILLS_STORE: storePath },
   });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /npm run skills/);
+  assert.match(result.stdout, /^Usage: pnpm run skills <command>/);
   assert.equal(existsSync(storePath), false);
 });
 

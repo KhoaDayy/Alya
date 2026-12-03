@@ -3,18 +3,19 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@11.18.0",
   "engines": {
-    "node": "^22.12.0"
+    "node": "^22.13.0"
   },
   "scripts": {
     "build": "tsc",
     "skills": "node dist/skills/cli.js",
     "start": "node --env-file-if-exists=.env dist/index.js",
-    "test": "npm run build && node --test",
+    "test": "pnpm run build && node --test",
     "check:router": "node --env-file-if-exists=.env dist/llm/check-router.js"
   },
   "dependencies": {
-    "better-sqlite3": "^13.0.0",
+    "better-sqlite3": "catalog:",
     "cron-parser": "5.10.7",
     "discord.js": "^14.28.0",
     "mem0ai": "3.3.1",
@@ -28,10 +29,5 @@
     "@types/node": "^22.0.0",
     "@types/yauzl": "3.4.0",
     "typescript": "^5.9.3"
-  },
-  "overrides": {
-    "mem0ai": {
-      "better-sqlite3": "$better-sqlite3"
-    }
   }
 }

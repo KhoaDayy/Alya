@@ -1,8 +1,8 @@
 $ErrorActionPreference = 'Stop'
-$npm = (Get-Command npm.cmd -ErrorAction Stop).Source
+$pnpm = (Get-Command pnpm -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 
 function Invoke-Skills {
-    $output = & $npm run --silent skills -- @args
+    $output = & $pnpm run --silent skills @args
     if ($LASTEXITCODE -ne 0) {
         throw "Skills CLI failed for: $args. $($output -join [Environment]::NewLine)"
     }
