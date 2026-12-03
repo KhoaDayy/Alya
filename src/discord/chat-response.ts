@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import type { UsageLedger } from '../budget/ledger.js';
 import type { ModerationEvent } from '../db/channel-incidents.js';
 import type { ToolTrace } from '../db/tool-trace.js';
+import { loadChatGuidance } from '../harness/chat-guidance.js';
+import type { ChatGuidance } from '../harness/chat-guidance.js';
 import { heartbeatRequest } from '../heartbeat/manage.js';
 import type { HeartbeatManager } from '../heartbeat/manage.js';
 import { runChatTurn } from '../llm/agent-turn.js';
@@ -15,6 +17,7 @@ import { createRouterClient } from '../providers/9router/client.js';
 import type { GeneratedImage, RouterTools, WebSource } from '../providers/9router/tools.js';
 import type { ExternalSkills } from '../skills/external-catalog.js';
 import type { ToolExecutionContext, ToolPermission } from '../tools/contracts.js';
+import { withToolDescription } from '../tools/definition.js';
 import { defineRecentHistoryTool } from '../tools/recent-history.js';
 import { createToolRegistry } from '../tools/registry.js';
 import { formatToolResult } from '../tools/result-budget.js';
@@ -89,6 +92,7 @@ export type ChatResponseOptions = {
   captionCache: CaptionCache;
   router: { baseURL: string; apiKey: string; chatModel: string; visionModel: string; visionEnabled: boolean };
   soul: string;
+  chatGuidance?: ChatGuidance;
   memory?: MemoryService;
   guard?: Guard;
   onBlocked?: (event: ModerationEvent) => void;
@@ -101,7 +105,20 @@ export type ChatResponseOptions = {
 };
 
 export function createChatResponder(options: ChatResponseOptions) {
-  const { ledger, soul, guard, heartbeat, onError } = options;
+  const { ledger, soul, guard, heartbeat, onError, chatGuidance = loadChatGuidance().guidance } = options;
+  const { sections, toolDescriptions } = chatGuidance;
+  function describeTool(name: string) {
+    switch (name) {
+      case 'search_history':
+        return `Tìm tin lưu trong 90 ngày của đúng kênh hiện tại, có thể giới hạn theo ngày. ${toolDescriptions.search_history} Khi dẫn tin, dùng URL do công cụ trả.`;
+      case 'search_recent_messages':
+        return `${toolDescriptions.search_recent_messages}, cùng kênh Discord.`;
+      case 'clarify':
+        return `${toolDescriptions.clarify} Sau đó chờ người dùng trả lời.`;
+      default:
+        return Object.hasOwn(toolDescriptions, name) ? toolDescriptions[name as keyof typeof toolDescriptions] : undefined;
+    }
+  }
   const router = createRouterClient(options.router);
   const vision = createVision(router, ledger, options.captionCache, options.router.visionModel, options.router.visionEnabled);
 
@@ -288,9 +305,10 @@ export function createChatResponder(options: ChatResponseOptions) {
       registry.register(skills.tool);
     }
     const canContinue = turn.isAllowed;
-    const messages = buildChatPrompt(message, alyaId, soul, history, imagesByMessage, preparedImages, canInspectImages,
+    const promptTools = registry.definitions.map(tool => withToolDescription(tool, describeTool(tool.function.name)));
+    const messages = buildChatPrompt(message, alyaId, soul, history, imagesByMessage, sections, preparedImages, canInspectImages,
       canReadArchive() && recalled ? recalled : undefined, Boolean(memory), Boolean(explicit), route,
-      heartbeatTool ? heartbeatAction : undefined, registry.definitions,
+      heartbeatTool ? heartbeatAction : undefined, promptTools,
       skills?.index, replyChain.map(entry => entry.id));
     const useVision = Boolean(preparedImages?.primaryUrl);
     const result = await runChatTurn(router, ledger, {
@@ -328,6 +346,7 @@ export function createChatResponder(options: ChatResponseOptions) {
         return formatted;
       },
       isToolAllowed: skills?.isToolAllowed,
+      describeTool,
       hasClarification: () => Boolean(research?.question()),
       onDispatch: event => {
         skills?.onDispatch(event);

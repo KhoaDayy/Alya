@@ -17,17 +17,16 @@ import { createRouterTools } from '../providers/9router/tools.js';
 import { readScores } from '../providers/jev.js';
 import type { Jev } from '../providers/jev.js';
 import { createCaptionCache } from '../vision/caption-cache.js';
-import type { ReplayInput } from './fixtures.js';
 import { createReplayDiscord } from './replay-discord.js';
-import type { ReplayResult } from './replay.js';
+import type { ReplayResult, ReplayWorkerData } from './replay.js';
 
 const routerConfig = {
   baseURL: 'https://router.example/v1', apiKey: 'fixture-key',
   chatModel: deepInfraChatRoute, visionModel: geminiVisionRoute, visionEnabled: false,
 };
 
-async function runReplay(fixture: ReplayInput): Promise<ReplayResult> {
-  const { id, input, state, adapters } = fixture;
+async function runReplay(fixture: ReplayWorkerData): Promise<ReplayResult> {
+  const { id, input, state, adapters, chatGuidance } = fixture;
   const scope = { guildId: input.guildId, channelId: input.channelId };
   const now = Date.parse(input.at);
   const discord = createReplayDiscord(fixture);
@@ -55,7 +54,8 @@ async function runReplay(fixture: ReplayInput): Promise<ReplayResult> {
       const index = result.modelRequests.length;
       const step = adapters.model[index];
       if (!step) return failAdapter('chat completion');
-      result.modelRequests.push({ messages: body.messages, offered: (body.tools ?? []).flatMap(tool => (
+      const tools = body.tools ?? [];
+      result.modelRequests.push({ messages: body.messages, tools, offered: tools.flatMap(tool => (
         tool.type === 'function' ? [tool.function.name] : []
       )) });
       message = 'text' in step ? { content: step.text } : {
@@ -143,7 +143,7 @@ async function runReplay(fixture: ReplayInput): Promise<ReplayResult> {
       archive, store: memoryStore, channels, allowedGuildIds, router, ledger, model: routerConfig.chatModel, guard,
     }) : undefined;
     const closeChat = registerChat(discord.client, {
-      ledger, soul, guard, memory, trace, channels, allowedGuildIds,
+      ledger, soul, chatGuidance, guard, memory, trace, channels, allowedGuildIds,
       router: routerConfig, captionCache: createCaptionCache(db),
       routerTools: createRouterTools({ ...routerConfig, searchModel: 'exa', fetchModel: 'exa' }, ledger, fakeFetch),
       onBlocked: event => { result.blocked.push(event.stage); },
@@ -167,4 +167,4 @@ async function runReplay(fixture: ReplayInput): Promise<ReplayResult> {
 }
 
 if (!parentPort) throw new Error('The harness replay worker requires a parent port');
-parentPort.postMessage(await runReplay(workerData as ReplayInput));
+parentPort.postMessage(await runReplay(workerData as ReplayWorkerData));

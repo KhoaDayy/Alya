@@ -16,6 +16,10 @@ export type ChatTool = {
   readonly prepare: (args: string) => PreparedTool;
 };
 
+export function withToolDescription(tool: ChatCompletionFunctionTool, description: string | undefined): ChatCompletionFunctionTool {
+  return description === undefined ? tool : { ...tool, function: { ...tool.function, description } };
+}
+
 export function defineTool<Schema extends z.ZodType>(
   name: string,
   description: string,
