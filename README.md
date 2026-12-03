@@ -165,7 +165,7 @@ Mỗi gói cần được kích hoạt riêng. Chọn một thư mục trong b�
 | Thư mục pin và profile | Cách gọi trong Discord |
 | --- | --- |
 | `skills/translation/toby-translate` | `Dùng skill toby-translate: dịch sang tiếng Việt ...`. Có thể reply vào tin cần dịch. Cách gọi `dich` vẫn dùng skill sẵn có. |
-| `skills/research/summarize` | `Tóm tắt https://example.org/bai-viet` hoặc `Tóm tắt đoạn sau: ...`. Hỏi đáp hoặc giải thích URL vẫn qua `doc-link`. |
+| `skills/research/summarize` | `Tóm tắt https://example.org/bai-viet` hoặc `Tóm tắt đoạn sau: ...`. Reply `Tóm tắt` vào tin có URL dùng luồng Discord sẵn có. Hỏi đáp hoặc giải thích URL vẫn qua `doc-link`. |
 | `optional-skills/communication/one-three-one-rule` | `Dùng skill one-three-one-rule: giúp tớ chọn giữa các phương án này ...`. Cài gói tùy chọn khi cần. |
 
 ```powershell

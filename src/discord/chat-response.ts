@@ -216,7 +216,8 @@ export function createChatResponder(options: ChatResponseOptions) {
     let blockedTool = false;
     const researchRouter = options.routerTools;
     const research = researchRouter && guard && route
-      ? createResearchTools(researchRouter, guard, vision, turn, text, route, () => { blockedTool = true; })
+      ? createResearchTools(researchRouter, guard, vision, turn, text, route, () => { blockedTool = true; },
+        replyChain[0]?.content)
       : undefined;
     const inspectImages = hasImagesToInspect ? {
       enabled: vision.enabled,

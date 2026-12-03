@@ -89,7 +89,10 @@ function chat(t, externalSkills, steps, fetchPage = () => assert.fail('unexpecte
   const respond = createChatResponder({
     ledger: { reserveChat: () => ({ status: 'reserved', id: 1 }), settleChat: () => 'settled' },
     router, soul: 'Alya', captionCache: {}, externalSkills,
-    guard: { route: async () => route, screen: async () => 'safe' },
+    guard: {
+      route: async ({ replyContext }) => ({ ...route, needsWeb: replyContext.some(text => text.includes(url)) }),
+      screen: async () => 'safe',
+    },
     routerTools: { canFetch: true, async fetch(link) { fetched.push(link); return fetchPage(link); } },
   });
   const author = { id: scope.userId, username: 'An' };
@@ -172,6 +175,28 @@ test('summarize reads a user URL with the native adapter and renders only verifi
   ], link => ({ status: 'ok', value: { url: link, title: 'Đo thời gian tải', content: 'Thời gian tải giảm.' } }));
   const reply = await session.send(`Tóm tắt ${url}`);
   assert.equal(reply, `Bản thử nghiệm giảm thời gian tải [Đo thời gian tải](${url}).`);
+  assert.deepEqual(session.fetched, [url]);
+});
+
+test('a bare summary request in a reply can read the linked page through the original flow', async t => {
+  const { runtime, install } = await pilot(t);
+  install();
+  const parent = `Bài viết về thời gian tải: ${url}`;
+  const session = chat(t, runtime, [
+    request => {
+      assert.deepEqual(transcript(request).replyChain, ['29']);
+      assert.equal(transcript(request).history[0].content, parent);
+      assert.ok(tools(request).includes('web_extract'));
+      return { tool_calls: [call('extract', 'web_extract', { urls: [url, bogusUrl] })] };
+    },
+    request => {
+      const read = result(request, 'extract');
+      assert.equal(read.status, 'partial');
+      assert.equal(read.issues[0].code, 'denied');
+      return { content: 'Bản thử nghiệm giảm thời gian tải [S1].' };
+    },
+  ], link => ({ status: 'ok', value: { url: link, title: 'Đo thời gian tải', content: 'Thời gian tải giảm.' } }));
+  assert.equal(await session.send('Tóm tắt', parent), `Bản thử nghiệm giảm thời gian tải [Đo thời gian tải](${url}).`);
   assert.deepEqual(session.fetched, [url]);
 });
 
@@ -272,6 +297,8 @@ test('activation stays within approved intents and removing the pilot restores t
     [`Dùng skill toby-translate: dịch đoạn sau`, 'toby-translate', undefined],
     [`Tóm tắt ${url}`, 'summarize', 'doc-link'],
     ['Tóm tắt đoạn sau: bản thử nghiệm kết thúc.', 'summarize', undefined],
+    ['Tóm tắt', undefined, undefined],
+    ['Tóm tắt đoạn sau:', undefined, undefined],
     ['Dùng skill one-three-one-rule: giúp tớ chọn', 'one-three-one-rule', undefined],
     ['Dùng skill dich', undefined, 'dich'],
     ['Dịch giúp tớ đoạn này', undefined, 'dich'],
