@@ -3,7 +3,11 @@ import { readDiscordConfig, readJevConfig, readRouterConfig, readToolConfig } fr
 import { createChannelIncidents } from './db/channel-incidents.js';
 import { createChannelWhitelist } from './db/channel-whitelist.js';
 import { openDatabase } from './db/database.js';
+import { createDiscordActionStore } from './db/discord-actions.js';
 import { createToolTrace } from './db/tool-trace.js';
+import { createDiscordActionExecutor, createDiscordActionTransport } from './discord/action-executor.js';
+import { createDiscordActionInteractions, pinActionRoute } from './discord/action-interactions.js';
+import { createDiscordActionPolicy, createDiscordActionReader } from './discord/action-policy.js';
 import { registerChat } from './discord/chat.js';
 import { registerGateway } from './discord/gateway.js';
 import { startHeartbeat } from './discord/heartbeat-runtime.js';
@@ -23,7 +27,7 @@ import { createJev } from './providers/jev.js';
 import { externalSkillProfiles } from './skills/external-profiles.js';
 import { openExternalSkills } from './skills/external-store.js';
 import { createCaptionCache } from './vision/caption-cache.js';
-import { Client, GatewayIntentBits, Partials } from 'discord.js';
+import { Client, Events, GatewayIntentBits, Partials } from 'discord.js';
 import { readFileSync } from 'node:fs';
 
 async function main(): Promise<void> {
@@ -42,11 +46,13 @@ async function main(): Promise<void> {
   let stopChat: (() => Promise<void>) | undefined;
   let stopMemory: (() => Promise<void>) | undefined;
   let stopHeartbeat: (() => Promise<void>) | undefined;
+  let stopActionInteractions: (() => Promise<void>) | undefined;
   let externalSkills: Awaited<ReturnType<typeof openExternalSkills>>;
 
   function stop(): Promise<void> {
     shutdown ??= (async () => {
       try {
+        await stopActionInteractions?.();
         await stopHeartbeat?.();
         await stopChat?.();
         await stopMemory?.();
@@ -89,7 +95,17 @@ async function main(): Promise<void> {
       stopMemory = registerMemoryEvents(client, service);
       return service;
     })();
-    registerGateway(client, config.allowedGuildIds, channels, ledger, memory, trace, router ? config.actionRules : undefined);
+    const actionRules = ai ? config.actionRules : [];
+    const actionStore = createDiscordActionStore(db);
+    const actionPolicy = createDiscordActionPolicy({ reader: createDiscordActionReader(client), actionRules,
+      allowedGuildIds: config.allowedGuildIds, isChannelAllowed: (guildId, channelId) => channels.has(guildId, channelId) });
+    const actionExecutor = createDiscordActionExecutor({ store: actionStore, policy: actionPolicy,
+      transport: createDiscordActionTransport(config.token), routeFor: pinActionRoute });
+    const actionInteractions = createDiscordActionInteractions({ store: actionStore, policy: actionPolicy, executor: actionExecutor,
+      ai: ai && router ? { router: ai, model: router.chatModel } : undefined, ledger, trace });
+    stopActionInteractions = actionInteractions.close;
+    client.once(Events.ClientReady, actionInteractions.startRecovery);
+    registerGateway(client, config.allowedGuildIds, channels, ledger, memory, trace, actionRules, actionInteractions);
     if (router && ai && guard && memory) {
       const routerTools = createRouterTools({ ...router, ...readToolConfig() }, ledger);
       const incidents = createChannelIncidents(db);

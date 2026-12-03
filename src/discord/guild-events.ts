@@ -4,10 +4,12 @@ import { commandDefinitions } from '../commands/commands.js';
 import type { DiscordActionRule } from '../config.js';
 import { errorSummary } from '../logging.js';
 import { memberInfoAction } from '../tools/discord/member-info.js';
+import { pinActionNames, pinPilotCommand } from './action-interactions.js';
 import { memberInfoCommand } from './member-info-interaction.js';
 
 export function registerGuildEvents(
   client: Client, allowedGuildIds: ReadonlySet<string>, actionRules: readonly DiscordActionRule[] = [],
+  pinPilotEnabled = false,
 ): void {
   let ready = false;
   const configuringGuildIds = new Set<string>();
@@ -26,6 +28,9 @@ export function registerGuildEvents(
       }
       if (actionRules.some(rule => rule.guildId === guild.id && rule.action === memberInfoAction)) {
         await guild.commands.create(memberInfoCommand);
+      }
+      if (pinPilotEnabled && actionRules.some(rule => rule.guildId === guild.id && pinActionNames.some(action => action === rule.action))) {
+        await guild.commands.create(pinPilotCommand);
       }
       console.info(`Đã đăng ký slash command cho server ${guild.id}.`);
     } catch (error) {
