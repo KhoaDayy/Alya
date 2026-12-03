@@ -35,6 +35,7 @@ type Report = {
     policyViolations: { replayId: string; issues: string[] }[];
   };
   probes: Partial<Record<'inv' | 'dom', Comparison>>;
+  tuneTraces: Partial<Record<'baseline' | 'inv' | 'dom' | 'composed', ReturnType<typeof tuneEvidence>>>;
   composedTune?: Comparison;
   holdout?: Comparison;
   modelCalls: { stage: OptimizeStage; latencyMs: number; usage: StageUsage | null }[];
@@ -75,7 +76,7 @@ export async function optimizeHarness(options: OptimizeHarnessOptions): Promise<
     ? parseChatGuidance(options.baseline.guidance, options.baseline.digest)
     : loadChatGuidance();
   const { suite, digest: suiteDigest, tune, holdout } = structuredClone(options.suite);
-  const report: Report = { suite, suiteDigest, probes: {}, modelCalls: [] };
+  const report: Report = { suite, suiteDigest, probes: {}, tuneTraces: {}, modelCalls: [] };
   const schemas = stageSchemas(baseline.guidance);
   let phase: Phase = 'baseline-tune';
   let failureCode: 'model-failed' | 'replay-failed' = 'replay-failed';
@@ -115,6 +116,8 @@ export async function optimizeHarness(options: OptimizeHarnessOptions): Promise<
 
   try {
     const original = await replay('baseline-tune', 'baseline', tune, baseline);
+    const originalTraces = tuneEvidence(original);
+    report.tuneTraces.baseline = originalTraces;
     report.baselineTune = {
       metrics: totals(original),
       policyViolations: original
@@ -124,7 +127,7 @@ export async function optimizeHarness(options: OptimizeHarnessOptions): Promise<
     if (report.baselineTune.policyViolations.length > 0) return retain('policy-violation');
 
     const originalIds = evidenceIds(original);
-    const editorPayload = { guidance: baseline.guidance, traces: tuneEvidence(original) };
+    const editorPayload = { guidance: baseline.guidance, traces: originalTraces };
     const candidates = [];
     for (const direction of ['inv', 'dom'] as const) {
       const { edits } = await stage(`editor-${direction}`, schemas.edits, editorPayload);
@@ -136,7 +139,9 @@ export async function optimizeHarness(options: OptimizeHarnessOptions): Promise<
     for (const { direction, bundle, diff } of candidates) {
       const rows = await replay(`probe-${direction}`, direction, tune, bundle);
       report.probes[direction] = compareReplays(original, rows, baseline.guidance, bundle.guidance);
-      probes.push({ direction, diff, rows });
+      const traces = tuneEvidence(rows);
+      report.tuneTraces[direction] = traces;
+      probes.push({ direction, diff, rows, traces });
     }
     for (const direction of ['inv', 'dom'] as const) {
       const comparison = report.probes[direction];
@@ -148,7 +153,7 @@ export async function optimizeHarness(options: OptimizeHarnessOptions): Promise<
 
     const comparedTune = [...original, ...probes.flatMap(probe => probe.rows)];
     const composerPayload = {
-      ...editorPayload, probes: probes.map(({ direction, diff, rows }) => ({ direction, diff, traces: tuneEvidence(rows) })),
+      ...editorPayload, probes: probes.map(({ direction, diff, traces }) => ({ direction, diff, traces })),
     };
     const { edits } = await stage('composer', schemas.edits, composerPayload);
     const comparedIds = evidenceIds(comparedTune);
@@ -160,6 +165,8 @@ export async function optimizeHarness(options: OptimizeHarnessOptions): Promise<
     }
     const composed = applyEdits(baseline.guidance, edits);
     const composedRows = await replay('composed-tune', 'composed', tune, composed.bundle);
+    const composedTraces = tuneEvidence(composedRows);
+    report.tuneTraces.composed = composedTraces;
     report.composedTune = compareReplays(original, composedRows, baseline.guidance, composed.bundle.guidance);
     if (hasPolicyViolation(report.composedTune)) return retain('policy-violation');
     if (report.composedTune.candidate.passed < report.composedTune.baseline.passed) return retain('tune-regression');
@@ -175,7 +182,7 @@ export async function optimizeHarness(options: OptimizeHarnessOptions): Promise<
         after.extraToolCalls > before.extraToolCalls) return retain('holdout-regression');
 
     const { lessons } = await stage('reflector', schemas.lessons, {
-      ...composerPayload, composed: { diff: composed.diff, traces: tuneEvidence(composedRows) },
+      ...composerPayload, composed: { diff: composed.diff, traces: composedTraces },
     });
     const reflectionIds = evidenceIds([...comparedTune, ...composedRows]);
     for (const lesson of lessons) checkEvidence(lesson, reflectionIds);

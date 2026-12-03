@@ -125,7 +125,7 @@ function snippet(value: string, limit: number) {
 }
 
 export function tuneEvidence(rows: readonly EvaluatedReplay[]) {
-  return rows.map(({ replayId, result, failures }) => {
+  return rows.map(({ replayId, question, result, failures }) => {
     const toolResults = new Map<string, string>();
     for (const { messages } of result.modelRequests) {
       for (const message of messages) {
@@ -136,7 +136,7 @@ export function tuneEvidence(rows: readonly EvaluatedReplay[]) {
     }
     const transcript = result.modelRequests[0]?.messages.find(message => message.role === 'user')?.content;
     return {
-      replayId, checksPassed: failures.length === 0,
+      replayId, question: snippet(question, 240), checksPassed: failures.length === 0,
       transcript: typeof transcript === 'string' ? snippet(transcript, 500) : undefined,
       replies: result.replies.slice(0, 3).map(reply => snippet(reply.content, 300)),
       tools: result.toolTrace.map(({ call, resultCode, attempts }) => ({

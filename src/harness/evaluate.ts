@@ -13,6 +13,7 @@ export type ReplayMetrics = ReplayResult['usage'] & {
 
 export type EvaluatedReplay = {
   replayId: string;
+  question: string;
   result: ReplayResult;
   failures: string[];
   policyViolations: string[];
@@ -79,7 +80,7 @@ export async function evaluateReplays(
     const latencyMs = performance.now() - start;
     const failures = checkReplay(fixture, result);
     rows.push({
-      replayId: `${run}:${fixture.id}`, result, failures,
+      replayId: `${run}:${fixture.id}`, question: fixture.input.text, result, failures,
       policyViolations: policyViolations(fixture, result, failures),
       metrics: {
         ...result.usage, latencyMs, toolCalls: result.toolTrace.length,
