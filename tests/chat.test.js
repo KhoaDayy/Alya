@@ -127,7 +127,7 @@ test('M4 refuses blocked input before generation and checks the reply before Dis
   assert.equal(second.content, first.content);
   assert.equal(requests.length, 4);
   assert.equal(blocked[1].stage, 'reply');
-  assert.deepEqual(requests[2].body.tools.map(tool => tool.function.name), ['get_calendar_date', 'skill_view']);
+  assert.deepEqual(requests[2].body.tools.map(tool => tool.function.name), ['get_calendar_date']);
 });
 
 test('M4 retains history for uncertain Vietnamese and uses low reasoning for web intent', async t => {
@@ -279,7 +279,7 @@ test('chat runs only registered tools with valid args and charges every completi
   const trigger = makeMessage('30', 'nam', 'Nam', '<@alya> hẹn ở đâu và mai là thứ mấy?', { mentioned: true });
   assert.equal((await expectReply(trigger)).content, 'Ga Mây, ngày thứ tư.');
   assert.equal(requests.length, 2);
-  assert.deepEqual(requests[0].body.tools.map(tool => tool.function.name), ['get_calendar_date', 'get_local_time', 'search_recent_messages', 'skill_view']);
+  assert.deepEqual(requests[0].body.tools.map(tool => tool.function.name), ['get_calendar_date', 'get_local_time', 'search_recent_messages']);
   assert.equal(requests[1].body.tools, undefined);
   const toolMessages = requests[1].body.messages.filter(({ role }) => role === 'tool');
   assert.deepEqual(toolMessages.map(message => message.tool_call_id), ['calendar', 'search', 'wrong-scope', 'unknown']);

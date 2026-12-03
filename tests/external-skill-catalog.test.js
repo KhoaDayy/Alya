@@ -290,8 +290,9 @@ test('a matching digest with duplicate upstream YAML fails closed without exposi
 test('a file whose bytes drift after approval cannot reach the model', async t => {
   const warn = t.mock.method(console, 'warn', () => {});
   const { bytes, config } = fixture();
-  const changed = Buffer.from(markdown.replace('Translate', 'DoNotRead'));
+  const changed = Buffer.from(markdown.replace('Native package', 'Forged package'));
   assert.equal(changed.length, bytes.get('SKILL.md').length);
+  assert.notDeepEqual(changed, bytes.get('SKILL.md'));
   bytes.set('SKILL.md', changed);
   const session = chat(t, config, [{ tool_calls: [view('changed')] }, { content: 'Đã mở.' }]);
   await session.send('Dùng skill dich-thu');
@@ -300,7 +301,7 @@ test('a file whose bytes drift after approval cannot reach the model', async t =
   assert.equal(result.data, undefined);
   assert.match(session.replies[0].content, /chưa mở được skill/);
   assert.equal(warn.mock.callCount(), 1);
-  assert.doesNotMatch(JSON.stringify(warn.mock.calls[0].arguments), /DoNotRead/);
+  assert.doesNotMatch(JSON.stringify(warn.mock.calls[0].arguments), /Forged package/);
 });
 
 test('a whole skill that exceeds the 16 KiB JSON budget never sends a partial body', async t => {
