@@ -8,6 +8,7 @@ import type { ToolTrace } from '../db/tool-trace.js';
 import { errorSummary } from '../logging.js';
 import type { MemoryService } from '../memory/memory.js';
 
+import type { DiscordActionInteractions } from './action-interactions.js';
 import { registerChannelEvents } from './channel-events.js';
 import { registerGuildEvents } from './guild-events.js';
 
@@ -19,18 +20,21 @@ export function registerGateway(
   memory?: MemoryService,
   trace?: ToolTrace,
   actionRules?: readonly DiscordActionRule[],
+  actionInteractions?: DiscordActionInteractions,
 ): void {
-  registerGuildEvents(client, allowedGuildIds, actionRules);
+  registerGuildEvents(client, allowedGuildIds, actionRules, actionInteractions?.enabled);
   registerChannelEvents(client, allowedGuildIds, channels, memory);
 
   client.on(Events.InteractionCreate, async (interaction) => {
-    if (!interaction.isChatInputCommand() || !interaction.inGuild()) return;
+    if (!interaction.inGuild()) return;
     if (!allowedGuildIds.has(interaction.guildId)) return;
 
     try {
-      await handleCommand(interaction, channels, ledger, memory, trace);
+      const action = actionInteractions?.handle(interaction);
+      if (action) await action;
+      else if (interaction.isChatInputCommand()) await handleCommand(interaction, channels, ledger, memory, trace);
     } catch (error) {
-      console.error(`Lỗi slash command /${interaction.commandName}:`, errorSummary(error));
+      console.error('Lỗi interaction Discord:', errorSummary(error));
     }
   });
   client.on(Events.Error, (error) => {
