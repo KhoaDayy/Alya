@@ -9,7 +9,7 @@ import { buildPackageManifest } from '../dist/skills/package-manifest.js';
 import { openSkillStore } from '../dist/skills/store.js';
 
 const id = 'clawhub:owner/example';
-const clean = '\uFEFF---\r\nname: Example\r\ndescription: Fixture\r\n---\r\nUse the supplied text.\r\n';
+const clean = '\uFEFF---\r\nname: example\r\ndescription: Fixture\r\n---\r\nUse the supplied text.\r\n';
 
 function bundle({ version = '1.0.0', canonicalId = id, text = clean, files: extra = [], registryVerdict = 'clean' } = {}) {
   const files = [{ path: 'SKILL.md', bytes: Buffer.from(text) }, ...extra];
@@ -111,7 +111,7 @@ test('a quarantined update preserves the previously approved generation and hide
 test('scanner blocks duplicate YAML, unsupported requirements and registry flags', t => {
   const { store } = fixture(t);
   for (const [pkg, code] of [
-    [bundle({ text: clean.replace('name: Example', 'name: Example\r\nname: Forged') }), 'invalid_frontmatter'],
+    [bundle({ text: clean.replace('name: example', 'name: example\r\nname: forged') }), 'invalid_frontmatter'],
     [bundle({ text: clean.replace('description: Fixture', 'description: Fixture\r\nmetadata:\r\n  openclaw: \'{"requires":{"env":["PRIVATE_KEY"]}}\'') }), 'unsupported_requirement'],
     [bundle({ registryVerdict: 'suspicious' }), 'registry_flag'],
   ]) {

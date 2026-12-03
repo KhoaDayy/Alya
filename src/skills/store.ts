@@ -2,7 +2,8 @@ import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import Database from 'better-sqlite3';
 import { z } from 'zod';
-import { normalizePackagePath, parsePackageManifest, sha256, verifyPackageManifest } from './package-manifest.js';
+import { validateExternalSkillFrontmatter } from './catalog.js';
+import { decodePackageText, normalizePackagePath, parsePackageManifest, sha256, verifyPackageManifest } from './package-manifest.js';
 import type { PackageLock, PackageManifest, SkillPackage } from './package-manifest.js';
 import { scanSkillPackage, scannerVersion, skillCapabilities } from './static-scan.js';
 
@@ -35,6 +36,17 @@ const revisionPolicy = skillProfileSchema.required().extend({
   verdict: z.enum(['clean', 'suspicious', 'blocked', 'failed']),
 });
 const currentScanner = `alya-static-v${scannerVersion}`;
+
+function validateEntrypoint(manifest: PackageManifest, files: ReadonlyMap<string, Uint8Array>): void {
+  const directory = manifest.subdir && manifest.subdir !== '.' ? manifest.subdir : manifest.canonicalId;
+  const entrypoint = files.get('SKILL.md');
+  try {
+    if (!entrypoint) throw new Error('Missing SKILL.md');
+    validateExternalSkillFrontmatter(decodePackageText(entrypoint), directory.split('/').at(-1));
+  } catch {
+    throw new SkillStoreError('Invalid Agent Skills frontmatter. SKILL.md needs a valid name matching the skill directory and a description.');
+  }
+}
 const scanSchema = z.strictObject({
   verdict: z.enum(['passed', 'quarantined']),
   requiredCapabilities: z.array(capability),
@@ -197,16 +209,26 @@ export function openSkillStore(path: string, options: { readonly?: boolean } = {
       }
     }
 
-    const readActive = db.transaction((id: string): VerifiedSkill | undefined => {
+    function activeRevision(id: string) {
       const current = headFor(id);
       if (!current || current.action === 'remove' || current.action === 'revoke') return;
       const revision = getCheckedRevision(id, current.key);
       if (isRevoked(revision.lock.rawManifestSha256)) return;
-      return verifyGeneration(revision);
+      return revision;
+    }
+
+    const readActive = db.transaction((id: string): VerifiedSkill | undefined => {
+      const revision = activeRevision(id);
+      if (revision) return verifyGeneration(revision);
+    });
+    const readActiveLock = db.transaction((id: string): SkillGenerationLock | undefined => {
+      const lock = activeRevision(id)?.lock;
+      if (lock?.verdict === 'clean' && lock.scannerVersion === currentScanner) return lock;
     });
 
     const reader = {
       readActive: (id: string) => readActive.deferred(id),
+      readActiveLock: (id: string) => readActiveLock.deferred(id),
       listActive: (): VerifiedSkill[] => db.transaction(() => getHeads.all().flatMap(({ id }) => readActive(id) ?? [])).deferred(),
       isRevoked: (digest: string) => db.transaction(() => isRevoked(digestSchema.parse(digest))).deferred(),
       close: () => db.close(),
@@ -246,6 +268,7 @@ export function openSkillStore(path: string, options: { readonly?: boolean } = {
       const files = new Map(pkg.files.map(({ path, bytes }) => [normalizePackagePath(path), Buffer.from(bytes)]));
       const policy = skillProfileSchema.parse(profile);
       const scan = scanSkillPackage(files, { ...policy, registryVerdict: manifest.registryVerdict ?? undefined });
+      if (scan.verdict === 'passed') validateEntrypoint(manifest, files);
       const lock: SkillGenerationLock = {
         ...manifest, ...policy, scannerVersion: currentScanner,
         verdict: scan.verdict === 'passed' ? 'clean' : 'blocked',
@@ -291,7 +314,8 @@ export function openSkillStore(path: string, options: { readonly?: boolean } = {
       const entry = getStage.get(id, pin, digestSchema.parse(digest), policyKey);
       if (!entry || entry.operation !== operation) throw new SkillStoreError('Expected digest has no matching preview.');
       checkBase({ operation, id, base: entry.base });
-      const { lock } = verifyGeneration(getCheckedRevision(id, entry.revision));
+      const { lock, files } = verifyGeneration(getCheckedRevision(id, entry.revision));
+      validateEntrypoint(lock, files);
       if (lock.rawManifestSha256 !== digest || manifestPin(lock) !== pin) throw new SkillStoreError('Staged skill pointer is invalid.');
       if (profileKey(skillProfileSchema.parse({ alias: lock.alias, category: lock.category, intentProfile: lock.intentProfile,
         allowedCapabilities: lock.allowedCapabilities })) !== policyKey) throw new SkillStoreError('Staged skill profile is invalid.');
@@ -317,7 +341,8 @@ export function openSkillStore(path: string, options: { readonly?: boolean } = {
       const previous = head && latestRollback.get(id, head.seq, digestSchema.parse(digest));
       if (!previous || previous.key === head?.key) throw new SkillStoreError('Expected digest has no previous approved generation.');
       verifyAudit(previous);
-      const { lock } = verifyGeneration(getCheckedRevision(id, previous.key));
+      const { lock, files } = verifyGeneration(getCheckedRevision(id, previous.key));
+      validateEntrypoint(lock, files);
       if (lock.rawManifestSha256 !== digest) throw new SkillStoreError('Rollback digest does not match its lock.');
       checkAlias(lock);
       audit(id, 'rollback', previous.key);

@@ -4,27 +4,26 @@ import type { ExternalSkillLock, ExternalSkillProfile, ExternalSkillSource, Exte
 type ActiveSkill = { lock: ExternalSkillLock; files: ReadonlyMap<string, Uint8Array> };
 type ReadonlySkillStore = {
   listActive(): readonly ActiveSkill[];
-  readActive(id: string): ActiveSkill | undefined;
-  isRevoked(digest: string): boolean;
+  readActiveLock(id: string): ExternalSkillLock | undefined;
   close(): void;
 };
 type OpenSkillStore = (path: string, options: { readonly: true }) => ReadonlySkillStore;
 
 function createStoredSkillSource(store: ReadonlySkillStore): ExternalSkillSource {
-  function current(expected: ExternalSkillLock): ActiveSkill | undefined {
-    if (store.isRevoked(expected.rawManifestSha256)) return;
-    const active = store.readActive(expected.canonicalId);
-    const lock = active?.lock;
-    if (lock?.rawManifestSha256 === expected.rawManifestSha256 && lock.canonicalId === expected.canonicalId &&
-        lock.verdict === 'clean' && lock.alias === expected.alias && lock.intentProfile === expected.intentProfile &&
-        lock.allowedCapabilities.length === expected.allowedCapabilities.length &&
-        lock.allowedCapabilities.every(name => expected.allowedCapabilities.includes(name))) return active;
-  }
-
   return {
-    snapshot: () => store.listActive().map(({ lock }) => lock),
-    isActive: (_scope, lock) => current(lock) !== undefined,
-    readFile: (_scope, lock, path) => current(lock)?.files.get(path),
+    snapshot: () => store.listActive().map(({ lock, files }) => {
+      // listActive already verified the bundle bytes. Check the live lock for policy changes.
+      function isActive(): boolean {
+        const current = store.readActiveLock(lock.canonicalId);
+        return current?.rawManifestSha256 === lock.rawManifestSha256 && current.canonicalId === lock.canonicalId &&
+          current.verdict === 'clean' && current.alias === lock.alias && current.category === lock.category &&
+          current.intentProfile === lock.intentProfile &&
+          current.allowedCapabilities.length === lock.allowedCapabilities.length &&
+          current.allowedCapabilities.every(name => lock.allowedCapabilities.includes(name));
+      }
+
+      return { lock, isActive, readFile: path => isActive() ? files.get(path) : undefined };
+    }),
   };
 }
 

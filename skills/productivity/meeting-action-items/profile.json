@@ -1,0 +1,6 @@
+{
+  "alias": "meeting-action-items",
+  "category": "productivity",
+  "intentProfile": "discord-meeting-action-items",
+  "allowedCapabilities": []
+}

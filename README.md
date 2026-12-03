@@ -15,10 +15,10 @@ Alya là bot Discord viết bằng TypeScript. Bot trả lời khi được ment
 ## Tính năng
 
 - **Chat và bộ nhớ.** Alya hiểu chuỗi reply, tìm tin bằng SQLite FTS trong kênh hiện tại và có thể đọc trích đoạn quanh một kết quả. Mem0 OSS lưu ký ức cá nhân theo người và kênh, cùng ký ức chung của kênh. Người dùng quản lý dữ liệu của mình qua `/memory`.
-- **Web, thời tiết và vision.** Alya tìm và đọc trang qua 9router, dẫn nguồn đã dùng và tra dự báo qua wttr.in với Open-Meteo dự phòng. Khi bật vision, bot có thể đọc ảnh đính kèm và ảnh liên quan trong ngữ cảnh Discord.
+- **Web, thời tiết và vision.** Khi đã cấu hình 9router, Alya tự tìm nguồn cho thông tin chưa chắc hoặc có thể đã đổi và dẫn nguồn đã dùng. Lời chào và chat xã giao được trả lời trực tiếp. Dự báo dùng wttr.in với Open-Meteo dự phòng. Khi bật vision, Alya có thể đọc ảnh liên quan trong ngữ cảnh Discord.
 - **Heartbeat.** Quản trị viên Alya đặt lịch qua chat để nhắc một lần, lặp theo khoảng thời gian hoặc chạy theo cron. Báo cáo gửi vào kênh lưu lịch và tắt ping.
 - **Kiểm duyệt và theo dõi.** Jev sàng lọc đầu vào, kết quả công cụ và lời đáp. Hy4-flash phân loại dự phòng. `/alya usage` xem ledger chi phí và `/alya trace` xem hoạt động công cụ.
-- **Skill.** [Skill nội bộ](skills/) hỗ trợ dịch, thời tiết, tra web, tóm tắt và tạo ảnh. CLI hỗ trợ gói từ ClawHub, skills.sh và Hermes. Discord chỉ nạp các gói có profile runtime được duyệt và đã kích hoạt.
+- **Skill.** Alya tự chọn skill phù hợp từ các gói Agent Skills đã cài và kích hoạt. Model gọi `skill_view` để đọc nguyên văn trước khi làm. Người dùng có thể mô tả việc cần làm hoặc nhắc tên skill. [Danh mục và cách dùng](docs/van-hanh.md#kho-skill-ngoài)
 - **Pilot Discord.** Mặc định tắt. Pilot cho phép đọc tên máy chủ, tên hiển thị của thành viên và ghim hoặc bỏ ghim qua thẻ xác nhận riêng tư.
 - **Tạo ảnh.** Mặc định tắt. `main` hỗ trợ Gemini Flash Image qua 9router khi đã bật vision. Route Cloudflare FLUX đang ở [PR #12](https://github.com/KhoaDayy/Alya/pull/12).
 
@@ -39,7 +39,7 @@ src/
 └── db/ · budget/      SQLite, migration, trace và ledger
 ```
 
-Gateway lọc guild và kênh, tải ngữ cảnh rồi chuyển lượt qua **guard → registry và policy → dispatcher → result-budget → trace**. Guard phân loại yêu cầu. Registry chọn tool theo quyền và trạng thái dịch vụ. Dispatcher kiểm tra tham số, kiểm lại quyền và chạy tuần tự. Result-budget giới hạn dữ liệu trả về model, trace ghi metadata từng lời gọi. Chat và heartbeat dùng chung vòng gọi model. Guard kiểm tra lời đáp trước khi gửi.
+Gateway lọc guild và kênh, tải ngữ cảnh rồi chuyển lượt qua **guard → registry và policy → dispatcher → result-budget → trace**. Guard kiểm duyệt và cung cấp tín hiệu định tuyến. Registry cấp tool theo quyền và trạng thái dịch vụ. System prompt của lượt chat thường liệt kê skill đủ điều kiện và công cụ sẵn có theo nhóm để model tự chọn. Dispatcher kiểm tra tham số, kiểm lại quyền và chạy tuần tự. Result-budget giới hạn dữ liệu trả về model, trace ghi metadata từng lời gọi. Chat và heartbeat dùng chung vòng gọi model. Guard kiểm tra lời đáp trước khi gửi.
 
 ## Cài đặt nhanh
 
@@ -95,7 +95,8 @@ Có thể dùng `npm.cmd` trên Windows nếu PowerShell chặn script `npm.ps1`
 | `/alya trace` | Xem riêng tối đa 20 lời gọi công cụ gần đây trong kênh được phép mà người gọi có quyền xem. |
 | `/memory view`, `/memory off`, `/memory on`, `/memory forget` | Xem ký ức, tắt lưu và tra cứu bộ nhớ, bật lại, hoặc xóa ký ức cùng bản lưu tin của mình trong máy chủ. Các phản hồi đều riêng tư. |
 
-- **Skill ngoài.** Sau build, chạy `npm run skills -- --help`. Dùng `install` hoặc `update` để staging rồi kích hoạt với SHA-256 đã kiểm tra, `list --json` để xem kho, `remove` để gỡ và `rollback` để khôi phục bản đã duyệt. [Lệnh cài, gỡ và rollback](docs/van-hanh.md#kho-skill-ngoài)
+- **Cài skill.** Sau `npm run build`, chạy `.\scripts\install-skills.ps1` từ thư mục gốc để cài và kích hoạt toàn bộ pin. Có thể chạy `npm run skills -- --help` để cài từng gói. [Hướng dẫn cài, gỡ và rollback](docs/van-hanh.md#kho-skill-ngoài)
+- **Nâng cấp kho skill.** Sau khi triển khai, `toby-translate` vẫn hiện là `active` nếu đã được kích hoạt trong kho cũ. Alya bỏ qua gói này trong Discord. Chạy `npm run skills -- remove clawhub:tobeyrebecca/toby-translate` trên kho đó để gỡ gói.
 - **Ghim thử.** Thêm các action `discord_pin_message` và `discord_unpin_message` vào `DISCORD_ACTION_ALLOWLIST` cho kênh thử và khởi động lại. Chọn **Ứng dụng → Alya · Ghim hoặc bỏ ghim** trên tin nhắn rồi xác nhận. Khi cần tắt gấp, dừng bot, bỏ các action ghi và hủy đề xuất còn chờ trước khi khởi động lại. [Quyền, kiểm tra và tắt khẩn cấp](docs/van-hanh.md#pilot-discord)
 - **Lịch.** Mention Alya trong kênh đã bật, ví dụ “nhắc tớ họp lúc 09:00 ngày mai”, “tóm tắt kênh mỗi 30 phút” hoặc “báo cáo mỗi tối lúc 21:00” (cron `0 21 * * *` theo giờ Việt Nam). [Quản lý lịch và chạy bù](docs/van-hanh.md#heartbeat)
 - **Dữ liệu.** Migration SQLite chạy tự động khi mở DB. Mặc định, DB chính là `data/alya.sqlite`, vector Mem0 ở `data/alya.sqlite.mem0` và kho skill ở `data/skills-store.sqlite`. [Sao lưu và khôi phục](docs/van-hanh.md#dữ-liệu-và-sao-lưu)
@@ -111,7 +112,7 @@ npm test -- --test-concurrency=1
 
 - **Tool.** Dùng [`defineTool`](src/tools/definition.ts) với schema Zod và metadata về quyền, loại lượt, hiệu ứng, giới hạn kết quả. Đưa tool vào danh sách truyền cho registry ở [lượt chat](src/discord/chat-response.ts) hoặc [báo cáo heartbeat](src/heartbeat/report.ts). Heartbeat chỉ nhận tool đọc.
 - **Slash command.** Tạo `src/commands/entries/<tên>.command.ts` và export default một `SlashCommand` có `definition` và `execute`. Registry tự nạp file đã build và bot đăng ký lệnh theo guild.
-- **Skill nội bộ.** Thêm `skills/<tên>/SKILL.md`. Danh mục tự nạp khi khởi động. Đặt frontmatter `name` trùng tên thư mục, viết `description` và khai báo `requires_tool`, `requires_all` hoặc `requires_any` trong `metadata` khi cần.
+- **Thêm gói skill.** Đọc và kiểm tra gói upstream, ghim version hoặc commit và SHA-256. Thêm `pin.json`, `profile.json` và khai báo profile runtime với quyền theo nhu cầu. [Chuẩn Agent Skills](https://agentskills.io/specification)
 - **An toàn.** Mỗi tool thực hiện một hành động. Kiểm tra allowlist và quyền của cả người yêu cầu lẫn bot với mục tiêu Discord. Kiểm lại ngay trước khi thực thi. Với thao tác ghi có kết quả mơ hồ, đọc lại trạng thái trước khi cân nhắc yêu cầu mới.
 
 ## Bảo mật và giới hạn

@@ -20,11 +20,12 @@ export function createResearchTools(
   route: { needsWeb: boolean; wantsImage: boolean; uncertain: boolean; canSearchHistory: boolean },
   onBlocked: () => void,
   replyText?: string,
+  ordinaryChat = true,
 ) {
-  const urlSources = route.needsWeb && replyText ? [text, replyText] : [text];
+  const urlSources = replyText && (ordinaryChat || route.needsWeb) ? [text, replyText] : [text];
   const inputUrls = new Set(urlSources.flatMap(source => source.match(new RegExp(webUrlToken, 'gi')) ?? [])
     .flatMap(value => publicWebUrl(value.replace(/[.,;!?]+$/, '')) ?? []));
-  const usesWeb = route.needsWeb || route.uncertain || inputUrls.size > 0;
+  const usesWeb = ordinaryChat || route.needsWeb || route.uncertain || inputUrls.size > 0;
   const imageRequested = route.wantsImage || (route.uncertain && /vẽ|tạo (?:một )?ảnh|generate (?:an )?image|draw/iu.test(text));
   const candidates: ChatTool[] = [];
   const evidence = createResearchEvidence();

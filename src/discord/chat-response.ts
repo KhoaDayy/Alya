@@ -218,9 +218,10 @@ export function createChatResponder(options: ChatResponseOptions) {
     }) : undefined;
     let blockedTool = false;
     const researchRouter = options.routerTools;
+    const replyText = replyChain[0]?.content;
     const research = researchRouter && guard && route
       ? createResearchTools(researchRouter, guard, vision, turn, text, route, () => { blockedTool = true; },
-        replyChain[0]?.content)
+        replyText, !heartbeatAction)
       : undefined;
     const inspectImages = hasImagesToInspect ? {
       enabled: vision.enabled,
@@ -265,8 +266,8 @@ export function createChatResponder(options: ChatResponseOptions) {
     }
     const disclosedMetadata = new Set<() => Promise<boolean>>();
     const registry = createToolRegistry('discord', tools, permissions);
-    const skills = createTurnSkills(registry.names(), undefined, !heartbeatAction && options.externalSkills ? {
-      config: options.externalSkills, scope, text,
+    const skills = !heartbeatAction && options.externalSkills ? createTurnSkills({
+      config: options.externalSkills, scope, text, replyText,
       toolAvailable(name) {
         if (registry.status(name) !== 'available') return false;
         switch (name) {
@@ -280,25 +281,17 @@ export function createChatResponder(options: ChatResponseOptions) {
           default: return true;
         }
       },
-    } : undefined);
-    const external = skills?.external;
-    if (external) {
+    }) : undefined;
+    if (skills) {
       let active = true;
-      skillAllowed = () => (active &&= external.isActive());
+      skillAllowed = () => (active &&= skills.isActive());
+      registry.register(skills.tool);
     }
-    if (skills) registry.register(skills.tool);
-    const loadedSkill = skills?.loadFor(text);
     const canContinue = turn.isAllowed;
-    const researchToolNames = research?.candidates.map(tool => tool.definition.function.name)
-      .filter(name => registry.get(name) && (!external || external.allowsTool(name)));
-    const promptRoute = route && external ? {
-      ...route, canSearchHistory: external.allowsTool('search_history') || external.allowsTool('search_recent_messages'),
-    } : route;
     const messages = buildChatPrompt(message, alyaId, soul, history, imagesByMessage, preparedImages, canInspectImages,
-      !external && canReadArchive() && recalled ? recalled : undefined, Boolean(memory),
-      Boolean(explicit && (!external || external.allowsTool('remember'))), promptRoute,
-      heartbeatTool ? heartbeatAction : undefined, researchToolNames,
-      skills && { index: skills.index, loadedSkill, external }, replyChain.map(entry => entry.id));
+      canReadArchive() && recalled ? recalled : undefined, Boolean(memory), Boolean(explicit), route,
+      heartbeatTool ? heartbeatAction : undefined, registry.definitions,
+      skills?.index, replyChain.map(entry => entry.id));
     const useVision = Boolean(preparedImages?.primaryUrl);
     const result = await runChatTurn(router, ledger, {
       model: useVision ? options.router.visionModel : options.router.chatModel,
@@ -330,19 +323,19 @@ export function createChatResponder(options: ChatResponseOptions) {
       return { code, message: 'Không thể cung cấp nội dung từ công cụ này.' };
     }, undefined, {
       formatToolResult: input => {
-        const formatted = (external?.format ?? formatToolResult)(input);
+        const formatted = (skills?.format ?? formatToolResult)(input);
         if (input.toolName === 'search_history' && input.result.status === 'ok') archiveHistory?.grantMatches(formatted.content);
         return formatted;
       },
-      isToolAllowed: external?.isToolAllowed,
+      isToolAllowed: skills?.isToolAllowed,
       hasClarification: () => Boolean(research?.question()),
       onDispatch: event => {
-        external?.onDispatch(event);
+        skills?.onDispatch(event);
         if (event.toolName === 'remember' && event.status === 'error' && event.code === 'execution_unknown') {
           rememberInterrupted = true;
         }
-        options.trace?.record(scope, external && event.toolName === 'skill_view'
-          ? { ...event, skillDigest: external.digest } : event);
+        const skillDigest = event.toolName === 'skill_view' && event.status === 'ok' ? skills?.selectedDigest : undefined;
+        options.trace?.record(scope, skillDigest ? { ...event, skillDigest } : event);
       },
     });
     if (!canContinue()) return;
@@ -357,7 +350,7 @@ export function createChatResponder(options: ChatResponseOptions) {
       sources = research.citations();
     }
     if (explicit && (result?.status === 'ok' || result?.status === 'clarified')) {
-      if (!attempt && !external) {
+      if (!attempt && !skills?.selectedDigest) {
         await remember().catch(error => console.warn('Lỗi ghi ký ức:', errorSummary(error)));
         if (saved && result.status === 'ok') content = 'Ừ, tớ nhớ rồi.';
       }
@@ -368,7 +361,7 @@ export function createChatResponder(options: ChatResponseOptions) {
         content = result.status === 'clarified' && content ? `${content}\n\n${notice}` : notice;
       }
     }
-    if (external && (result?.status === 'ok' || generated) && !research?.question() && !external.canAnswer()) {
+    if (skills && (result?.status === 'ok' || generated) && !research?.question() && !skills.canAnswer()) {
       content = 'Tớ chưa mở được skill hoặc chưa xác minh được kết quả công cụ cho yêu cầu này.';
       generated = undefined;
       sources = [];

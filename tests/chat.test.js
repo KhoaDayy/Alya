@@ -127,7 +127,7 @@ test('M4 refuses blocked input before generation and checks the reply before Dis
   assert.equal(second.content, first.content);
   assert.equal(requests.length, 4);
   assert.equal(blocked[1].stage, 'reply');
-  assert.deepEqual(requests[2].body.tools.map(tool => tool.function.name), ['get_calendar_date', 'skill_view']);
+  assert.deepEqual(requests[2].body.tools.map(tool => tool.function.name), ['get_calendar_date']);
 });
 
 test('M4 retains history for uncertain Vietnamese and uses low reasoning for web intent', async t => {
@@ -279,7 +279,7 @@ test('chat runs only registered tools with valid args and charges every completi
   const trigger = makeMessage('30', 'nam', 'Nam', '<@alya> hẹn ở đâu và mai là thứ mấy?', { mentioned: true });
   assert.equal((await expectReply(trigger)).content, 'Ga Mây, ngày thứ tư.');
   assert.equal(requests.length, 2);
-  assert.deepEqual(requests[0].body.tools.map(tool => tool.function.name), ['get_calendar_date', 'get_local_time', 'search_recent_messages', 'skill_view']);
+  assert.deepEqual(requests[0].body.tools.map(tool => tool.function.name), ['get_calendar_date', 'get_local_time', 'search_recent_messages']);
   assert.equal(requests[1].body.tools, undefined);
   const toolMessages = requests[1].body.messages.filter(({ role }) => role === 'tool');
   assert.deepEqual(toolMessages.map(message => message.tool_call_id), ['calendar', 'search', 'wrong-scope', 'unknown']);
@@ -341,34 +341,62 @@ test('chat replies to the triggering message with clarify and skips later tools 
   assert.equal(requests.filter(({ body }) => !body.response_format).length, 1);
 });
 
-test('web lookup keeps verified search evidence when extraction fails mid-turn', async t => {
+test('the model looks up an unfamiliar term without a web intent flag and cites verified search evidence', async t => {
   const routerTools = {
     canSearch: true, canFetch: true, canGenerate: false,
-    search: async () => ({ status: 'ok', value: [{ title: 'Báo mẫu', url: 'https://example.com/tin', snippet: 'Sự kiện đã diễn ra.' }] }),
+    search: t.mock.fn(async () => ({ status: 'ok', value: [
+      { title: 'Tài liệu mẫu', url: 'https://example.com/tin', snippet: 'Lumivector là công cụ dựng biểu đồ.' },
+    ] })),
     fetch: async () => ({ status: 'unavailable' }),
   };
   const call = (name, args) => ({ tool_calls: [{ id: name, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
   const { makeMessage, expectReply, trace, requests } = await setup(t, 200, (_index, request) => {
     if (request.response_format) {
       const { questions } = JSON.parse(request.messages[1].content);
-      return { content: JSON.stringify(Object.fromEntries(Object.keys(questions).map(key => [key, key === 'needs_search' ? 0.95 : 0.01]))) };
+      return { content: JSON.stringify(Object.fromEntries(Object.keys(questions).map(key => [key, 0.01]))) };
     }
     const results = request.messages.filter(message => message.role === 'tool');
-    if (!results.length) return call('web_search', { query: 'tin mới', time_range: 'day' });
+    if (!results.length) {
+      assert.match(request.messages[0].content, /tự gọi web_search khi chưa chắc/);
+      assert.match(request.messages[0].content, /Web:\n- web_search: .+\n- web_extract: /);
+      assert.match(JSON.parse(request.messages[1].content).message.content, /Lumivector là gì/);
+      assert.ok(request.tools.some(tool => tool.function.name === 'web_search'));
+      return call('web_search', { query: 'Lumivector' });
+    }
     if (results.length === 1) return call('web_extract', { urls: ['https://example.com/tin'] });
     assert.equal(JSON.parse(results[1].content).status, 'error');
-    return { content: 'Theo trích đoạn, sự kiện đã diễn ra [S1]. [S99]' };
+    return { content: 'Lumivector là công cụ dựng biểu đồ [S1]. [S99]' };
   }, true, true, routerTools);
-  const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tra tin mới hôm nay', { mentioned: true }));
-  assert.match(reply.content, /trích đoạn.*\[Báo mẫu\]\(https:\/\/example.com\/tin\)/);
+  const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Lumivector là gì?', { mentioned: true }));
+  assert.match(reply.content, /dựng biểu đồ.*\[Tài liệu mẫu\]\(https:\/\/example.com\/tin\)/);
   assert.doesNotMatch(reply.content, /S99/);
-  const messages = requests.find(item => item.body.tools).body.messages;
-  assert.match(messages[0].content, /- tra-tin-moi:/);
-  const { loadedSkill } = JSON.parse(messages[1].content);
-  assert.equal(loadedSkill.name, 'tra-tin-moi');
-  assert.match(loadedSkill.content, /Phân biệt thời điểm sự kiện/);
+  assert.equal(routerTools.search.mock.callCount(), 1);
+  const toolNames = requests.find(item => item.body.tools).body.tools.map(tool => tool.function.name);
+  assert.ok(toolNames.includes('web_search'));
+  assert.ok(!toolNames.includes('skill_view'));
   assert.deepEqual(trace.recent({ guildId: 'server', channelId: 'channel' }).map(row => [row.tool, row.outcome]),
     [['web_extract', 'error'], ['web_search', 'ok']]);
+});
+
+test('a greeting uses zero tools when both web providers are ready', async t => {
+  const routerTools = { canSearch: true, canFetch: true, search: t.mock.fn(), fetch: t.mock.fn() };
+  const { makeMessage, expectReply, requests, trace } = await setup(t, 200, (_index, request) => {
+    if (request.response_format) {
+      const { questions } = JSON.parse(request.messages[1].content);
+      return { content: JSON.stringify(Object.fromEntries(Object.keys(questions).map(key => [key, 0.01]))) };
+    }
+    assert.match(request.messages[0].content, /Lời chào và chat xã giao không cần tra cứu/);
+    assert.ok(request.tools.some(tool => tool.function.name === 'web_search'));
+    assert.ok(request.tools.some(tool => tool.function.name === 'web_extract'));
+    assert.deepEqual(request.messages.map(message => message.role), ['system', 'user']);
+    return { content: 'Chào cậu!' };
+  }, true, true, routerTools);
+  const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Chào Alya!', { mentioned: true }));
+  assert.equal(reply.content, 'Chào cậu!');
+  assert.equal(requests.filter(({ body }) => !body.response_format).length, 1);
+  assert.deepEqual(trace.recent({ guildId: 'server', channelId: 'channel' }), []);
+  assert.equal(routerTools.search.mock.callCount(), 0);
+  assert.equal(routerTools.fetch.mock.callCount(), 0);
 });
 
 function imageFiles(count, signature = 'old') {

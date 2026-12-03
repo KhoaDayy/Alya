@@ -3,7 +3,6 @@ import { test } from 'node:test';
 import { createUsageLedger } from '../dist/budget/ledger.js';
 import { openDatabase } from '../dist/db/database.js';
 import { createResearchTools } from '../dist/discord/research-tools.js';
-import { createTurnSkills } from '../dist/discord/turn-skills.js';
 import { runChatTurn } from '../dist/llm/agent-turn.js';
 import { defineCalendarDateTool } from '../dist/tools/get-calendar-date.js';
 import { defineLocalTimeTool } from '../dist/tools/get-local-time.js';
@@ -44,7 +43,7 @@ test('Discord grants access to archived history and explicit remember separately
   assert.deepEqual([...explicit.names()], ['search_history', 'remember']);
 });
 
-test('provider availability filters research tools and the skill index for that turn', async () => {
+test('provider availability filters research tools for a turn without installed skills', () => {
   const router = { canSearch: false, canFetch: true, canGenerate: true };
   const scope = { guildId: 'guild', userId: 'user', isAllowed: () => true };
   const route = { needsWeb: true, wantsImage: true, uncertain: false, canSearchHistory: false };
@@ -59,12 +58,7 @@ test('provider availability filters research tools and the skill index for that 
   const image = research.candidates.find(tool => tool.definition.function.name === 'image_generate');
   assert.throws(() => registry.register(image), /image_generate/);
 
-  const skills = createTurnSkills(registry.names());
-  registry.register(skills.tool);
-  assert.match(skills.index, /- doc-link:/);
-  assert.doesNotMatch(skills.index, /- tao-anh:/);
-  assert.ok(JSON.parse(await registry.get('skill_view').execute('{"name":"tao-anh"}')).error);
-  assert.equal(JSON.parse(await registry.get('skill_view').execute('{"name":"doc-link"}')).name, 'doc-link');
+  assert.equal(registry.get('skill_view'), undefined);
 });
 
 test('image intent with no configured provider keeps both image generation and clarify out of the turn', () => {
