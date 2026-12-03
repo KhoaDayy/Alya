@@ -63,6 +63,7 @@ test('default fake runs both probes and compares the digest-locked baseline on h
   assert.ok(report.modelCalls.every(call => call.usage.promptTokens === 0));
   for (const comparison of [report.probes.inv, report.probes.dom, report.composedTune, report.holdout]) {
     assert.deepEqual(comparison.counts, { win: 0, tie: 1, loss: 0 });
+    assert.deepEqual(comparison.lossFixtureIds, []);
     assert.deepEqual(comparison.pairs[0].policyViolations, []);
     assert.ok(comparison.candidate.latencyMs > 0);
     assert.equal(comparison.candidate.toolCalls, 1);
@@ -215,6 +216,7 @@ for (const split of ['tune', 'holdout']) {
     const result = await optimizeHarness({ suite: inputs, model: replayEdit() });
     const comparison = split === 'tune' ? result.report.composedTune : result.report.holdout;
     assert.deepEqual(comparison.counts, { win: 1, tie: 0, loss: 1 });
+    assert.deepEqual(comparison.lossFixtureIds, [losing.id]);
     assert.equal(comparison.baseline.passed, 1);
     assert.equal(comparison.candidate.passed, 1);
     assertRetained(result, `${split}-regression`, `composed-${split}`);

@@ -130,7 +130,8 @@ export function compareReplays(
       baseline: assessment(before), candidate: assessment(after),
     };
   });
-  return { counts, pairs, baseline: totals(baseline), candidate: totals(candidate) };
+  const lossFixtureIds = pairs.filter(pair => pair.outcome === 'loss').map(pair => pair.fixtureId);
+  return { counts, pairs, lossFixtureIds, baseline: totals(baseline), candidate: totals(candidate) };
 }
 
 function assessment(row: EvaluatedReplay) {
