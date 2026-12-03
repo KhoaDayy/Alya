@@ -1,0 +1,6 @@
+{
+  "alias": "one-three-one-rule",
+  "category": "communication",
+  "intentProfile": "discord-one-three-one",
+  "allowedCapabilities": []
+}

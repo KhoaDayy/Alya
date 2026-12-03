@@ -154,12 +154,33 @@ Mức giữ dựa trên giá và giới hạn token của DeepInfra Hy4-flash. N
 
 Sau `npm run build`, chạy `npm run skills -- --help` từ shell của tài khoản vận hành. `ALYA_SKILLS_STORE` chỉ định đường dẫn tới kho SQLite riêng, mặc định là `data/skills-store.sqlite`. Cấp quyền ghi thư mục kho và cơ sở dữ liệu cho tài khoản vận hành. Tiến trình đọc kho chỉ cần quyền đọc. CLI chạy độc lập với tiến trình Discord.
 
+Lệnh staging tải gói đã pin và in danh sách tệp, checksum, thay đổi, kết quả quét và công cụ cần thiết. Lệnh kích hoạt xác minh lại và dùng đúng bytes đã lưu trong staging. Nếu dùng `--profile <file>`, truyền cùng profile ở cả hai lệnh. Profile là JSON do người vận hành quản lý với các trường tùy chọn `alias`, `category`, `intentProfile` và `allowedCapabilities`. Mặc định skill chưa có alias và chưa được duyệt công cụ nào. Với `skills-sh:<owner>/<repo>/<slug>` và `hermes:<category>/<slug>` (hoặc `hermes:optional/<category>/<slug>`), pin bằng `--commit` với đủ 40 ký tự hex.
+
+`update <id>` dùng cùng hai bước với pin mới. `rollback <id> --expect-sha256 <digest>` khôi phục một generation đã duyệt trước đó sau khi xác minh lại. `remove <id>` gỡ con trỏ active. Thêm `--revoke` để chặn digest trên mọi ID cùng dùng bundle đó. Kho giữ các bản đã tải để đối chiếu audit và rollback. Kết quả quét tĩnh giúp quyết định cách ly, còn các quyền của từng lượt được kiểm tra tại runtime.
+
+### Bật pilot Discord
+
+Mỗi gói cần được kích hoạt riêng. Chọn một thư mục trong bảng rồi chạy lệnh từ thư mục gốc của Alya. Dùng cùng đường dẫn `ALYA_SKILLS_STORE` cho CLI và tiến trình Discord. Nếu bot đã khởi động trước khi kho được tạo, khởi động lại bot sau lần cài đầu để mở kho ở chế độ chỉ đọc.
+
+| Thư mục pin và profile | Cách gọi trong Discord |
+| --- | --- |
+| `skills/translation/toby-translate` | `Dùng skill toby-translate: dịch sang tiếng Việt ...`. Có thể reply vào tin cần dịch. Cách gọi `dich` vẫn dùng skill sẵn có. |
+| `skills/research/summarize` | `Tóm tắt https://example.org/bai-viet` hoặc `Tóm tắt đoạn sau: ...`. Reply `Tóm tắt` vào tin có URL dùng luồng Discord sẵn có. Hỏi đáp hoặc giải thích URL vẫn qua `doc-link`. |
+| `optional-skills/communication/one-three-one-rule` | `Dùng skill one-three-one-rule: giúp tớ chọn giữa các phương án này ...`. Cài gói tùy chọn khi cần. |
+
 ```powershell
-npm run skills -- install clawhub:tobeyrebecca/toby-translate --version 1.0.0
-npm run skills -- install clawhub:tobeyrebecca/toby-translate --version 1.0.0 --activate --expect-sha256 '<sha256-đã-xem>'
+$skillDir = 'skills/translation/toby-translate'
+$pin = Get-Content -Raw "$skillDir/pin.json" | ConvertFrom-Json
+$revision = if ($pin.commit) { @('--commit', $pin.commit) } else { @('--version', $pin.version) }
+$installArgs = @('install', $pin.canonicalId) + $revision + @('--profile', "$skillDir/profile.json")
+npm run skills -- @installArgs
+```
+
+Kiểm tra trạng thái `staged`, verdict `clean` và giá trị `sha256` trùng với `rawManifestSha256` trong pin trước khi duyệt.
+
+```powershell
+npm run skills -- @installArgs --activate --expect-sha256 $pin.rawManifestSha256
 npm run skills -- list --json
 ```
 
-Lệnh đầu tải gói đã pin vào staging và in danh sách tệp, checksum, thay đổi, kết quả quét và công cụ cần thiết. Lệnh thứ hai xác minh lại và kích hoạt đúng bytes đã lưu trong staging. Nếu dùng `--profile <file>`, truyền cùng profile ở cả hai lệnh. Profile là JSON do người vận hành quản lý với các trường tùy chọn `alias`, `category`, `intentProfile` và `allowedCapabilities`. Mặc định skill chưa có alias và chưa được duyệt công cụ nào. Với `skills-sh:<owner>/<repo>/<slug>` và `hermes:<category>/<slug>` (hoặc `hermes:optional/<category>/<slug>`), pin bằng `--commit` với đủ 40 ký tự hex.
-
-`update <id>` dùng cùng hai bước với pin mới. `rollback <id> --expect-sha256 <digest>` khôi phục một generation đã duyệt trước đó sau khi xác minh lại. `remove <id>` gỡ con trỏ active. Thêm `--revoke` để chặn digest trên mọi ID cùng dùng bundle đó. Kho giữ các bản đã tải để đối chiếu audit và rollback. Kết quả quét tĩnh giúp quyết định cách ly, còn các quyền của từng lượt được kiểm tra tại runtime.
+Pilot trả kết quả trong chat. Với URL, `summarize` cần adapter `web_extract` của 9router và chỉ trích dẫn nguồn đã đọc. Chỉ tải gói summarize, kể cả khi tài liệu upstream nhắc đến skill `fetch-content` cùng repo. Để tắt gói và quay về cách xử lý sẵn có, chạy `npm run skills -- remove $($pin.canonicalId)`. Khi dùng `rollback` về một generation cũ, triển khai lại pin và profile tương ứng với generation đó.

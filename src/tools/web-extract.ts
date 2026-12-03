@@ -10,12 +10,12 @@ import type { ResearchContext, ResearchExecution } from './research-context.js';
 const extractArgs = z.strictObject({ urls: z.array(z.string().max(2_048)).min(1).max(3) });
 
 const outsideTurn: ToolFailure = {
-  code: 'denied', message: 'URL chưa xuất hiện trong tin hiện tại hoặc kết quả tìm web.',
+  code: 'denied', message: 'URL chưa xuất hiện trong nguồn được phép đọc ở lượt này.',
 };
 
 export function defineWebExtractTool(router: RouterTools, context: ResearchContext, inputUrls: ReadonlySet<string>) {
   const { evidence } = context;
-  return defineTool('web_extract', 'Đọc tối đa ba URL từ tin hiện tại hoặc do web_search trả về. Trả nội dung trang theo Markdown.', extractArgs, {
+  return defineTool('web_extract', 'Đọc tối đa ba URL từ tin hiện tại, tin được reply trực tiếp khi cần tra web, hoặc kết quả web_search. Trả nội dung trang theo Markdown.', extractArgs, {
     turns: ['discord'],
     permissions: [],
     effects: ['read', 'billable'],

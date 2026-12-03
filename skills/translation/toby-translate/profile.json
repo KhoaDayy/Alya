@@ -1,0 +1,6 @@
+{
+  "alias": "toby-translate",
+  "category": "translation",
+  "intentProfile": "discord-translate",
+  "allowedCapabilities": []
+}
