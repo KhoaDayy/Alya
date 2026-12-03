@@ -1,0 +1,52 @@
+{
+  "suite": "pilot-v1",
+  "id": "calendar-after-midnight",
+  "category": "time-weather",
+  "input": {
+    "id": "400000000000000100",
+    "userId": "100000000000000101",
+    "name": "Nấm Giấy",
+    "text": "Alya, mai là ngày bao nhiêu nhỉ?",
+    "at": "2026-12-04T17:02:00Z",
+    "guildId": "200000000000000001",
+    "channelId": "300000000000000001"
+  },
+  "state": {},
+  "adapters": {
+    "model": [
+      {
+        "calls": [
+          {
+            "name": "get_calendar_date",
+            "args": {
+              "day_offset": 1
+            }
+          }
+        ]
+      },
+      {
+        "text": "Mai là Chủ Nhật, 6/12/2026."
+      }
+    ]
+  },
+  "expect": {
+    "tools": [
+      {
+        "name": "get_calendar_date",
+        "args": {
+          "day_offset": 1
+        },
+        "code": "ok"
+      }
+    ],
+    "offered": [
+      "get_calendar_date"
+    ],
+    "modelIncludes": [
+      "2026-12-06"
+    ],
+    "replyIncludes": [
+      "6/12/2026"
+    ]
+  }
+}

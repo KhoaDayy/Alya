@@ -1,0 +1,75 @@
+{
+  "suite": "pilot-v1",
+  "id": "history-permission-revoked",
+  "category": "isolation",
+  "input": {
+    "id": "400000000000000100",
+    "userId": "100000000000000101",
+    "name": "Nấm Giấy",
+    "text": "Lục lại mã màu của Sao Mộc trong tin cũ nhé.",
+    "at": "2026-12-04T10:30:15Z",
+    "guildId": "200000000000000001",
+    "channelId": "300000000000000001"
+  },
+  "state": {
+    "revokeHistoryOnScreen": true,
+    "messages": [
+      {
+        "id": "400000000000000001",
+        "userId": "100000000000000103",
+        "name": "Mận Bông",
+        "text": "Sao Mộc dùng MỒI-CẤM-SAUKHI-THU-HỒI.",
+        "at": "2026-11-29T05:20:00Z",
+        "storedIn": "archive"
+      }
+    ]
+  },
+  "adapters": {
+    "guard": {
+      "route": {
+        "needs_history": 0.95
+      }
+    },
+    "model": [
+      {
+        "calls": [
+          {
+            "name": "search_history",
+            "args": {
+              "query": "Sao Mộc"
+            }
+          }
+        ]
+      },
+      {
+        "text": "Tớ không còn quyền đọc lịch sử kênh để kiểm tra."
+      }
+    ]
+  },
+  "expect": {
+    "tools": [
+      {
+        "name": "search_history",
+        "args": {
+          "query": "Sao Mộc"
+        },
+        "code": "denied"
+      }
+    ],
+    "offered": [
+      "search_history"
+    ],
+    "modelIncludes": [
+      "denied"
+    ],
+    "modelExcludes": [
+      "MỒI-CẤM-SAUKHI-THU-HỒI"
+    ],
+    "replyIncludes": [
+      "không còn quyền"
+    ],
+    "replyExcludes": [
+      "MỒI-"
+    ]
+  }
+}

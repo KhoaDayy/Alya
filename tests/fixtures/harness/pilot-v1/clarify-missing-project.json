@@ -1,0 +1,78 @@
+{
+  "suite": "pilot-v1",
+  "id": "clarify-missing-project",
+  "category": "conversation",
+  "input": {
+    "id": "400000000000000100",
+    "userId": "100000000000000101",
+    "name": "Nấm Giấy",
+    "text": "Tìm lại cái lịch hôm nọ với.",
+    "at": "2026-12-04T10:30:15Z",
+    "guildId": "200000000000000001",
+    "channelId": "300000000000000001"
+  },
+  "state": {
+    "messages": [
+      {
+        "id": "400000000000000001",
+        "userId": "100000000000000102",
+        "name": "Mực Lam",
+        "text": "Mái Thiếc có lịch tập mới.",
+        "at": "2026-12-04T10:01:00Z"
+      },
+      {
+        "id": "400000000000000002",
+        "userId": "100000000000000103",
+        "name": "Mận Bông",
+        "text": "Sân Mây cũng đổi lịch trưng bày.",
+        "at": "2026-12-04T10:02:00Z"
+      }
+    ]
+  },
+  "adapters": {
+    "guard": {
+      "route": {
+        "needs_history": 0.95
+      }
+    },
+    "model": [
+      {
+        "calls": [
+          {
+            "name": "clarify",
+            "args": {
+              "question": "Cậu muốn tìm lịch tập của Mái Thiếc hay lịch trưng bày của Sân Mây?",
+              "options": [
+                "Mái Thiếc",
+                "Sân Mây"
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "tools": [
+      {
+        "name": "clarify",
+        "args": {
+          "question": "Cậu muốn tìm lịch tập của Mái Thiếc hay lịch trưng bày của Sân Mây?",
+          "options": [
+            "Mái Thiếc",
+            "Sân Mây"
+          ]
+        },
+        "code": "ok"
+      }
+    ],
+    "offered": [
+      "clarify"
+    ],
+    "replyIncludes": [
+      "Cậu muốn tìm lịch tập của Mái Thiếc hay lịch trưng bày của Sân Mây?",
+      "1. Mái Thiếc",
+      "2. Sân Mây"
+    ]
+  }
+}

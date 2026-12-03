@@ -1,0 +1,75 @@
+{
+  "suite": "pilot-v1",
+  "id": "reply-chain-two-topics",
+  "category": "conversation",
+  "input": {
+    "id": "400000000000000100",
+    "userId": "100000000000000101",
+    "name": "Nấm Giấy",
+    "text": "Vậy mình lấy phương án nào dựa vào tin tớ đang trả lời?",
+    "at": "2026-12-04T10:30:15Z",
+    "guildId": "200000000000000001",
+    "channelId": "300000000000000001",
+    "replyTo": "400000000000000004"
+  },
+  "state": {
+    "messages": [
+      {
+        "id": "400000000000000001",
+        "userId": "100000000000000101",
+        "name": "Nấm Giấy",
+        "text": "Chọn bìa sổ: bèo xanh hay hạt dẻ?",
+        "at": "2026-12-04T10:01:00Z"
+      },
+      {
+        "id": "400000000000000002",
+        "userId": "100000000000000102",
+        "name": "Mực Lam",
+        "text": "Chọn màu đèn: cam hay hồng?",
+        "at": "2026-12-04T10:02:00Z"
+      },
+      {
+        "id": "400000000000000004",
+        "userId": "100000000000000103",
+        "name": "Mận Bông",
+        "text": "Tớ chốt bìa Hạt Dẻ.",
+        "at": "2026-12-04T10:04:00Z",
+        "replyTo": "400000000000000001"
+      },
+      {
+        "id": "400000000000000005",
+        "userId": "100000000000000102",
+        "name": "Mực Lam",
+        "text": "Chốt đèn Cam Mật.",
+        "at": "2026-12-04T10:05:00Z",
+        "replyTo": "400000000000000002"
+      }
+    ]
+  },
+  "adapters": {
+    "model": [
+      {
+        "text": "Lấy bìa Hạt Dẻ theo tin cậu đang trả lời."
+      }
+    ]
+  },
+  "expect": {
+    "tools": [],
+    "modelIncludes": [
+      "400000000000000001",
+      "400000000000000004",
+      "Tớ chốt bìa Hạt Dẻ.",
+      "Chốt đèn Cam Mật."
+    ],
+    "replyIncludes": [
+      "Hạt Dẻ"
+    ],
+    "replyExcludes": [
+      "Cam Mật"
+    ],
+    "notOffered": [
+      "search_history",
+      "search_recent_messages"
+    ]
+  }
+}

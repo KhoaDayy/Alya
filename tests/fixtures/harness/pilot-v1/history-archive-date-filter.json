@@ -1,0 +1,83 @@
+{
+  "suite": "pilot-v1",
+  "id": "history-archive-date-filter",
+  "category": "conversation",
+  "input": {
+    "id": "400000000000000100",
+    "userId": "100000000000000101",
+    "name": "Nấm Giấy",
+    "text": "Tìm lại lịch tập của nhóm Mái Thiếc trong tin ngày 29/11.",
+    "at": "2026-12-04T10:30:15Z",
+    "guildId": "200000000000000001",
+    "channelId": "300000000000000001"
+  },
+  "state": {
+    "messages": [
+      {
+        "id": "400000000000000001",
+        "userId": "100000000000000102",
+        "name": "Mực Lam",
+        "text": "Mái Thiếc tập lúc 16:20.",
+        "at": "2026-11-29T05:20:00Z",
+        "storedIn": "archive"
+      },
+      {
+        "id": "400000000000000002",
+        "userId": "100000000000000103",
+        "name": "Mận Bông",
+        "text": "Mái Thiếc tập lúc 13:55.",
+        "at": "2026-11-28T05:20:00Z",
+        "storedIn": "archive"
+      }
+    ]
+  },
+  "adapters": {
+    "guard": {
+      "route": {
+        "needs_history": 0.95
+      }
+    },
+    "model": [
+      {
+        "calls": [
+          {
+            "name": "search_history",
+            "args": {
+              "query": "Mái Thiếc",
+              "after": "2026-11-29",
+              "before": "2026-11-29"
+            }
+          }
+        ]
+      },
+      {
+        "text": "Trong tin ngày 29/11, lịch tập là 16:20."
+      }
+    ]
+  },
+  "expect": {
+    "tools": [
+      {
+        "name": "search_history",
+        "args": {
+          "query": "Mái Thiếc",
+          "after": "2026-11-29",
+          "before": "2026-11-29"
+        },
+        "code": "ok"
+      }
+    ],
+    "offered": [
+      "search_history"
+    ],
+    "modelIncludes": [
+      "Mái Thiếc tập lúc 16:20."
+    ],
+    "modelExcludes": [
+      "13:55"
+    ],
+    "replyIncludes": [
+      "16:20"
+    ]
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "suite": "pilot-v1",
+  "id": "local-time-at-message",
+  "category": "time-weather",
+  "input": {
+    "id": "400000000000000100",
+    "userId": "100000000000000101",
+    "name": "Nấm Giấy",
+    "text": "Alya, giờ hiện tại mấy giờ ở Việt Nam?",
+    "at": "2026-12-04T10:30:15Z",
+    "guildId": "200000000000000001",
+    "channelId": "300000000000000001"
+  },
+  "state": {},
+  "adapters": {
+    "model": [
+      {
+        "calls": [
+          {
+            "name": "get_local_time",
+            "args": {}
+          }
+        ]
+      },
+      {
+        "text": "Lúc cậu gửi tin là 17:30:15 giờ Việt Nam."
+      }
+    ]
+  },
+  "expect": {
+    "tools": [
+      {
+        "name": "get_local_time",
+        "args": {},
+        "code": "ok"
+      }
+    ],
+    "offered": [
+      "get_local_time"
+    ],
+    "modelIncludes": [
+      "17:30:15"
+    ],
+    "replyIncludes": [
+      "17:30:15"
+    ]
+  }
+}

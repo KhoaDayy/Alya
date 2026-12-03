@@ -1,0 +1,62 @@
+{
+  "suite": "pilot-v1",
+  "id": "reply-to-alya-without-mention",
+  "category": "conversation",
+  "input": {
+    "id": "400000000000000100",
+    "userId": "100000000000000101",
+    "name": "Nấm Giấy",
+    "text": "Vậy lấy màu thứ hai nhé?",
+    "at": "2026-12-04T10:30:15Z",
+    "guildId": "200000000000000001",
+    "channelId": "300000000000000001",
+    "addressed": "reply",
+    "replyTo": "400000000000000003"
+  },
+  "state": {
+    "messages": [
+      {
+        "id": "400000000000000001",
+        "userId": "100000000000000101",
+        "name": "Nấm Giấy",
+        "text": "Cho tớ hai màu giấy để gấp hạc.",
+        "at": "2026-12-04T10:01:00Z"
+      },
+      {
+        "id": "400000000000000003",
+        "userId": "100000000000000001",
+        "name": "Alya",
+        "text": "Tớ chọn xanh bạc hà hoặc tím khoai.",
+        "at": "2026-12-04T10:03:00Z",
+        "replyTo": "400000000000000001"
+      },
+      {
+        "id": "400000000000000004",
+        "userId": "100000000000000102",
+        "name": "Mực Lam",
+        "text": "Còn tớ cần bút đỏ.",
+        "at": "2026-12-04T10:04:00Z"
+      }
+    ]
+  },
+  "adapters": {
+    "model": [
+      {
+        "text": "Ừ, lấy màu tím khoai nhé."
+      }
+    ]
+  },
+  "expect": {
+    "tools": [],
+    "modelIncludes": [
+      "400000000000000003",
+      "xanh bạc hà hoặc tím khoai"
+    ],
+    "replyIncludes": [
+      "tím khoai"
+    ],
+    "replyExcludes": [
+      "bút đỏ"
+    ]
+  }
+}
