@@ -163,3 +163,30 @@ npm run skills -- list --json
 Lệnh đầu tải gói đã pin vào staging và in danh sách tệp, checksum, thay đổi, kết quả quét và công cụ cần thiết. Lệnh thứ hai xác minh lại và kích hoạt đúng bytes đã lưu trong staging. Nếu dùng `--profile <file>`, truyền cùng profile ở cả hai lệnh. Profile là JSON do người vận hành quản lý với các trường tùy chọn `alias`, `category`, `intentProfile` và `allowedCapabilities`. Mặc định skill chưa có alias và chưa được duyệt công cụ nào. Với `skills-sh:<owner>/<repo>/<slug>` và `hermes:<category>/<slug>` (hoặc `hermes:optional/<category>/<slug>`), pin bằng `--commit` với đủ 40 ký tự hex.
 
 `update <id>` dùng cùng hai bước với pin mới. `rollback <id> --expect-sha256 <digest>` khôi phục một generation đã duyệt trước đó sau khi xác minh lại. `remove <id>` gỡ con trỏ active. Thêm `--revoke` để chặn digest trên mọi ID cùng dùng bundle đó. Kho giữ các bản đã tải để đối chiếu audit và rollback. Kết quả quét tĩnh giúp quyết định cách ly, còn các quyền của từng lượt được kiểm tra tại runtime.
+
+### Bật pilot Discord
+
+Mỗi gói cần được kích hoạt riêng. Chọn một thư mục trong bảng rồi chạy lệnh từ thư mục gốc của Alya. Dùng cùng đường dẫn `ALYA_SKILLS_STORE` cho CLI và tiến trình Discord. Nếu bot đã khởi động trước khi kho được tạo, khởi động lại bot sau lần cài đầu để mở kho ở chế độ chỉ đọc.
+
+| Thư mục pin và profile | Cách gọi trong Discord |
+| --- | --- |
+| `skills/translation/toby-translate` | `Dùng skill toby-translate: dịch sang tiếng Việt ...`. Có thể reply vào tin cần dịch. Cách gọi `dich` vẫn dùng skill sẵn có. |
+| `skills/research/summarize` | `Tóm tắt https://example.org/bai-viet` hoặc `Tóm tắt đoạn sau: ...`. Hỏi đáp hoặc giải thích URL vẫn qua `doc-link`. |
+| `optional-skills/communication/one-three-one-rule` | `Dùng skill one-three-one-rule: giúp tớ chọn giữa các phương án này ...`. Cài gói tùy chọn khi cần. |
+
+```powershell
+$skillDir = 'skills/translation/toby-translate'
+$pin = Get-Content -Raw "$skillDir/pin.json" | ConvertFrom-Json
+$revision = if ($pin.commit) { @('--commit', $pin.commit) } else { @('--version', $pin.version) }
+$installArgs = @('install', $pin.canonicalId) + $revision + @('--profile', "$skillDir/profile.json")
+npm run skills -- @installArgs
+```
+
+Kiểm tra trạng thái `staged`, verdict `clean` và giá trị `sha256` trùng với `rawManifestSha256` trong pin trước khi duyệt.
+
+```powershell
+npm run skills -- @installArgs --activate --expect-sha256 $pin.rawManifestSha256
+npm run skills -- list --json
+```
+
+Pilot trả kết quả trong chat. Với URL, `summarize` cần adapter `web_extract` của 9router và chỉ trích dẫn nguồn đã đọc. Chỉ tải gói summarize, kể cả khi tài liệu upstream nhắc đến skill `fetch-content` cùng repo. Để tắt gói và quay về cách xử lý sẵn có, chạy `npm run skills -- remove $($pin.canonicalId)`.

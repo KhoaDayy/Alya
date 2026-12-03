@@ -37,9 +37,10 @@ export type ExternalSkillProfile = {
   readonly alias: string;
   readonly description: string;
   /** A required adapter must be available at selection and provide verified results before a final answer. */
-  readonly requiredTools: readonly RuntimeTool[];
+  readonly requiredTools: readonly RuntimeTool[] | ((text: string) => readonly RuntimeTool[]);
   readonly optionalTools?: readonly RuntimeTool[];
   readonly references?: readonly string[];
+  readonly instructions?: string;
   /** Match the current user's request within the approved intent. Omit for explicit-only skills. */
   readonly matches?: (text: string, scope: ExternalSkillScope) => boolean;
 };
@@ -74,7 +75,7 @@ export function selectExternalSkill(
     if (!matchedProfiles.length) return;
     const locks = source.snapshot(scope);
     const candidates = matchedProfiles.flatMap(profile => {
-      const { alias, id, canonicalId, rawManifestSha256, requiredTools, optionalTools = [] } = profile;
+      const { alias, id, canonicalId, rawManifestSha256, optionalTools = [], instructions } = profile;
       if (!safeAlias.test(alias) || alias.normalize('NFKC').toLowerCase() !== alias || [...alias].length > 64 ||
           !sha256Hex.test(rawManifestSha256)) return [];
       const description = skillIndexDescription(profile.description);
@@ -83,6 +84,7 @@ export function selectExternalSkill(
         lock.intentProfile === id && lock.verdict === 'clean' && (lock.alias === undefined || lock.alias === alias));
       const [lock] = matches;
       if (matches.length !== 1 || !lock || !source.isActive(scope, lock)) return [];
+      const requiredTools = typeof profile.requiredTools === 'function' ? profile.requiredTools(text) : profile.requiredTools;
       const allowedTools = new Set([...requiredTools, ...optionalTools].filter(name =>
         runtimeTools.includes(name) &&
         lock.allowedCapabilities.includes(name === 'search_recent_messages' ? 'search_history' : name) && toolAvailable(name)));
@@ -104,7 +106,8 @@ export function selectExternalSkill(
           return false;
         }
       };
-      return [{ alias, description, rawManifestSha256, requiredTools: new Set<string>(requiredTools), allowedTools: new Set<string>(allowedTools),
+      return [{ alias, description, rawManifestSha256, instructions,
+        requiredTools: new Set<string>(requiredTools), allowedTools: new Set<string>(allowedTools),
         isActive, canReadReference,
         read(filePath?: string) {
           if (filePath !== undefined && !canReadReference(filePath)) return;

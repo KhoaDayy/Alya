@@ -288,7 +288,7 @@ export function createChatResponder(options: ChatResponseOptions) {
       !external && canReadArchive() && recalled ? recalled : undefined, Boolean(memory),
       Boolean(explicit && (!external || external.allowsTool('remember'))), promptRoute,
       heartbeatTool ? heartbeatAction : undefined, researchToolNames,
-      skills && { index: skills.index, loadedSkill, externalAlias: external?.alias }, replyChain.map(entry => entry.id));
+      skills && { index: skills.index, loadedSkill, external }, replyChain.map(entry => entry.id));
     const useVision = Boolean(preparedImages?.primaryUrl);
     const result = await runChatTurn(router, ledger, {
       model: useVision ? options.router.visionModel : options.router.chatModel,
