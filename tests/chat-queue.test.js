@@ -9,8 +9,8 @@ test('chat queue runs two jobs at a time and applies a five second cooldown per 
   const first = Promise.withResolvers();
   const second = Promise.withResolvers();
   const started = [];
-  function submit(user, label, wait) {
-    return queue.submit(user, async () => {
+  function submit(userId, label, wait) {
+    return queue.submit({ userId, channelId: 'channel', messageId: '1' }, async () => {
       started.push(label);
       await wait;
     });
@@ -34,4 +34,26 @@ test('chat queue runs two jobs at a time and applies a five second cooldown per 
   await queue.close();
   assert.deepEqual(started, ['first', 'second', 'queued', 'after-cooldown']);
   assert.equal(submit('a', 'closed'), false);
+});
+
+test('a fresh Alya reference advances the turn once within the same channel', async () => {
+  let now = 0;
+  const queue = createChatQueue(() => now);
+  const task = async () => {};
+  const submit = (messageId, replyToAlyaId, channelId = 'one', userId = 'a') =>
+    queue.submit({ userId, channelId, messageId, replyToAlyaId }, task);
+
+  assert.equal(submit('10'), true);
+  assert.equal(submit('11', undefined, 'one', 'b'), true);
+  now = 1_000;
+  assert.equal(submit('30', '25', 'two'), false);
+  assert.equal(submit('30', '9'), false);
+  assert.equal(submit('30', '25'), true);
+  assert.equal(submit('31', '25'), false);
+  now = 5_000;
+  assert.equal(submit('40'), false);
+  assert.equal(submit('41', undefined, 'one', 'b'), true);
+  now = 6_000;
+  assert.equal(submit('42'), true);
+  await queue.close();
 });
