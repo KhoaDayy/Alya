@@ -53,14 +53,16 @@ function webCost(data: unknown, kind: WebToolKind, model: string | undefined): n
 }
 
 export function createRouterWebEndpoints(config: { searchModel?: string; fetchModel?: string }, request: RouterToolRequest) {
+  const searchModel = config.searchModel?.replace(/\/search$/, '');
+  const fetchModel = config.fetchModel?.replace(/\/fetch$/, '');
   return {
     search(query: string, scope: ToolScope, timeRange?: 'day' | 'week' | 'month') {
-      return request('search', config.searchModel, scope, {
+      return request('search', searchModel, scope, {
         query, max_results: 5, search_type: 'web',
         ...(timeRange ? { time_range: timeRange } : {}),
-        ...(config.searchModel === 'brave' ? { provider_options: { safesearch: 'strict' } } : {}),
+        ...(searchModel === 'brave' ? { provider_options: { safesearch: 'strict' } } : {}),
       }, data => {
-        const cost = webCost(data, 'search', config.searchModel);
+        const cost = webCost(data, 'search', searchModel);
         const parsed = searchHits.safeParse(data);
         if (!parsed.success) return { cost };
         const results: SearchHit[] = [];
@@ -88,8 +90,8 @@ export function createRouterWebEndpoints(config: { searchModel?: string; fetchMo
     },
     fetch(url: string, scope: ToolScope) {
       if (publicWebUrl(url) !== url) return Promise.resolve({ status: 'unavailable' as const });
-      return request('fetch', config.fetchModel, scope, { url, format: 'markdown', max_characters: 5_000 }, data => {
-        const cost = webCost(data, 'fetch', config.fetchModel);
+      return request('fetch', fetchModel, scope, { url, format: 'markdown', max_characters: 5_000 }, data => {
+        const cost = webCost(data, 'fetch', fetchModel);
         const parsed = page.safeParse(data);
         if (!parsed.success) return { cost };
         const content = typeof parsed.data.content === 'string' ? parsed.data.content : parsed.data.content.text;

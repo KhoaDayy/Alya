@@ -54,6 +54,27 @@ test('web tools use provider IDs, restrict extract to user/search URLs, and atta
   assert.equal(ledger.summary().reserved, 0);
 });
 
+test('web tools strip endpoint suffixes from route IDs before dispatch and pricing', async t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  const ledger = createUsageLedger(db);
+  const toolConfig = readToolConfig({ AI_WEB_SEARCH_MODEL: 'brave/search', AI_WEB_FETCH_MODEL: 'team/fetch-combo/fetch' });
+  const requests = [];
+  const api = createRouterTools({ ...config, ...toolConfig }, ledger, async (url, options) => {
+    const body = JSON.parse(options.body);
+    requests.push([url.pathname, body.model, ledger.summary().reserved]);
+    return url.pathname === '/v1/search'
+      ? Response.json({ provider: 'brave-search', results: [] })
+      : Response.json({ url: body.url, content: 'Page' });
+  });
+  assert.equal((await api.search('news', scope)).status, 'ok');
+  assert.equal((await api.fetch('https://example.org/', scope)).status, 'ok');
+  assert.deepEqual(requests, [
+    ['/v1/search', 'brave', 0.005 * picosPerUsd],
+    ['/v1/web/fetch', 'team/fetch-combo', 0.001 * picosPerUsd],
+  ]);
+});
+
 for (const { kind, response, override, reserved, spent } of [
   { kind: 'search', response: { provider: 'brave-search', usage: { queries_used: 1, search_cost_usd: 0.001 } },
     reserved: 0.007, spent: 0.001 },
