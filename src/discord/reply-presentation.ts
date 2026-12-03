@@ -22,7 +22,8 @@ const discordMessageLimit = 2_000;
 export const webUrlToken = String.raw`https?:\/\/(?:[^\s<>"\x60()\[\]]|\([^\s<>"\x60()]*\)|\[[^\s<>"\x60\[\]]*\])+`;
 const linkToken = String.raw`!?\[[^\[\]\n]*\]\(<?${webUrlToken}>?\)`;
 const inlineMarkdown = new RegExp(
-  [linkToken, `<?${webUrlToken}>?`, String.raw`<[@#:][^<>\n]+>`, '(`+)[^\\n]+?\\1',
+  [linkToken, `<?${webUrlToken}>?`, String.raw`<[@#:][^<>\n]+>`,
+    String.raw`(?<!\x60)(\x60+)(?!\x60)[^\n]+?(?<!\x60)\1(?!\x60)`,
     String.raw`(\*\*\*|\*\*|__|~~|\|\||\*|_)(?=\S)[^\n]+?\2`].join('|'), 'gi',
 );
 const fenceLine = /^( {0,3})(`{3,})([^`\r\n]*)(?:\r?\n|$)/gm;
@@ -39,11 +40,13 @@ export function splitDiscordReply(content: string): string[] {
   for (const line of content.matchAll(fenceLine)) {
     const ticks = line[2] ?? '';
     if (open && (ticks.length < open.closer.length || line[3]?.trim())) continue;
-    protect(line.index, line[0].length);
     if (open) {
-      open.end = line.index + line[0].length - 1;
+      const markerLength = (line[1]?.length ?? 0) + ticks.length;
+      protect(line.index, markerLength);
+      open.end = line.index + markerLength - 1;
       open = undefined;
     } else if (line[0].length + ticks.length + 2 < discordMessageLimit) {
+      protect(line.index, line[0].length);
       open = { start: line.index + line[0].length, end: content.length, opener: line[0], closer: ticks };
       fences.push(open);
     }
@@ -70,20 +73,23 @@ export function splitDiscordReply(content: string): string[] {
     const max = Math.min(content.length, start + discordMessageLimit - prefix.length);
     const breaks = [0, 0, 0, 0];
     let fallback = 0;
+    let hardFallback = 0;
     for (let cut = max; cut > start; cut--) {
       const last = content.charCodeAt(cut - 1);
-      if (protectedCuts.has(cut) || (last >= 0xd800 && last <= 0xdbff)) continue;
+      const next = content.charCodeAt(cut);
+      if (last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) continue;
       const closer = fenceAt(cut)?.closer;
       if (prefix.length + cut - start + (closer ? closer.length + 1 : 0) > discordMessageLimit) continue;
+      hardFallback ||= cut;
+      if (protectedCuts.has(cut)) continue;
       fallback ||= cut;
       if (cut === content.length) break;
-      if (cut - start < (max - start) / 2) continue;
       if (content.slice(cut - 2, cut) === '\n\n') { breaks[0] = cut; break; }
       if (content[cut - 1] === '\n') breaks[1] ||= cut;
       if (sentenceCuts.has(cut)) breaks[2] ||= cut;
-      if (/\s/.test(content[cut - 1] ?? '')) breaks[3] ||= cut;
+      if (cut - start >= (max - start) / 2 && /\s/.test(content[cut - 1] ?? '')) breaks[3] ||= cut;
     }
-    const end = (fallback === content.length ? fallback : breaks.find(Boolean) ?? fallback) || max;
+    const end = (fallback === content.length ? fallback : breaks.find(Boolean) ?? fallback) || hardFallback || max;
     const closer = fenceAt(end)?.closer;
     const body = content.slice(start, end);
     chunks.push(prefix + body + (closer ? `${body.endsWith('\n') ? '' : '\n'}${closer}` : ''));

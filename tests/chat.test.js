@@ -281,12 +281,13 @@ test('chat continues until all seven Vietnamese summary bullets are complete', a
   const bullets = ['Mưa đã ngớt.', 'Đường đã thông.', 'Chợ đã mở.', 'Điện đã có lại.',
     'Trường sẽ mở cửa vào thứ Hai.', 'Xe buýt đã chạy trở lại.', 'Bản tin tiếp theo sẽ lên vào buổi tối.'];
   const summary = bullets.map(line => `- ${line}`).join('\n');
-  const pieces = summary.split('vào');
+  const pieces = summary.match(/[\s\S]{1,31}/g);
   const { requests, makeMessage, expectReply } = await setup(t, 200, index =>
-    ({ content: (index === 1 ? '' : 'vào') + pieces[index - 1], finishReason: index < 3 ? 'length' : 'stop' }));
+    ({ content: pieces[index - 1], finishReason: index < pieces.length ? 'length' : 'stop' }));
   const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tóm tắt 7 gạch đầu dòng.', { mentioned: true }));
   assert.equal(reply.content, summary);
-  assert.equal(requests.length, 3);
+  assert.ok(pieces.length > 4);
+  assert.equal(requests.length, pieces.length);
 });
 
 test('chat stays silent when the router fails and retains the reservation', { timeout: 8_000 }, async (t) => {
@@ -573,4 +574,21 @@ test('reply splitting closes and reopens long fenced code blocks', () => {
   assert.ok(chunks.length > 1);
   assert.ok(chunks.every(chunk => chunk.length <= 2_000 && chunk.startsWith('```js\n') && chunk.endsWith('\n```')));
   assert.equal(chunks.map(chunk => chunk.slice(6, -3)).join(''), code);
+});
+
+test('reply splitting keeps a bullet and its source together when they fit in the next message', () => {
+  const first = '- Bản tin ngắn đã cập nhật.\n';
+  const second = '- ' + 'word '.repeat(392) + '[Nguồn](https://example.org/ban-tin)';
+  assert.ok(first.length + second.length > 2_000 && second.length <= 2_000);
+  assert.deepEqual(splitDiscordReply(first + second), [first, second]);
+});
+
+test('reply splitting stays within the Discord limit around a padded closing fence', () => {
+  const ticks = '`'.repeat(600);
+  const code = 'x'.repeat(1500);
+  const chunks = splitDiscordReply(`${ticks}\n${code}\n${ticks}${' '.repeat(1100)}\nSau đoạn mã.`);
+  assert.ok(chunks.length > 1);
+  assert.ok(chunks.every(chunk => chunk.length <= 2_000));
+  assert.equal(chunks.join('').match(/x/g)?.length, code.length);
+  assert.ok(chunks.at(-1).endsWith('Sau đoạn mã.'));
 });
