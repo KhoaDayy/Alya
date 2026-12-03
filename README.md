@@ -18,7 +18,7 @@ Alya là bot Discord viết bằng TypeScript. Bot trả lời khi được ment
 - **Web, thời tiết và vision.** Alya tìm và đọc trang qua 9router, dẫn nguồn đã dùng và tra dự báo qua wttr.in với Open-Meteo dự phòng. Khi bật vision, bot có thể đọc ảnh đính kèm và ảnh liên quan trong ngữ cảnh Discord.
 - **Heartbeat.** Quản trị viên Alya đặt lịch qua chat để nhắc một lần, lặp theo khoảng thời gian hoặc chạy theo cron. Báo cáo gửi vào kênh lưu lịch và tắt ping.
 - **Kiểm duyệt và theo dõi.** Jev sàng lọc đầu vào, kết quả công cụ và lời đáp. Hy4-flash phân loại dự phòng. `/alya usage` xem ledger chi phí và `/alya trace` xem hoạt động công cụ.
-- **Skill.** Alya dùng gói Agent Skills nguyên văn từ ClawHub, skills.sh và Hermes. Sau khi cập nhật, phải cài và kích hoạt các pin trong kho để Discord dùng được skill. [Danh mục và cách gọi](docs/van-hanh.md#kho-skill-ngoài)
+- **Skill.** Alya dùng gói Agent Skills nguyên văn từ ClawHub, skills.sh và Hermes. Sau khi cập nhật, phải cài và kích hoạt các pin trong kho để Discord dùng được skill. Dịch và đọc/tóm tắt link có gói ngoài. Thời tiết, tóm tắt kênh, tìm bài arXiv, tin mới và tạo ảnh dùng công cụ trực tiếp. [Danh mục và cách gọi](docs/van-hanh.md#kho-skill-ngoài)
 - **Pilot Discord.** Mặc định tắt. Pilot cho phép đọc tên máy chủ, tên hiển thị của thành viên và ghim hoặc bỏ ghim qua thẻ xác nhận riêng tư.
 - **Tạo ảnh.** Mặc định tắt. `main` hỗ trợ Gemini Flash Image qua 9router khi đã bật vision. Route Cloudflare FLUX đang ở [PR #12](https://github.com/KhoaDayy/Alya/pull/12).
 
