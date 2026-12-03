@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import type { CompletionUsage } from 'openai/resources/completions';
 import { createUsageRepository } from '../db/usage-ledger.js';
-import { deepInfraChatRoute, monthlyLimitPicos, priceChatUsage, rateForRoute, reserveAtRate } from './pricing.js';
+import { deepInfraChatRoute, internalChatOutputTokens, monthlyLimitPicos, priceChatUsage, rateForRoute, reserveAtRate } from './pricing.js';
 import { toolReservationPicos } from './tool-pricing.js';
 import type { ToolKind, WebRouteKind } from './tool-pricing.js';
 
@@ -35,9 +35,13 @@ export function createUsageLedger(db: Database.Database, now = () => new Date())
     const id = repository.reserve(month, timestamp.getTime(), guildId, userId, route, cost);
     return { status: 'reserved' as const, id };
   }
-  const reserveChat = repository.immediate((guildId: string | null, userId: string | null, route: string = deepInfraChatRoute) => {
+  const reserveChat = repository.immediate((guildId: string | null, userId: string | null, route: string = deepInfraChatRoute,
+    maxOutputTokens?: number) => {
     const rate = rateForRoute(route);
-    return rate ? reserveCost(now(), guildId, userId, route, reserveAtRate(rate)) : { status: 'unpriced' as const };
+    if (!rate) return { status: 'unpriced' as const };
+    const output = maxOutputTokens ?? rate.maxOutputTokens;
+    if (!Number.isSafeInteger(output) || output < 0 || output > rate.maxOutputTokens) return { status: 'unpriced' as const };
+    return reserveCost(now(), guildId, userId, route, reserveAtRate(rate, output));
   });
   const reserveTool = repository.immediate((guildId: string, userId: string, kind: ToolKind, model: string, fallbackPicos?: number, routeKind?: WebRouteKind) => {
     const cost = toolReservationPicos(kind, model, fallbackPicos, routeKind);
@@ -70,7 +74,7 @@ export function createUsageLedger(db: Database.Database, now = () => new Date())
       const pending = repository.reservation(id);
       if (!pending) return 'settled';
       const bill = chatBill(pending.model ?? deepInfraChatRoute, model, usage);
-      if (bill === 'unpriced') {
+      if (bill === 'unpriced' || (bill && bill.cost > pending.cost)) {
         repository.markUnpriced(id, typeof model === 'string' ? model : null);
         return 'unpriced';
       }
@@ -142,7 +146,7 @@ export function createHarnessUsageLedger(db: Database.Database, limit: number, n
       const { spent, reserved, requests, missingUsage, unpriced } = summary();
       if (!rate || unpriced) return { status: 'unpriced' as const };
       if (missingUsage) return { status: 'missing-usage' as const };
-      const cost = reserveAtRate(rate);
+      const cost = reserveAtRate(rate, internalChatOutputTokens);
       if (cost > limit - spent - reserved || requests >= harnessRequestLimit) return { status: 'limit' as const };
       const id = insert.run(now().getTime(), route, cost).lastInsertRowid;
       return { status: 'reserved' as const, id };
@@ -152,8 +156,8 @@ export function createHarnessUsageLedger(db: Database.Database, limit: number, n
       if (!row) throw new Error('Harness model reservation does not exist');
       if (row.status !== 'reserved') return row.status;
       const bill = chatBill(row.route, model, usage);
-      if (!bill || bill === 'unpriced') {
-        const status = bill === 'unpriced' ? 'unpriced' : 'missing-usage';
+      if (!bill || bill === 'unpriced' || bill.output > internalChatOutputTokens) {
+        const status = bill ? 'unpriced' : 'missing-usage';
         fail.run(status, typeof model === 'string' ? model : null, id);
         return status;
       }

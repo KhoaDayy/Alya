@@ -5,8 +5,12 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import Database from 'better-sqlite3';
 import { createHarnessUsageLedger, createUsageLedger } from '../dist/budget/ledger.js';
-import { deepInfraChatRoute, geminiVisionRoute, monthlyLimitPicos, reservationPicos } from '../dist/budget/pricing.js';
+import { deepInfraChatRoute, geminiVisionRoute, internalChatOutputTokens, monthlyLimitPicos, rateForRoute,
+  reservationPicos, reserveAtRate } from '../dist/budget/pricing.js';
 import { openDatabase } from '../dist/db/database.js';
+import { completeChat } from '../dist/llm/completion.js';
+
+const harnessReservationPicos = reserveAtRate(rateForRoute(deepInfraChatRoute), internalChatOutputTokens);
 
 test('SQLite reserves across connections, charges actual cache usage and resets at local month start', () => {
   const directory = mkdtempSync(join(tmpdir(), 'alya-budget-'));
@@ -66,7 +70,7 @@ test('vision reserves at the Gemini rate and accepts the documented successor un
   const db = openDatabase(':memory:');
   t.after(() => db.close());
   const ledger = createUsageLedger(db);
-  const reservation = ledger.reserveChat('guild', 'member', geminiVisionRoute);
+  const reservation = ledger.reserveChat('guild', 'member', geminiVisionRoute, 512);
   assert.equal(ledger.summary().reserved, 315_852_800_000);
   assert.equal(ledger.settleChat(reservation.id, 'gemini-3.5-flash-lite', {
     prompt_tokens: 1_000, completion_tokens: 40,
@@ -86,7 +90,7 @@ test('harness reservations survive reopening and rollover under the original run
     if (first.open) first.close();
     rmSync(dir, { recursive: true });
   });
-  const limit = reservationPicos;
+  const limit = harnessReservationPicos;
   const january = createHarnessUsageLedger(first, limit, () => new Date('2027-01-31T16:59:59.999Z'));
   const february = createHarnessUsageLedger(second, limit, () => new Date('2027-01-31T17:00:00.000Z'));
   const held = january.reserveChat(deepInfraChatRoute);
@@ -104,16 +108,41 @@ test('harness usage failures keep their reservation and stop subsequent calls', 
   for (const [model, status] of [['tencent/Hy4-flash', 'missing-usage'], ['wrong/model', 'unpriced']]) {
     const db = new Database(':memory:');
     try {
-      const ledger = createHarnessUsageLedger(db, reservationPicos * 2);
+      const ledger = createHarnessUsageLedger(db, harnessReservationPicos * 2);
       assert.equal(ledger.reserveChat('unknown/route').status, 'unpriced');
       const held = ledger.reserveChat(deepInfraChatRoute);
       assert.equal(held.status, 'reserved');
       assert.equal(ledger.settleChat(held.id, model, undefined), status);
       assert.equal(ledger.reserveChat(deepInfraChatRoute).status, status);
-      assert.equal(ledger.summary().reserved, reservationPicos);
+      assert.equal(ledger.summary().reserved, harnessReservationPicos);
       assert.equal(ledger.summary().requests, 1);
     } finally {
       db.close();
     }
+  }
+});
+
+test('completion reserves the requested output and settles actual usage above 512 tokens', async t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  const ledger = createUsageLedger(db);
+  const request = { model: deepInfraChatRoute, guildId: 'guild', userId: 'member', messages: [] };
+  for (const [options, maxTokens, output] of [
+    [{ probe: true }, 32, 2],
+    [{}, 512, 40],
+    [{ userReply: true }, 131_072, 600],
+  ]) {
+    const router = { chat: { completions: { async create(body) {
+      assert.equal(body.max_tokens, maxTokens);
+      assert.equal(ledger.summary().reserved, 1_048_576 * 70_000 + maxTokens * 281_000);
+      return { model: request.model, usage: { prompt_tokens: 100, completion_tokens: output },
+        choices: [{ message: { content: ' OK' }, finish_reason: 'stop' }] };
+    } } } };
+    const { spent } = ledger.summary();
+    const result = await completeChat(router, ledger, { ...request, ...options });
+    assert.equal(result.status, 'ok');
+    assert.equal(result.finishReason, 'stop');
+    assert.equal(ledger.summary().reserved, 0);
+    assert.equal(ledger.summary().spent - spent, 100 * 70_000 + output * 281_000);
   }
 });

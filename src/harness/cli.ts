@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
-import { deepInfraChatRoute, maxChatOutputTokens, picosPerUsd } from '../budget/pricing.js';
+import { deepInfraChatRoute, internalChatOutputTokens, picosPerUsd } from '../budget/pricing.js';
 import { createRouterClient } from '../providers/9router/client.js';
 import { loadChatGuidance } from './chat-guidance.js';
 import { loadFixtureSuite } from './fixtures.js';
@@ -150,7 +150,7 @@ async function executeRun(run: Run, suite: Awaited<ReturnType<typeof loadFixture
     let response;
     try {
       response = await router.chat.completions.create({
-        model: deepInfraChatRoute, messages: request.messages, max_tokens: maxChatOutputTokens,
+        model: deepInfraChatRoute, messages: request.messages, max_tokens: internalChatOutputTokens,
         reasoning_effort: 'none', response_format: { type: 'json_object' }, stream: false,
       }, { signal });
     } catch {

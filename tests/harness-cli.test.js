@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import Database from 'better-sqlite3';
-import { deepInfraChatRoute, reservationPicos } from '../dist/budget/pricing.js';
+import { deepInfraChatRoute, internalChatOutputTokens, rateForRoute, reserveAtRate } from '../dist/budget/pricing.js';
 import { loadChatGuidance } from '../dist/harness/chat-guidance.js';
 import { runHarnessCli } from '../dist/harness/cli.js';
 import { openHarnessRun } from '../dist/harness/run-store.js';
@@ -14,6 +14,7 @@ import { openHarnessRun } from '../dist/harness/run-store.js';
 const bundleUrl = new URL('../harness/chat-guidance.json', import.meta.url);
 const stages = ['editor-inv', 'editor-dom', 'composer', 'reflector'];
 const usage = { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 };
+const harnessReservationPicos = reserveAtRate(rateForRoute(deepInfraChatRoute), internalChatOutputTokens);
 const cost = 12 * 70_000 + 3 * 281_000;
 
 function lab(t) {
@@ -132,7 +133,7 @@ test('a live run stops with the reservation intact after missing usage or a wron
     const { exit, report } = await cli(path, ['run', '--live'], stub);
     assert.equal(exit, 1);
     assert.equal(report.stopReason, reason);
-    assert.equal(report.budget.reserved, reservationPicos);
+    assert.equal(report.budget.reserved, harnessReservationPicos);
     assert.equal(report.budget.spent, 0);
     assert.equal(stub.requests.length, 1);
     assert.equal(existsSync(join(path, 'runs', report.runId, 'proposal.diff')), false);
@@ -155,7 +156,7 @@ test('resume reuses settled stages, preserves the interrupted charge, and writes
   const stub = await router(t, (body, count) => {
     const db = new Database(join(path, 'runs', runId, 'run.sqlite'), { readonly: true });
     try {
-      assert.equal(db.prepare("SELECT cost_picos FROM harness_usage WHERE status = 'reserved' ORDER BY id DESC").get().cost_picos, reservationPicos);
+      assert.equal(db.prepare("SELECT cost_picos FROM harness_usage WHERE status = 'reserved' ORDER BY id DESC").get().cost_picos, harnessReservationPicos);
     } finally {
       db.close();
     }
@@ -179,7 +180,7 @@ test('resume reuses settled stages, preserves the interrupted charge, and writes
   assert.equal(first.report.status, 'interrupted');
   assert.deepEqual(first.report.completedStages, ['editor-inv']);
   assert.equal(first.report.budget.spent, cost);
-  assert.equal(first.report.budget.reserved, reservationPicos);
+  assert.equal(first.report.budget.reserved, harnessReservationPicos);
   assertDigests(first.report);
 
   const denied = await cli(path, ['resume', runId], stub);
@@ -193,7 +194,7 @@ test('resume reuses settled stages, preserves the interrupted charge, and writes
   assert.equal(report.status, 'proposal', JSON.stringify(report.reason));
   assert.equal(report.budget.requests, 5);
   assert.equal(report.budget.spent, 4 * cost);
-  assert.equal(report.budget.reserved, reservationPicos);
+  assert.equal(report.budget.reserved, harnessReservationPicos);
   assert.deepEqual(report.completedStages, stages);
   assert.deepEqual(stub.requests[2].messages, stub.requests[1].messages);
   assertDigests(report);
