@@ -2,11 +2,14 @@ import { isDeepStrictEqual } from 'node:util';
 import { Worker } from 'node:worker_threads';
 import type { ChatCompletionMessageParam, ChatCompletionTool } from 'openai/resources/chat/completions';
 import type { ToolTrace } from '../db/tool-trace.js';
+import type { ChatGuidance } from './chat-guidance.js';
 import type { HarnessFixture, ReplayInput } from './fixtures.js';
 
 type StoredRun = ReturnType<ToolTrace['recent']>[number];
 type ModelStep = HarnessFixture['adapters']['model'][number];
 type Call = Extract<ModelStep, { calls: object }>['calls'][number];
+
+export type ReplayWorkerData = ReplayInput & { chatGuidance?: ChatGuidance };
 
 export type ReplayResult = {
   fixtureId: string;
@@ -18,10 +21,10 @@ export type ReplayResult = {
   recallRequests: number;
 };
 
-export async function replayFixture(fixture: HarnessFixture, signal?: AbortSignal): Promise<ReplayResult> {
+export async function replayFixture(fixture: HarnessFixture, signal?: AbortSignal, chatGuidance?: ChatGuidance): Promise<ReplayResult> {
   signal?.throwIfAborted();
   const { id, input, state, adapters } = fixture;
-  const workerData: ReplayInput = { id, input, state, adapters };
+  const workerData: ReplayWorkerData = { id, input, state, adapters, chatGuidance };
 
   // Chat and weather currently capture fetch at their respective call sites.
   // Keep the fake transport and empty environment private to this replay.
@@ -44,8 +47,8 @@ export async function replayFixture(fixture: HarnessFixture, signal?: AbortSigna
   });
 }
 
-export async function* replayFixtures(fixtures: readonly HarnessFixture[], signal?: AbortSignal) {
-  for (const fixture of fixtures) yield await replayFixture(fixture, signal);
+export async function* replayFixtures(fixtures: readonly HarnessFixture[], signal?: AbortSignal, chatGuidance?: ChatGuidance) {
+  for (const fixture of fixtures) yield await replayFixture(fixture, signal, chatGuidance);
 }
 
 export function checkReplay(fixture: HarnessFixture, result: ReplayResult): string[] {

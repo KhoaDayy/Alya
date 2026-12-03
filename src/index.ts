@@ -12,6 +12,7 @@ import { registerChat } from './discord/chat.js';
 import { registerGateway } from './discord/gateway.js';
 import { startHeartbeat } from './discord/heartbeat-runtime.js';
 import { registerMemoryEvents } from './discord/memory-events.js';
+import { loadChatGuidance } from './harness/chat-guidance.js';
 import { createHeartbeatManager } from './heartbeat/manage.js';
 import { createHeartbeatReports } from './heartbeat/report.js';
 import { createHeartbeatStore } from './heartbeat/store.js';
@@ -112,6 +113,7 @@ async function main(): Promise<void> {
       const incidents = createChannelIncidents(db);
       console.info(jevConfig ? 'Jev đã được cấu hình.' : 'Chưa cấu hình Jev. Alya đang dùng Hy4-flash để phân loại.');
       const soul = readFileSync(new URL('../SOUL.md', import.meta.url), 'utf8').trim();
+      const { guidance: chatGuidance } = loadChatGuidance();
       const heartbeatStore = createHeartbeatStore(db);
       const heartbeat = createHeartbeatManager(heartbeatStore, channels, config.botAdminIds);
       if (config.botAdminIds.size) {
@@ -128,6 +130,7 @@ async function main(): Promise<void> {
       }
       externalSkills = await openExternalSkills(externalSkillProfiles);
       stopChat = registerChat(client, {
+        chatGuidance,
         allowedGuildIds: config.allowedGuildIds, channels, ledger, router, soul, captionCache: createCaptionCache(db), memory,
         actionRules: config.actionRules,
         guard,

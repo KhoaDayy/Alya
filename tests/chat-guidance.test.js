@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadChatGuidance, parseChatGuidance } from '../dist/harness/chat-guidance.js';
 import { loadFixtureSuite } from '../dist/harness/fixtures.js';
-import { replayFixture } from '../dist/harness/replay.js';
+import { checkReplay, replayFixture, replayFixtures } from '../dist/harness/replay.js';
 
 const directory = fileURLToPath(new URL('./fixtures/harness/pilot-v1/', import.meta.url));
 const { tune, holdout } = await loadFixtureSuite(directory);
@@ -62,4 +62,49 @@ test('chat prompt and offered tool definitions match the pre-bundle main snapsho
     const { modelRequests: [{ messages, tools }] } = await replayFixture(fixture(id));
     assert.deepEqual({ messages, tools }, expected, id);
   }
+});
+
+test('replay uses candidate guidance only for admitted tools and keeps fixed instructions', async () => {
+  const original = loadChatGuidance().guidance;
+  const answer = 'Trả lời ngắn gọn câu hỏi hiện tại.';
+  const web = 'Tra web để xác minh dữ kiện.';
+  const history = 'Đọc các tin lân cận bằng mã anchor.';
+  const { guidance } = parseChatGuidance({
+    ...original,
+    sections: { ...original.sections, answerCurrentMessage: answer },
+    toolDescriptions: { ...original.toolDescriptions, web_search: web, search_history: history },
+  });
+
+  const items = [fixture('history-discord-beyond-preview'), fixture('history-archive-date-filter')];
+  let count = 0;
+  for await (const result of replayFixtures(items, undefined, guidance)) {
+    const item = items[count++];
+    const baseline = await replayFixture(item);
+    assert.deepEqual(checkReplay(item, result), []);
+    for (const [i, { messages, tools, offered }] of result.modelRequests.entries()) {
+      const expected = baseline.modelRequests[i];
+      assert.deepEqual(offered, expected.offered);
+      assert.deepEqual(tools, expected.tools.map(tool => {
+        if (tool.function.name === 'web_search') {
+          return { ...tool, function: { ...tool.function, description: web } };
+        }
+        if (tool.function.name === 'search_history') {
+          const description = tool.function.description.replace(original.toolDescriptions.search_history, history);
+          assert.match(description, /đúng kênh hiện tại.*Khi dẫn tin, dùng URL do công cụ trả\./);
+          return { ...tool, function: { ...tool.function, description } };
+        }
+        return tool;
+      }));
+      const [system] = messages;
+      assert.ok(system.content.includes(answer));
+      assert.ok(system.content.includes(`- web_search: ${web}`));
+      assert.ok(system.content.includes('Dựa vào nguồn đã xác minh.'));
+      assert.ok(system.content.includes('Gắn mã [S1], [S2] tương ứng ngay cạnh từng ý.'));
+      if (item.id === 'history-discord-beyond-preview') {
+        assert.ok(!offered.includes('search_history'));
+        assert.ok(!system.content.includes(history));
+      }
+    }
+  }
+  assert.equal(count, items.length);
 });

@@ -5,6 +5,7 @@ import type { ChatCompletionMessageFunctionToolCall } from 'openai/resources/cha
 import type { UsageLedger } from '../budget/ledger.js';
 import type { ToolOutcome } from '../db/tool-trace.js';
 import type { ToolDispatchEvent, ToolResult, ToolResultFormatter } from '../tools/contracts.js';
+import { withToolDescription } from '../tools/definition.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import { formatToolResult as formatBudgetedResult, TOOL_RESULT_RESERVE_BYTES } from '../tools/result-budget.js';
 import { completeChat } from './completion.js';
@@ -28,6 +29,7 @@ type TurnOptions = {
   now?: () => number;
   formatToolResult?: ToolResultFormatter;
   isToolAllowed?: (name: string) => boolean;
+  describeTool?: (name: string) => string | undefined;
   hasClarification?: () => boolean;
   onDispatch?: (event: ToolDispatchEvent) => void;
 };
@@ -65,7 +67,10 @@ export async function runChatTurn(
   onToolRun?: (item: ToolOutcome) => void,
   options: TurnOptions = {},
 ) {
-  const { now = () => performance.now(), formatToolResult = formatBudgetedResult, isToolAllowed, hasClarification, onDispatch } = options;
+  const {
+    now = () => performance.now(), formatToolResult = formatBudgetedResult,
+    isToolAllowed, describeTool, hasClarification, onDispatch,
+  } = options;
   const limits = { ...defaults, ...options.limits };
   const turnId = randomUUID();
   const messages = [...request.messages];
@@ -94,13 +99,16 @@ export async function runChatTurn(
       ? registry.definitions.filter(({ function: { name } }) =>
         registry.status(name) === 'available' && isToolAllowed?.(name) !== false) : [];
     const offered = new Set(definitions.map(tool => tool.function.name));
+    const modelTools = describeTool
+      ? definitions.map(tool => withToolDescription(tool, describeTool(tool.function.name)))
+      : definitions;
     let model;
     try {
       model = await withinDeadline(signal, Math.min(limits.modelTimeoutMs, remainingTime()), modelSignal =>
         completeChat(router, ledger, {
           ...request,
           messages: [...messages],
-          tools: definitions.length ? definitions : undefined,
+          tools: modelTools.length ? modelTools : undefined,
           isAllowed,
           signal: modelSignal,
         }));
