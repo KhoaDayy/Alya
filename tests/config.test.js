@@ -74,6 +74,8 @@ test('web tool config accepts 9router combos, provider routes and optional fallb
   }), {
     searchModel: 'search-combo',
     fetchModel: 'fetch-combo',
+    searchRouteKind: 'auto',
+    fetchRouteKind: 'auto',
     imageModel: undefined,
     searchPricePicos: 20_000_000_000,
     fetchPricePicos: 3_000_000_000,
@@ -88,6 +90,9 @@ test('web tool config accepts 9router combos, provider routes and optional fallb
 });
 
 test('web tool config rejects unsafe routes and fallback prices that cannot be charged', () => {
+  for (const field of ['AI_WEB_SEARCH_ROUTE_KIND', 'AI_WEB_FETCH_ROUTE_KIND']) {
+    assert.throws(() => readToolConfig({ [field]: 'provider' }), new RegExp(field));
+  }
   for (const field of ['AI_WEB_SEARCH_MODEL', 'AI_WEB_FETCH_MODEL']) {
     for (const invalid of [' ', 'route name', 'route\n', '../route', 'https://host/route', 'route?key=secret']) {
       assert.throws(() => readToolConfig({ [field]: invalid }), new RegExp(field));

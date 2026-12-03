@@ -36,7 +36,7 @@ export function publicWebUrl(input: string): string | undefined {
   return url.href;
 }
 
-function webCost(data: unknown, kind: WebToolKind, model: string | undefined): number | undefined {
+function webCost(data: unknown, kind: WebToolKind, directModel: string | undefined): number | undefined {
   const parsed = webResponse.safeParse(data);
   if (!parsed.success) return;
   const { provider, usage } = parsed.data;
@@ -44,7 +44,7 @@ function webCost(data: unknown, kind: WebToolKind, model: string | undefined): n
   const rate = providerModel === undefined ? undefined : toolRate(kind, providerModel);
   if (usage == null) return rate;
 
-  const direct = rate !== undefined && providerModel === model;
+  const direct = directModel !== undefined && providerModel === directModel;
   const reported = costUsage[kind].safeParse(usage);
   if (!reported.success) return direct ? -1 : rate;
   const usd = reported.data;
@@ -61,8 +61,8 @@ export function createRouterWebEndpoints(config: { searchModel?: string; fetchMo
         query, max_results: 5, search_type: 'web',
         ...(timeRange ? { time_range: timeRange } : {}),
         ...(searchModel === 'brave' ? { provider_options: { safesearch: 'strict' } } : {}),
-      }, data => {
-        const cost = webCost(data, 'search', searchModel);
+      }, (data, directModel) => {
+        const cost = webCost(data, 'search', directModel);
         const parsed = searchHits.safeParse(data);
         if (!parsed.success) return { cost };
         const results: SearchHit[] = [];
@@ -90,8 +90,8 @@ export function createRouterWebEndpoints(config: { searchModel?: string; fetchMo
     },
     fetch(url: string, scope: ToolScope) {
       if (publicWebUrl(url) !== url) return Promise.resolve({ status: 'unavailable' as const });
-      return request('fetch', fetchModel, scope, { url, format: 'markdown', max_characters: 5_000 }, data => {
-        const cost = webCost(data, 'fetch', fetchModel);
+      return request('fetch', fetchModel, scope, { url, format: 'markdown', max_characters: 5_000 }, (data, directModel) => {
+        const cost = webCost(data, 'fetch', directModel);
         const parsed = page.safeParse(data);
         if (!parsed.success) return { cost };
         const content = typeof parsed.data.content === 'string' ? parsed.data.content : parsed.data.content.text;

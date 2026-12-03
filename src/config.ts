@@ -58,10 +58,13 @@ const webPrice = z.union([
     .transform(value => Math.round(Number(value) * picosPerUsd))
     .pipe(z.number().int().positive()),
 ]).optional();
+const webRouteKind = z.enum(['auto', 'combo']).default('auto');
 
 const toolSchema = z.object({
   AI_WEB_SEARCH_MODEL: webModel,
   AI_WEB_FETCH_MODEL: webModel,
+  AI_WEB_SEARCH_ROUTE_KIND: webRouteKind,
+  AI_WEB_FETCH_ROUTE_KIND: webRouteKind,
   AI_IMAGE_MODEL: z.enum(['', imageModel]).default(''),
   AI_WEB_SEARCH_PRICE_USD: webPrice,
   AI_WEB_FETCH_PRICE_USD: webPrice,
@@ -120,6 +123,8 @@ export function readToolConfig(env = process.env) {
   return {
     searchModel: config.AI_WEB_SEARCH_MODEL || undefined,
     fetchModel: config.AI_WEB_FETCH_MODEL || undefined,
+    searchRouteKind: config.AI_WEB_SEARCH_ROUTE_KIND,
+    fetchRouteKind: config.AI_WEB_FETCH_ROUTE_KIND,
     imageModel: config.AI_IMAGE_MODEL || undefined,
     searchPricePicos: config.AI_WEB_SEARCH_PRICE_USD,
     fetchPricePicos: config.AI_WEB_FETCH_PRICE_USD,

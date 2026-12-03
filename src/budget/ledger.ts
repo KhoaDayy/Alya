@@ -3,7 +3,7 @@ import type { CompletionUsage } from 'openai/resources/completions';
 import { createUsageRepository } from '../db/usage-ledger.js';
 import { deepInfraChatRoute, monthlyLimitPicos, priceChatUsage, rateForRoute, reserveAtRate } from './pricing.js';
 import { toolReservationPicos } from './tool-pricing.js';
-import type { ToolKind } from './tool-pricing.js';
+import type { ToolKind, WebRouteKind } from './tool-pricing.js';
 
 const monthFormat = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Ho_Chi_Minh',
@@ -32,8 +32,8 @@ export function createUsageLedger(db: Database.Database, now = () => new Date())
     const rate = rateForRoute(route);
     return rate ? reserveCost(now(), guildId, userId, route, reserveAtRate(rate)) : { status: 'unpriced' as const };
   });
-  const reserveTool = repository.immediate((guildId: string, userId: string, kind: ToolKind, model: string, fallbackPicos?: number) => {
-    const cost = toolReservationPicos(kind, model, fallbackPicos);
+  const reserveTool = repository.immediate((guildId: string, userId: string, kind: ToolKind, model: string, fallbackPicos?: number, routeKind?: WebRouteKind) => {
+    const cost = toolReservationPicos(kind, model, fallbackPicos, routeKind);
     if (cost === undefined) return { status: 'unpriced' as const };
     const timestamp = now();
     const day = dayFormat.format(timestamp);

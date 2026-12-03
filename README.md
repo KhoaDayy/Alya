@@ -65,8 +65,10 @@ Lấy token và ID máy chủ theo phần [Thiết lập Discord](#thiết-lập
 | `AI_VISION_MODEL` | Route đọc ảnh | `gemini/gemini-2.5-flash` | Không |
 | `AI_WEB_SEARCH_MODEL` | Tên route tìm web hoặc combo 9router, ví dụ `brave`, `exa`, `search-combo` | Rỗng | Khi dùng tìm web |
 | `AI_WEB_FETCH_MODEL` | Tên route đọc trang hoặc combo 9router, ví dụ `exa`, `fetch-combo` | Rỗng | Khi dùng đọc trang |
-| `AI_WEB_SEARCH_PRICE_USD` | Giá dự trù mỗi request tìm web cho route ngoài bảng giá | `0.007` USD | Không |
-| `AI_WEB_FETCH_PRICE_USD` | Giá dự trù mỗi request đọc trang cho route ngoài bảng giá | `0.001` USD | Không |
+| `AI_WEB_SEARCH_ROUTE_KIND` | Đặt `combo` khi tên combo tìm web trùng tên provider trong bảng giá Alya | `auto` | Không |
+| `AI_WEB_FETCH_ROUTE_KIND` | Đặt `combo` khi tên combo đọc trang trùng tên provider trong bảng giá Alya | `auto` | Không |
+| `AI_WEB_SEARCH_PRICE_USD` | Giá dự trù mỗi request tìm web cho combo hoặc route ngoài bảng giá | `0.007` USD | Không |
+| `AI_WEB_FETCH_PRICE_USD` | Giá dự trù mỗi request đọc trang cho combo hoặc route ngoài bảng giá | `0.001` USD | Không |
 | `AI_IMAGE_MODEL` | Route tạo ảnh trên `main`, `gemini/gemini-2.5-flash-image` | Rỗng | Khi dùng tạo ảnh |
 | `JEV_API_KEY` | Key TypeSafe để gọi Jev | Rỗng | Khi dùng Jev |
 | `JEV_BASE_URL` | Endpoint TypeSafe, HTTPS hoặc HTTP loopback | `https://api.typesafe.ai/v1` | Không |

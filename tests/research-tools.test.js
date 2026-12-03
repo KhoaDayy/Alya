@@ -136,6 +136,34 @@ test('a failed combo retains its reservation and settlement above the hold reduc
   assert.equal(ledger.reserveTool('guild', 'author', 'search', 'search-combo', 4_988_500_000_000).status, 'limit');
 });
 
+test('explicit combo pricing overrides provider-name collisions for search and fetch', async t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  const ledger = createUsageLedger(db);
+  const toolConfig = readToolConfig({
+    AI_WEB_SEARCH_MODEL: 'brave',
+    AI_WEB_SEARCH_ROUTE_KIND: 'combo',
+    AI_WEB_FETCH_MODEL: 'exa',
+    AI_WEB_FETCH_ROUTE_KIND: 'combo',
+    AI_WEB_FETCH_PRICE_USD: '0.003',
+  });
+  const requests = [];
+  const api = createRouterTools({ ...config, ...toolConfig }, ledger, async (url, options) => {
+    requests.push([JSON.parse(options.body).model, ledger.summary().reserved]);
+    return url.pathname === '/v1/search'
+      ? Response.json({ provider: 'brave-search', usage: { search_cost_usd: 0 }, results: [] })
+      : new Response(null, { status: 429 });
+  });
+  assert.equal((await api.search('news', scope)).status, 'ok');
+  assert.equal((await api.fetch('https://example.org/', scope)).status, 'unavailable');
+  assert.deepEqual(requests, [
+    ['brave', 0.007 * picosPerUsd],
+    ['exa', 0.003 * picosPerUsd],
+  ]);
+  assert.equal(ledger.summary().spent, 0.005 * picosPerUsd);
+  assert.equal(ledger.summary().reserved, 0.003 * picosPerUsd);
+});
+
 test('daily tool quota is shared across guilds and rolls over at midnight in Vietnam', t => {
   const db = openDatabase(':memory:');
   t.after(() => db.close());
