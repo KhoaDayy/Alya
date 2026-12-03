@@ -84,6 +84,12 @@ npm run skills -- list --json
 
 Script bỏ qua gói đã active đúng pin và profile, dùng `update` nếu gói đang active với cấu hình khác, và dừng khi staging lệch pin hoặc bị chặn. CLI kiểm tra frontmatter `name`, `description` và tên thư mục theo chuẩn Agent Skills trước khi duyệt gói. Toàn văn `SKILL.md` được giữ nguyên byte. [Đặc tả Agent Skills](https://agentskills.io/specification)
 
+Sau khi triển khai bản dùng `translate-agent`, `toby-translate` vẫn có trạng thái `active` trong những kho đã kích hoạt gói này. Runtime Discord bỏ qua gói cũ. Chạy lệnh sau trên kho đang dùng để gỡ gói.
+
+```powershell
+npm run skills -- remove clawhub:tobeyrebecca/toby-translate
+```
+
 Để cài riêng một gói, đặt `$skillDir` thành thư mục tương ứng trong bảng. Mẫu PowerShell tự chọn cờ theo loại pin.
 
 ```powershell
