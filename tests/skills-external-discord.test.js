@@ -234,6 +234,27 @@ test('summarize reads a user URL with the native adapter and renders only verifi
   assert.deepEqual(session.fetched, [url]);
 });
 
+for (const sameBatch of [true, false]) {
+  const timing = sameBatch ? 'in the same batch before skill_view' : 'in a round before skill_view';
+  test(`summarize keeps the sourced answer when web_extract runs ${timing}`, async t => {
+    const { runtime, install } = await pilot(t);
+    install();
+    const extract = call('extract', 'web_extract', { urls: [url] });
+    const steps = sameBatch
+      ? [{ tool_calls: [extract, view('summarize')] }]
+      : [{ tool_calls: [extract] }, open('summarize')];
+    const session = chat(t, runtime, [...steps, request => {
+      const read = result(request, 'extract');
+      assert.equal(read.status, 'ok');
+      assert.equal(read.data.pages[0].source_id, 'S1');
+      assert.equal(result(request, 'open').status, 'ok');
+      return { content: 'Bản thử nghiệm giảm thời gian tải [S1].' };
+    }], link => ({ status: 'ok', value: { url: link, title: 'Đo thời gian tải', content: 'Thời gian tải giảm.' } }));
+    assert.equal(await session.send(`Tóm tắt ${url}`), `Bản thử nghiệm giảm thời gian tải [Đo thời gian tải](${url}).`);
+    assert.deepEqual(session.fetched, [url]);
+  });
+}
+
 test('the model can pick summarize to read a direct reply link without a web intent flag', async t => {
   const { runtime, install } = await pilot(t);
   install();

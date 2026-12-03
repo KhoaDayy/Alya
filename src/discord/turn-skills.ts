@@ -73,7 +73,7 @@ export function createTurnSkills(input: {
       (opened() && selected.allowedTools.has(name) && toolAvailable(name)),
     format,
     onDispatch(event: ToolDispatchEvent) {
-      if (selected && event.toolName && event.status !== 'error') verified.add(event.toolName);
+      if (event.toolName && event.status !== 'error') verified.add(event.toolName);
     },
     canAnswer: () => !selected || (opened() && [...selected.requiredTools].every(name => verified.has(name))),
   };
