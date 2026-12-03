@@ -28,9 +28,13 @@ export function createUsageLedger(db: Database.Database, now = () => new Date())
     const id = repository.reserve(month, timestamp.getTime(), guildId, userId, route, cost);
     return { status: 'reserved' as const, id };
   }
-  const reserveChat = repository.immediate((guildId: string | null, userId: string | null, route: string = deepInfraChatRoute) => {
+  const reserveChat = repository.immediate((guildId: string | null, userId: string | null, route: string = deepInfraChatRoute,
+    maxOutputTokens?: number) => {
     const rate = rateForRoute(route);
-    return rate ? reserveCost(now(), guildId, userId, route, reserveAtRate(rate)) : { status: 'unpriced' as const };
+    if (!rate) return { status: 'unpriced' as const };
+    const output = maxOutputTokens ?? rate.maxOutputTokens;
+    if (!Number.isSafeInteger(output) || output < 0 || output > rate.maxOutputTokens) return { status: 'unpriced' as const };
+    return reserveCost(now(), guildId, userId, route, reserveAtRate(rate, output));
   });
   const reserveTool = repository.immediate((guildId: string, userId: string, kind: ToolKind, model: string) => {
     const cost = toolRate(kind, model);
@@ -67,7 +71,7 @@ export function createUsageLedger(db: Database.Database, now = () => new Date())
         return 'unpriced';
       }
       const bill = priceChatUsage(usage, rate);
-      if (bill === 'unpriced') {
+      if (bill === 'unpriced' || (bill && bill.cost > pending.cost)) {
         repository.markUnpriced(id, model);
         return 'unpriced';
       }
