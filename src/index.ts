@@ -89,7 +89,7 @@ async function main(): Promise<void> {
       stopMemory = registerMemoryEvents(client, service);
       return service;
     })();
-    registerGateway(client, config.allowedGuildIds, channels, ledger, memory, trace);
+    registerGateway(client, config.allowedGuildIds, channels, ledger, memory, trace, router ? config.actionRules : undefined);
     if (router && ai && guard && memory) {
       const routerTools = createRouterTools({ ...router, ...readToolConfig() }, ledger);
       const incidents = createChannelIncidents(db);
@@ -112,6 +112,7 @@ async function main(): Promise<void> {
       externalSkills = await openExternalSkills(externalSkillProfiles);
       stopChat = registerChat(client, {
         allowedGuildIds: config.allowedGuildIds, channels, ledger, router, soul, captionCache: createCaptionCache(db), memory,
+        actionRules: config.actionRules,
         guard,
         heartbeat,
         routerTools,

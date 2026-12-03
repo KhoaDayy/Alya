@@ -1,9 +1,14 @@
 import { Events } from 'discord.js';
 import type { Client, Guild } from 'discord.js';
 import { commandDefinitions } from '../commands/commands.js';
+import type { DiscordActionRule } from '../config.js';
 import { errorSummary } from '../logging.js';
+import { memberInfoAction } from '../tools/discord/member-info.js';
+import { memberInfoCommand } from './member-info-interaction.js';
 
-export function registerGuildEvents(client: Client, allowedGuildIds: ReadonlySet<string>): void {
+export function registerGuildEvents(
+  client: Client, allowedGuildIds: ReadonlySet<string>, actionRules: readonly DiscordActionRule[] = [],
+): void {
   let ready = false;
   const configuringGuildIds = new Set<string>();
 
@@ -18,6 +23,9 @@ export function registerGuildEvents(client: Client, allowedGuildIds: ReadonlySet
       }
       for (const command of commandDefinitions) {
         await guild.commands.create(command);
+      }
+      if (actionRules.some(rule => rule.guildId === guild.id && rule.action === memberInfoAction)) {
+        await guild.commands.create(memberInfoCommand);
       }
       console.info(`Đã đăng ký slash command cho server ${guild.id}.`);
     } catch (error) {
