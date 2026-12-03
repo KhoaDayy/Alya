@@ -9,7 +9,6 @@ import { createToolRegistry } from '../dist/tools/registry.js';
 import { defineHistoryTool } from '../dist/tools/search-history.js';
 import { createResearchTools } from '../dist/discord/research-tools.js';
 import { buildDiscordReply, compactSourceLinks } from '../dist/discord/reply-presentation.js';
-import { createTurnSkills } from '../dist/discord/turn-skills.js';
 import { lookupWeather } from '../dist/providers/weather.js';
 import { createRouterTools, publicWebUrl } from '../dist/providers/9router/tools.js';
 
@@ -118,24 +117,6 @@ test('Hermes-style clarify captures one question and history search passes local
   assert.equal(result.query, 'sen đá');
   assert.equal(result.range.since, Date.parse('2026-11-30T17:00:00Z'));
   assert.equal(result.range.until, Date.parse('2026-12-01T17:00:00Z'));
-});
-
-test('the skill index shows metadata and exposes only eligible skills to skill_view', async () => {
-  const chat = createTurnSkills(new Set());
-  assert.match(chat.index, /- dich:/);
-  assert.doesNotMatch(chat.index, /- (thoi-tiet|tao-anh|doc-link):/);
-  assert.ok(JSON.parse(await chat.tool.execute('{"name":"thoi-tiet"}')).error);
-  assert.ok(JSON.parse(await chat.tool.execute('{"name":"../../.env"}')).error);
-
-  const research = createTurnSkills(new Set(['weather_forecast', 'web_search', 'web_extract', 'image_generate', 'recent_history']));
-  for (const skill of ['thoi-tiet', 'tra-arxiv', 'doc-link', 'tra-tin-moi', 'tao-anh', 'tong-ket-kenh']) {
-    assert.ok(research.index.includes(`- ${skill}:`));
-  }
-  assert.doesNotMatch(research.index, /wttr\.in/);
-  const weather = JSON.parse(await research.tool.execute('{"name":"thoi-tiet"}'));
-  assert.equal(weather.name, 'thoi-tiet');
-  assert.match(weather.content, /wttr\.in/);
-  assert.match(weather.content, /Open-Meteo/);
 });
 
 test('weather uses wttr.in and falls back to a localized three-day Open-Meteo forecast', async () => {

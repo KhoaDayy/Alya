@@ -265,7 +265,7 @@ export function createChatResponder(options: ChatResponseOptions) {
     }
     const disclosedMetadata = new Set<() => Promise<boolean>>();
     const registry = createToolRegistry('discord', tools, permissions);
-    const skills = createTurnSkills(registry.names(), undefined, !heartbeatAction && options.externalSkills ? {
+    const skills = !heartbeatAction && options.externalSkills ? createTurnSkills({
       config: options.externalSkills, scope, text,
       toolAvailable(name) {
         if (registry.status(name) !== 'available') return false;
@@ -280,14 +280,13 @@ export function createChatResponder(options: ChatResponseOptions) {
           default: return true;
         }
       },
-    } : undefined);
+    }) : undefined;
     const external = skills?.external;
     if (external) {
       let active = true;
       skillAllowed = () => (active &&= external.isActive());
     }
     if (skills) registry.register(skills.tool);
-    const loadedSkill = skills?.loadFor(text);
     const canContinue = turn.isAllowed;
     const researchToolNames = research?.candidates.map(tool => tool.definition.function.name)
       .filter(name => registry.get(name) && (!external || external.allowsTool(name)));
@@ -298,7 +297,7 @@ export function createChatResponder(options: ChatResponseOptions) {
       !external && canReadArchive() && recalled ? recalled : undefined, Boolean(memory),
       Boolean(explicit && (!external || external.allowsTool('remember'))), promptRoute,
       heartbeatTool ? heartbeatAction : undefined, researchToolNames,
-      skills && { index: skills.index, loadedSkill, external }, replyChain.map(entry => entry.id));
+      skills, replyChain.map(entry => entry.id));
     const useVision = Boolean(preparedImages?.primaryUrl);
     const result = await runChatTurn(router, ledger, {
       model: useVision ? options.router.visionModel : options.router.chatModel,

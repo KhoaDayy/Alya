@@ -42,7 +42,7 @@ export type ExternalSkillProfile = {
   readonly references?: readonly string[];
   readonly instructions?: string;
   /** Match the current user's request within the approved intent. Omit for explicit-only skills. */
-  readonly matches?: (text: string, scope: ExternalSkillScope) => boolean;
+  readonly matches?: (text: string, scope: ExternalSkillScope, explicit: boolean) => boolean;
 };
 
 export type ExternalSkills = { readonly source: ExternalSkillSource; readonly profiles: readonly ExternalSkillProfile[] };
@@ -71,7 +71,7 @@ export function selectExternalSkill(
   try {
     const matchedProfiles = profiles.filter(profile =>
       (explicitAlias === undefined || profile.alias === explicitAlias) &&
-      (profile.matches?.(text, scope) ?? (explicitAlias !== undefined)));
+      (profile.matches?.(text, scope, explicitAlias !== undefined) ?? (explicitAlias !== undefined)));
     if (!matchedProfiles.length) return;
     const locks = source.snapshot(scope);
     const candidates = matchedProfiles.flatMap(profile => {

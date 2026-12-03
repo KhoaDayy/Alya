@@ -11,7 +11,7 @@ import { buildPackageManifest } from '../dist/skills/package-manifest.js';
 import { openSkillStore } from '../dist/skills/store.js';
 
 const id = 'clawhub:owner/translate';
-const entrypoint = '---\nname: Translate\ndescription: Translate text.\n---\nPreserve formatting.\n';
+const entrypoint = '---\nname: translate\ndescription: Translate text.\n---\nPreserve formatting.\n';
 
 function bundle({ version = '1.0.0', source = 'clawhub', canonicalId = id, commit = null, body = entrypoint, extra = [] } = {}) {
   const files = [{ path: 'SKILL.md', bytes: Buffer.from(body) }, ...extra];
@@ -132,7 +132,9 @@ test('install previews the pin once, then activates the staged digest without fe
 test('Git sources require the same full commit in the request and the returned manifest', async t => {
   const canonicalId = 'hermes:research/demo';
   const commit = 'a'.repeat(40);
-  const { run, requests } = fixture(t, async () => bundle({ canonicalId, source: 'hermes', commit }));
+  const { run, requests } = fixture(t, async () => bundle({
+    canonicalId, source: 'hermes', commit, body: entrypoint.replace('name: translate', 'name: demo'),
+  }));
   assert.equal((await run('install', canonicalId, '--commit', 'b'.repeat(40))).code, 1);
   const clean = await run('install', canonicalId, '--commit', commit);
   assert.equal(clean.code, 0, clean.stderr);
@@ -171,4 +173,14 @@ test('quarantine and fetch errors expose findings and fixed diagnostics without 
   assert.equal(failed.code, 1);
   assert.doesNotMatch(failed.stdout + failed.stderr, /SECRET_ADAPTER_TOKEN/);
   assert.deepEqual((await run('list', '--json')).json().map(item => item.status), ['quarantined']);
+});
+
+test('the CLI refuses packages with a nonconforming or mismatched Agent Skills name', async t => {
+  for (const name of ['Translate', 'wrong-directory']) {
+    const { run } = fixture(t, async () => bundle({ body: entrypoint.replace('name: translate', 'name: ' + name) }));
+    const preview = await run('install', id, '--version', '1.0.0');
+    assert.equal(preview.code, 1);
+    assert.match(preview.stderr, /Invalid Agent Skills frontmatter/);
+    assert.deepEqual((await run('list', '--json')).json(), []);
+  }
 });

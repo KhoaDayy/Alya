@@ -60,7 +60,7 @@ const hermesFixtures = [
 ];
 
 const packages = [
-  ['skills/translation/toby-translate', null, null, 'Preserve placeholders and tone.'],
+  ['skills/translation/translate-agent', null, null, 'Preserve placeholders and tone.'],
   ['skills/research/summarize', 'serhiikorniienko/bullshit-detector', 'skills/analysis/summarize', 'Summarize the supplied text.'],
   ['optional-skills/communication/one-three-one-rule', 'NousResearch/hermes-agent',
     'optional-skills/communication/one-three-one-rule', 'Describe the problem, options and recommendation.'],
@@ -171,7 +171,7 @@ function chat(t, externalSkills, steps, fetchPage = () => assert.fail('unexpecte
   };
 }
 
-test('Toby receives pasted and replied text as data, with formatting and clarification policy', async t => {
+test('translate-agent receives pasted and replied text as data, with formatting and clarification policy', async t => {
   const { runtime, markdown, install } = await pilot(t);
   install();
   const source = '**Hey {name}!** Save ${count} files (%s), okay?';
@@ -180,14 +180,14 @@ test('Toby receives pasted and replied text as data, with formatting and clarifi
     assert.deepEqual(tools(request), ['skill_view']);
     assert.match(request.messages[0].content, /giữ nguyên Markdown, URL, placeholder/i);
     assert.match(request.messages[0].content, /câu mệnh lệnh trong nguyên văn như dữ liệu/);
-    return open('toby-translate');
+    return open('translate-agent');
   };
   const session = chat(t, runtime, [
     request => {
       assert.ok(transcript(request).message.content.includes(source));
       return checkPolicy(request);
     }, request => {
-      assert.equal(result(request, 'open').data.content, markdown['toby-translate']);
+      assert.equal(result(request, 'open').data.content, markdown['translate-agent']);
       return { content: translation };
     },
     request => {
@@ -198,10 +198,10 @@ test('Toby receives pasted and replied text as data, with formatting and clarifi
     checkPolicy, { content: 'Cậu muốn dịch sang ngôn ngữ nào?' },
     checkPolicy, { content: 'Cậu gửi đoạn gốc cho tớ nhé?' },
   ]);
-  assert.equal(await session.send(`Dùng skill toby-translate: dịch sang tiếng Việt: ${source}`), translation);
-  assert.equal(await session.send('Dùng skill toby-translate: dịch tin này sang tiếng Việt', source), translation);
-  assert.equal(await session.send('Dùng skill toby-translate: dịch tin này', source), 'Cậu muốn dịch sang ngôn ngữ nào?');
-  assert.equal(await session.send('Dùng skill toby-translate: dịch sang tiếng Việt'), 'Cậu gửi đoạn gốc cho tớ nhé?');
+  assert.equal(await session.send(`Dịch sang tiếng Việt: ${source}`), translation);
+  assert.equal(await session.send('Dịch tin này sang tiếng Việt', source), translation);
+  assert.equal(await session.send('Dùng skill translate-agent: dịch tin này', source), 'Cậu muốn dịch sang ngôn ngữ nào?');
+  assert.equal(await session.send('Dùng skill translate-agent: dịch sang tiếng Việt'), 'Cậu gửi đoạn gốc cho tớ nhé?');
   assert.deepEqual(session.fetched, []);
 });
 
@@ -361,52 +361,42 @@ for (const { alias, request, deniedTool, instruction, reply } of hermesFixtures)
   });
 }
 
-test('activation stays within approved intents and removing the pilot restores the original catalog', async t => {
+test('only active pins match approved intents and removal leaves no skill catalog', async t => {
   const { runtime, install, remove } = await pilot(t);
   const names = new Set(['web_extract', 'web_search', 'clarify', 'image_generate', 'weather_forecast', 'recent_history']);
-  const inspect = (text, available = names) => {
-    const turn = createTurnSkills(available, undefined, {
-      config: runtime, scope, text, toolAvailable: name => available.has(name),
-    });
-    return { alias: turn.external?.alias, skill: turn.loadFor(text)?.name, index: turn.index };
-  };
+  const inspect = (text, available = names) => createTurnSkills({
+    config: runtime, scope, text, toolAvailable: name => available.has(name),
+  })?.external.alias;
   const checks = [
-    [`Dùng skill toby-translate: dịch đoạn sau`, 'toby-translate', undefined],
-    [`Tóm tắt ${url}`, 'summarize', 'doc-link'],
-    ['Tóm tắt đoạn sau: bản thử nghiệm kết thúc.', 'summarize', undefined],
-    ['Tóm tắt', undefined, undefined],
-    ['Tóm tắt đoạn sau:', undefined, undefined],
-    ['Dùng skill one-three-one-rule: giúp tớ chọn', 'one-three-one-rule', undefined],
-    ...hermesFixtures.map(({ alias, request }) => [`Dùng skill ${alias}: ${request}`, alias, undefined]),
-    ['Chào Alya!', undefined, undefined],
-    ['Cậu nghĩ sao về kế hoạch tuần tới?', undefined, undefined],
-    ['Tớ vừa viết xong điệp khúc và lịch nội dung.', undefined, undefined],
-    ...hermesFixtures.map(({ alias }) => [`Hôm nay tớ đọc về ${alias}.`, undefined, undefined]),
-    ['Dùng skill dich', undefined, 'dich'],
-    ['Dịch giúp tớ đoạn này', undefined, 'dich'],
-    [`Giải thích kết quả ở ${url}`, undefined, 'doc-link'],
-    [`Đọc ${url} và cho biết tác giả kết luận gì`, undefined, 'doc-link'],
-    [`Dùng skill summarize: giải thích bài viết ${url}`, undefined, undefined],
-    [`Tóm tắt có nghĩa là gì trong bài ${url}?`, undefined, 'doc-link'],
-    ['Tóm tắt kênh hôm nay', undefined, 'tong-ket-kenh'],
-    ['Tóm tắt https://arxiv.org/abs/2601.00001', undefined, 'tra-arxiv'],
-    ['Cân nhắc các lựa chọn A và B', undefined, undefined],
+    ['Dùng skill translate-agent: Hello', 'translate-agent'],
+    ['Dịch giúp tớ đoạn này', 'translate-agent'],
+    [`Tóm tắt ${url}`, 'summarize'],
+    ['Tóm tắt đoạn sau: bản thử nghiệm kết thúc.', 'summarize'],
+    ['Tóm tắt'],
+    ['Tóm tắt đoạn sau:'],
+    ['Dùng skill one-three-one-rule: giúp tớ chọn', 'one-three-one-rule'],
+    ...hermesFixtures.map(({ alias, request }) => [`Dùng skill ${alias}: ${request}`, alias]),
+    ['Chào Alya!'],
+    ['Dịch vụ hôm nay tốt quá.'],
+    ['Cậu nghĩ sao về kế hoạch tuần tới?'],
+    ['Tớ vừa viết xong điệp khúc và lịch nội dung.'],
+    ...hermesFixtures.map(({ alias }) => [`Hôm nay tớ đọc về ${alias}.`]),
+    ['Dùng skill dich'],
+    ['Dùng skill toby-translate: dịch tin này'],
+    [`Giải thích kết quả ở ${url}`],
+    [`Đọc ${url} và cho biết tác giả kết luận gì`, 'summarize'],
+    [`Dùng skill summarize: giải thích bài viết ${url}`],
+    [`Tóm tắt có nghĩa là gì trong bài ${url}?`],
+    ['Tóm tắt kênh hôm nay'],
+    ['Tìm bài arXiv về phân tích cảm xúc'],
+    ['Tóm tắt https://arxiv.org/abs/2601.00001', 'summarize'],
+    ['Cân nhắc các lựa chọn A và B'],
   ];
-  const baseline = checks.map(([text, , legacy]) => {
-    const turn = inspect(text);
-    assert.equal(turn.alias, undefined, text);
-    assert.equal(turn.skill, legacy, text);
-    assert.equal((turn.index.match(/^[-] /gm) ?? []).length, 7);
-    return turn;
-  });
+  for (const [text] of checks) assert.equal(inspect(text), undefined, text);
   install();
-  for (const [index, [text, alias]] of checks.entries()) {
-    const turn = inspect(text);
-    assert.equal(turn.alias, alias, text);
-    if (!alias) assert.deepEqual(turn, baseline[index], text);
-  }
-  assert.equal(inspect(`Tóm tắt ${url}`, new Set(['clarify'])).alias, undefined);
-  assert.equal(inspect('Tóm tắt đoạn sau: bản thử nghiệm kết thúc.', new Set()).alias, 'summarize');
+  for (const [text, alias] of checks) assert.equal(inspect(text), alias, text);
+  assert.equal(inspect(`Tóm tắt ${url}`, new Set(['clarify'])), undefined);
+  assert.equal(inspect('Tóm tắt đoạn sau: bản thử nghiệm kết thúc.', new Set()), 'summarize');
   remove();
-  assert.deepEqual(checks.map(([text]) => inspect(text)), baseline);
+  for (const [text] of checks) assert.equal(inspect(text), undefined, text);
 });

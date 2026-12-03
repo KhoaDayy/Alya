@@ -45,6 +45,8 @@ Trace giữ metadata lời gọi trong bảy ngày, gồm mã lượt, thứ t�
 
 ## Kho skill ngoài
 
+Sau khi cập nhật, các skill chỉ xuất hiện trong Discord khi gói đã được cài và kích hoạt trong kho tương ứng với pin/profile của bản deploy. Một kho mới cần cài trước khi dùng skill. Công cụ gốc như dự báo và tra cứu vẫn được cấp theo cấu hình, quyền và yêu cầu của lượt chat.
+
 CLI chạy độc lập với Discord. Cả CLI và bot dùng `ALYA_SKILLS_STORE`, mặc định `data/skills-store.sqlite`. Nếu đặt đường dẫn riêng, cung cấp biến cho môi trường của cả hai tiến trình. CLI đọc biến từ shell. Tài khoản vận hành cần quyền ghi kho và thư mục chứa nó. Bot mở kho ở chế độ chỉ đọc. Khởi động lại bot nếu kho mới được tạo sau khi bot đã chạy.
 
 | Nguồn | ID | Cách pin |
@@ -57,8 +59,8 @@ Các profile hiện dùng được trong Discord nằm cùng pin trong repo. Ch�
 
 | Thư mục | Cách gọi trong kênh đã bật |
 | --- | --- |
-| [skills/translation/toby-translate](../skills/translation/toby-translate/) | “@Alya dùng skill toby-translate: dịch sang tiếng Việt …”. Có thể reply tin cần dịch. |
-| [skills/research/summarize](../skills/research/summarize/) | “@Alya tóm tắt đoạn sau …” hoặc “@Alya tóm tắt https://example.org/bai-viet”. Tóm tắt URL cần `web_extract`. |
+| [skills/translation/translate-agent](../skills/translation/translate-agent/) | “@Alya dịch sang tiếng Việt …” hoặc “@Alya dùng skill translate-agent: dịch tin này sang tiếng Anh”. Có thể reply tin cần dịch. Alya trả phần văn bản đã dịch trong chat. |
+| [skills/research/summarize](../skills/research/summarize/) | “@Alya tóm tắt đoạn sau …”, “@Alya đọc https://example.org/bai-viet” hoặc “@Alya tóm tắt https://arxiv.org/abs/2601.00001”. Luồng URL cần `web_extract`. |
 | [optional-skills/communication/one-three-one-rule](../optional-skills/communication/one-three-one-rule/) | “@Alya dùng skill one-three-one-rule: giúp tớ chọn giữa các phương án này …”. |
 | [optional-skills/creative/social-media-content-calendar](../optional-skills/creative/social-media-content-calendar/) | “@Alya dùng skill social-media-content-calendar: lập lịch nội dung hai tuần từ brief này …”. Lịch, brief tài sản và bài nháp được trả trong chat để duyệt. |
 | [optional-skills/creative/songwriting-and-ai-music](../optional-skills/creative/songwriting-and-ai-music/) | “@Alya dùng skill songwriting-and-ai-music: soạn lời và prompt cho bài indie folk về …”. Alya trả văn bản. Khâu tạo bản thu dùng công cụ riêng. |
@@ -68,10 +70,20 @@ Các profile hiện dùng được trong Discord nằm cùng pin trong repo. Ch�
 
 Sáu pin Hermes trong bảng dùng cùng [commit `6bbc299e52dc418fdf1b8387546a9b6a693bc078`](https://github.com/NousResearch/hermes-agent/commit/6bbc299e52dc418fdf1b8387546a9b6a693bc078). Các gói dùng giấy phép MIT. CLI giữ metadata tác giả và byte của giấy phép cùng gói. Năm profile mới chỉ dùng chat, với `allowedCapabilities: []`. Các bước đọc tệp hoặc connector, OCR, tạo tài sản, đăng bài, ghi tracker và cập nhật lịch nằm ngoài phạm vi của các profile này.
 
-Để cài một skill Hermes, đặt `$skillDir` thành thư mục tương ứng trong bảng. Mẫu PowerShell bên dưới tự dùng `--commit` khi pin có commit.
+Chạy từ thư mục gốc để cài và kích hoạt mọi pin trong `skills/` và `optional-skills/`.
 
 ```powershell
-$skillDir = 'skills/translation/toby-translate'
+npm run build
+.\scripts\install-skills.ps1
+npm run skills -- list --json
+```
+
+Script bỏ qua gói đã active đúng pin và profile, dùng `update` nếu gói đang active với cấu hình khác, và dừng khi staging lệch pin hoặc bị chặn. CLI kiểm tra frontmatter `name`, `description` và tên thư mục theo chuẩn Agent Skills trước khi duyệt gói. Toàn văn `SKILL.md` được giữ nguyên byte. [Đặc tả Agent Skills](https://agentskills.io/specification)
+
+Để cài riêng một gói, đặt `$skillDir` thành thư mục tương ứng trong bảng. Mẫu PowerShell tự chọn cờ theo loại pin.
+
+```powershell
+$skillDir = 'skills/translation/translate-agent'
 $pin = Get-Content -Raw "$skillDir/pin.json" | ConvertFrom-Json
 $revision = if ($pin.commit) { @('--commit', $pin.commit) } else { @('--version', $pin.version) }
 $installArgs = @('install', $pin.canonicalId) + $revision + @('--profile', "$skillDir/profile.json")
@@ -100,10 +112,31 @@ npm run skills -- rollback $pin.canonicalId --expect-sha256 $previousSha256
 
 Profile CLI có thể đặt `alias`, `category`, `intentProfile` và `allowedCapabilities`. Mặc định gói chưa có alias và chưa được cấp công cụ. Runtime còn đối chiếu profile, digest và quyền tại từng lượt. Skill ngoài chạy như hướng dẫn văn bản trong chat. Quét tĩnh hỗ trợ cách ly gói có vấn đề. Khi tài liệu upstream của summarize nhắc `fetch-content`, chỉ cài gói summarize. Bản tóm tắt qua reply vào tin có URL cũng có luồng Discord sẵn có.
 
-### Ứng viên Hermes đã loại và lý do
+### Thay thế các skill bundled cũ
+
+| Mảng cũ | Gói đang dùng hoặc công cụ trực tiếp |
+| --- | --- |
+| Dịch | `translate-agent` dùng intent dịch rõ ràng hoặc cách gọi đích danh. |
+| Đọc link và tóm tắt | `summarize` dùng đoạn dán hoặc URL đọc được. `web_extract` vẫn xử lý các yêu cầu đọc link thông thường. |
+| Thời tiết | Dùng `weather_forecast` trực tiếp. |
+| Tóm tắt kênh | Dùng `recent_history` ở kênh được cấp quyền đọc kho lịch sử. |
+| arXiv | `summarize` đọc URL bài đã có. Tìm bài theo chủ đề dùng `web_search`. |
+| Tin mới | Dùng `web_search` và `web_extract` trực tiếp. |
+| Tạo ảnh | Dùng `image_generate` trực tiếp khi tuyến ảnh khả dụng. |
+
+### Ứng viên đã loại và lý do
 
 | Skill | Lý do |
 | --- | --- |
+| `toby-translate@1.0.0` | Gói khai báo `name: Translate`, sai quy tắc chữ thường và khác slug `toby-translate`. Chọn `translate-agent` làm gói thay thế. |
+| `universal-translate`, `translatepro`, `zcx-translation-assistant` | Scanner chặn chỉ dẫn thực thi hoặc frontmatter. `universal-translate` cũng khai báo tên khác slug. |
+| `open-meteo-weather`, `weather-alert` | Bản gốc dùng lệnh shell, API địa lý trực tiếp hoặc script. `weather-alert` còn có verdict registry `suspicious`. |
+| `discord-chat-summary` | Cần dữ liệu đồng bộ bằng connector tài khoản Discord và luồng persona Python của plugin. |
+| `read-arxiv-paper`, `scholar-search` | Quy trình dựa vào tải, giải nén và ghi tệp, hoặc gọi API và chạy CLI riêng. |
+| `news-brief`, `content-research`, `ai-news-skill` | Gói thứ nhất có bằng chứng giấy phép mâu thuẫn. Scanner chặn chỉ dẫn thực thi trong README của hai gói sau, và `ai-news-skill` còn cần đọc RSS trực tiếp. |
+| `world-news-digest` | Tên `@3182/world-news-digest` vi phạm quy tắc đặt tên Agent Skills. |
+| `mono-color` | Cần nhiều tệp tham chiếu để hoàn tất bảng màu, bố cục và kiểm ảnh. Quy trình vượt ngân sách lượt chat hiện có khi tính cả nạp skill và tạo ảnh. |
+| `baoyu-comic`, `baoyu-infographic`, `meme-generation`, `pixel-art` | Scanner chặn chỉ dẫn thực thi hoặc ghi ra ngoài trong các gói. |
 | `ascii-art` | Bản gốc dựa vào CLI và Python để tạo chữ, khung và chuyển ảnh. Scanner chặn các chỉ dẫn thực thi. |
 | `creative-ideation` | Scanner chặn quy tắc override trong `SKILL.md` và chỉ dẫn thực thi trong `references/anti-slop.md`. Chức năng chọn phương pháp của bản gốc còn cần đọc các tệp tham chiếu đi kèm. |
 | `simple-english` | `SKILL.md` dài 20.542 byte, vượt ngân sách 16 KiB của nội dung nạp nguyên văn. |
@@ -111,7 +144,7 @@ Profile CLI có thể đặt `alias`, `category`, `intentProfile` và `allowedCa
 | `research-paper-writing` | Bản gốc yêu cầu toolset terminal và files, và `SKILL.md` vượt ngân sách nạp nguyên văn. |
 | `grill-me` | Bản gốc chỉ dẫn gọi `delegate_task` để khảo sát môi trường. Scanner chặn chỉ dẫn này. |
 | `humanizer` | `SKILL.md` vượt ngân sách nạp và chỉ dẫn áp dụng cả lên những câu trả lời khác của agent. Chỉnh văn phong là mục tiêu có thể dùng trong chat, nhưng phiên bản nguyên văn này vượt phạm vi được duyệt. |
-| `arxiv` | Gói có lệnh shell/Python và script gọi API arXiv, bị scanner chặn. Alya đã có luồng `tra-arxiv`. |
+| `arxiv` | Gói có lệnh shell/Python và script gọi API arXiv, bị scanner chặn. Tìm bài dùng `web_search` trực tiếp. |
 | `competitor-news-monitor` | Thiết lập yêu cầu ghi trạng thái và tạo `cronjob`. Bản gốc dành cho theo dõi định kỳ, với mỗi lần chạy dựa vào mốc đã lưu. |
 | `grounded-citations` | Quy trình gốc dùng script Python quản lý sổ nguồn. Scanner chặn các chỉ dẫn chạy script và dùng công cụ ngoài Alya. |
 | `spike` | Quy trình yêu cầu tạo, chạy và lưu thí nghiệm. Scanner chặn các chỉ dẫn thực thi và ghi tệp. |
