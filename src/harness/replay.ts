@@ -19,6 +19,7 @@ export type ReplayResult = {
   blocked: string[];
   fallbackRequests: number;
   recallRequests: number;
+  usage: { promptTokens: number; completionTokens: number };
 };
 
 export async function replayFixture(fixture: HarnessFixture, signal?: AbortSignal, chatGuidance?: ChatGuidance): Promise<ReplayResult> {

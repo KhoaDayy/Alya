@@ -32,7 +32,7 @@ async function runReplay(fixture: ReplayWorkerData): Promise<ReplayResult> {
   const discord = createReplayDiscord(fixture);
   const result: ReplayResult = {
     fixtureId: id, replies: discord.replies, toolTrace: [], modelRequests: [], blocked: [],
-    fallbackRequests: 0, recallRequests: 0,
+    fallbackRequests: 0, recallRequests: 0, usage: { promptTokens: 0, completionTokens: 0 },
   };
   const remainingHttp = [...adapters.http];
   const modelCalls = adapters.model.flatMap(step => 'calls' in step ? step.calls : []);
@@ -66,9 +66,12 @@ async function runReplay(fixture: ReplayWorkerData): Promise<ReplayResult> {
         })),
       };
     }
+    const usage = { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25 };
+    result.usage.promptTokens += usage.prompt_tokens;
+    result.usage.completionTokens += usage.completion_tokens;
     return Response.json({
       model: body.model, choices: [{ message: { role: 'assistant', ...message } }],
-      usage: { prompt_tokens: 20, completion_tokens: 5, total_tokens: 25 },
+      usage,
     });
   }
 
