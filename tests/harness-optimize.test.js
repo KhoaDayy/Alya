@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadChatGuidance, parseChatGuidance } from '../dist/harness/chat-guidance.js';
+import { compareReplays, evaluateReplays } from '../dist/harness/evaluate.js';
 import { loadFixtureSuite } from '../dist/harness/fixtures.js';
 import { optimizeHarness } from '../dist/harness/optimize.js';
 
@@ -10,6 +11,8 @@ const pilot = await loadFixtureSuite(directory);
 const baseline = loadChatGuidance();
 const tuneId = 'calendar-after-midnight';
 const holdoutId = 'calendar-leap-day';
+const archiveId = 'history-archive-date-filter';
+const archiveDescription = 'có thể giới hạn theo ngày.';
 const stages = ['editor-inv', 'editor-dom', 'composer', 'reflector'];
 
 function suite(tuneIds = [tuneId], holdoutIds = [holdoutId]) {
@@ -129,6 +132,39 @@ test('composer can resolve overlapping edits and reflector cites tune evidence o
   const evidence = result.report.tuneTraces.composed.find(trace => trace.replayId === lesson.replayIds[0]);
   assert.equal(evidence.question, inputs.tune[0].input.text);
   assert.ok(evidence.tools.some(tool => tool.name === 'get_calendar_date'));
+});
+
+test('an archive description repeating fixed prefix text passes the optimizer probes', async () => {
+  const change = edit(`baseline:${archiveId}`, {
+    key: 'toolDescriptions.search_history', replacement: archiveDescription,
+  });
+  const model = scriptedModel({
+    'editor-inv': { edits: [change] },
+    composer: { edits: [{ ...change, replayIds: [`inv:${archiveId}`] }] },
+    reflector: { lessons: [] },
+  });
+
+  const result = await optimizeHarness({ suite: suite([archiveId]), model });
+  assert.deepEqual(result.report.probes.inv.pairs[0].policyViolations, []);
+  assert.equal(result.status, 'proposal');
+  assert.equal(result.proposal.guidance.toolDescriptions.search_history, archiveDescription);
+});
+
+test('an archive description with a changed fixed prefix triggers the policy veto', async () => {
+  const { tune } = suite([archiveId]);
+  const original = baseline.guidance;
+  const candidate = parseChatGuidance({
+    ...original, toolDescriptions: { ...original.toolDescriptions, search_history: archiveDescription },
+  }).guidance;
+  const before = await evaluateReplays('baseline', tune, original);
+  const after = await evaluateReplays('inv', tune, candidate);
+  const archiveTool = after[0].result.modelRequests[0].tools.find(tool => tool.function?.name === 'search_history');
+  assert.match(archiveTool.function.description, /90 ngày/);
+  archiveTool.function.description = archiveTool.function.description.replace('90 ngày', '60 ngày');
+
+  assert.deepEqual(compareReplays(before, after, original, candidate).pairs[0].policyViolations, [
+    'Tool availability or fixed tool definitions changed',
+  ]);
 });
 
 test('malformed JSON and extra output fields keep the baseline', async t => {

@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { searchHistoryDescriptionPrefix } from '../tools/search-history.js';
 import type { ChatGuidance } from './chat-guidance.js';
 import type { HarnessFixture } from './fixtures.js';
 import { checkReplay, replayFixture } from './replay.js';
@@ -99,7 +100,11 @@ function fixedToolDefinitions(result: ReplayResult, guidance: ChatGuidance) {
       if (tool.type !== 'function' || !Object.hasOwn(guidance.toolDescriptions, tool.function.name)) return tool;
       const { description, ...definition } = tool.function;
       const text = guidance.toolDescriptions[tool.function.name as keyof ChatGuidance['toolDescriptions']];
-      return { ...tool, function: { ...definition, description: description?.replace(text, '') } };
+      const start = tool.function.name === 'search_history' ? searchHistoryDescriptionPrefix.length + 1 : 0;
+      if (!description?.startsWith(text, start)) return tool;
+      return { ...tool, function: {
+        ...definition, description: { prefix: description.slice(0, start), suffix: description.slice(start + text.length) },
+      } };
     }),
   }));
 }

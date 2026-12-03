@@ -14,13 +14,14 @@ const excerptArgs = z.strictObject({
   anchor: z.uuid().describe('Mã anchor từ kết quả search_history trong chính lượt hiện tại.'),
 });
 export type HistoryRange = { since?: number; until?: number };
+export const searchHistoryDescriptionPrefix = 'Tìm tin lưu trong 90 ngày của đúng kênh hiện tại, có thể giới hạn theo ngày.';
 
 export function defineHistoryTool(
   search: (query: string, range: HistoryRange) => unknown,
   canRead = () => true,
   excerpt?: (anchor: string) => unknown,
 ): ChatTool {
-  const description = 'Tìm tin lưu trong 90 ngày của đúng kênh hiện tại, có thể giới hạn theo ngày.';
+  const description = searchHistoryDescriptionPrefix;
   const schema = excerpt ? z.union([historyArgs, excerptArgs]) : historyArgs;
   return defineTool('search_history', excerpt ? `${description} Để đọc các tin liền trước và sau một kết quả, gọi lại chỉ với mã anchor được trả trong lượt này. Khi dẫn tin, dùng URL do công cụ trả.` : description, schema, {
     turns: ['discord', 'heartbeat'],
