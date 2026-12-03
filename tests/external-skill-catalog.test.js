@@ -162,7 +162,7 @@ test('missing or corrupt readonly stores warn without exposing the SQLite error'
 });
 
 test('corrupt active locks or hashes never expose a skill', async t => {
-  const { config, bytes } = fixture({ policy: { matches: () => true } });
+  const { config, bytes } = fixture();
   const [lock] = config.source.snapshot(scope);
   const warn = t.mock.method(console, 'warn', () => {});
   const text = 'Dịch sang tiếng Việt đoạn này';
@@ -187,13 +187,19 @@ test('corrupt active locks or hashes never expose a skill', async t => {
   assert.doesNotMatch(JSON.stringify(warn.mock.calls.map(call => call.arguments)), /private (?:lock|hash) data/);
 });
 
-test('Discord indexes only the scoped intent and delivers the ClawHub fixture once byte for byte', async t => {
-  const { config, reads } = fixture({ policy: { matches: text => /^dịch sang/iu.test(text) } });
+test('the model discovers a matching skill and reads the fixture once byte for byte', async t => {
+  const { config, reads } = fixture();
   const session = chat(t, config, [
-    { tool_calls: [view('early-reference', ref), view('skill'), view('again'), view('reference', ref)] },
+    request => {
+      const system = request.messages[0].content;
+      assert.match(system, /Khi một skill phù hợp, gọi skill_view.*trước khi làm/);
+      assert.match(system, /external:\n- dich-thu: /);
+      assert.match(JSON.parse(request.messages[1].content).message.content, /Bản này sang tiếng Việt/);
+      return { tool_calls: [view('early-reference', ref), view('skill'), view('again'), view('reference', ref)] };
+    },
     { content: 'Bản dịch.' },
   ]);
-  await session.send('Dịch sang tiếng Việt giúp tớ.');
+  await session.send('Bản này sang tiếng Việt thì viết thế nào?');
   const [first, second] = session.requests;
   const system = first.messages[0].content;
   const index = system.match(/^- dich-thu: (.+)$/m)?.[1];
@@ -201,7 +207,14 @@ test('Discord indexes only the scoped intent and delivers the ClawHub fixture on
   assert.ok([...index].length <= 60);
   assert.doesNotMatch(system, /Native package|unexpanded|from-reference/);
   assert.doesNotMatch(first.messages[1].content, /Native package|unexpanded/);
-  assert.deepEqual(toolNames(first), ['skill_view']);
+  assert.deepEqual(toolNames(first), ['get_calendar_date', 'search_recent_messages', 'skill_view']);
+  const toolIndex = system.match(/## Công cụ\n([\s\S]*?)\nDùng dữ kiện ngày giờ/)[1];
+  for (const name of toolNames(first)) {
+    const description = toolIndex.match(new RegExp(`^- ${name}: (.+)$`, 'm'))[1];
+    assert.ok([...description].length <= 60);
+  }
+  assert.match(toolIndex, /Discord:\n- search_recent_messages: /);
+  assert.match(toolIndex, /Kỹ năng:\n- skill_view: /);
   const output = results(second);
   assert.equal(output['early-reference'].code, 'denied');
   assert.equal(output.again.code, 'denied');
@@ -209,7 +222,8 @@ test('Discord indexes only the scoped intent and delivers the ClawHub fixture on
   assert.deepEqual(Buffer.from(output.reference.data.content), Buffer.from(reference));
   assert.deepEqual(reads, ['SKILL.md', ref]);
   assert.deepEqual(session.replies.map(reply => reply.content), ['Bản dịch.']);
-  assert.ok(session.events.every(event => event.skillDigest === config.profiles[0].rawManifestSha256));
+  assert.deepEqual(session.events.map(event => event.skillDigest),
+    [undefined, config.profiles[0].rawManifestSha256, undefined, config.profiles[0].rawManifestSha256]);
   assert.doesNotMatch(JSON.stringify(session.events), /unexpanded|from-reference|biên-tập/);
 });
 
@@ -220,8 +234,23 @@ test('index descriptions count Vietnamese combining marks and never split a grap
   assert.equal(skillIndexDescription('Ghi chú\n`đã duyệt`'), 'Ghi chú đã duyệt');
 });
 
-test('pins are limited to active snapshots, approved tool routes, intent and the current Discord scope', async t => {
-  const { config, reads } = fixture({ policy: { matches: text => /^dịch văn bản/iu.test(text), requiredTools: ['web_extract'] } });
+test('the model skips an indexed skill for an unrelated question', async t => {
+  const { config, reads } = fixture();
+  const session = chat(t, config, [request => {
+    assert.match(request.messages[0].content, /bỏ qua danh mục khi không liên quan/);
+    assert.match(request.messages[0].content, /^- dich-thu: /m);
+    assert.match(JSON.parse(request.messages[1].content).message.content, /ba cộng bốn/i);
+    assert.ok(toolNames(request).includes('skill_view'));
+    return { content: 'Bảy.' };
+  }]);
+  await session.send('Ba cộng bốn là mấy?');
+  assert.deepEqual(session.replies.map(reply => reply.content), ['Bảy.']);
+  assert.deepEqual(session.events, []);
+  assert.deepEqual(reads, []);
+});
+
+test('pins are limited to active snapshots, required tools and the current Discord scope', async t => {
+  const { config, reads } = fixture({ policy: { requiredTools: ['web_extract'] } });
   const optional = fixture({ active: false, lock: { canonicalId: 'hermes:optional/communication/guide' } });
   const provider = { canFetch: false };
   const session = chat(t, {
@@ -230,16 +259,18 @@ test('pins are limited to active snapshots, approved tool routes, intent and the
   }, [
     { tool_calls: [view('provider-off')] }, { content: 'Gửi tớ đoạn văn nhé.' },
     { tool_calls: [view('wrong-channel')] }, { content: 'Gửi tớ đoạn văn nhé.' },
-    { tool_calls: [view('wrong-intent')] }, { content: 'Mình đang làm việc khác.' },
+    { content: 'Mình đang làm việc khác.' },
   ], { guard: { route: async () => route, screen: async () => 'safe' }, routerTools: provider });
   await session.send('Dùng skill dich-thu dịch văn bản');
   provider.canFetch = true;
   await session.send('Dùng skill dich-thu dịch văn bản', { channelId: 'other' });
   await session.send('Dùng skill dich-thu viết thơ');
-  for (const [position, id] of [[0, 'provider-off'], [2, 'wrong-channel'], [4, 'wrong-intent']]) {
+  for (const [position, id] of [[0, 'provider-off'], [2, 'wrong-channel']]) {
     assert.doesNotMatch(session.requests[position].messages[0].content, /dich-thu/);
+    assert.ok(!toolNames(session.requests[position]).includes('skill_view'));
     assert.equal(results(session.requests[position + 1])[id].code, 'denied');
   }
+  assert.match(session.requests[4].messages[0].content, /^- dich-thu: /m);
   assert.deepEqual(reads, []);
 
   const inactive = createTurnSkills({
@@ -250,10 +281,10 @@ test('pins are limited to active snapshots, approved tool routes, intent and the
 
 test('a missing capability or retired pin leaves the turn without a skill', () => {
   for (const { config } of [
-    fixture({ policy: { rawManifestSha256: '5'.repeat(64), matches: () => true } }),
-    fixture({ lock: { allowedCapabilities: [] }, policy: { requiredTools: ['web_extract'], matches: () => true } }),
-    fixture({ lock: { verdict: 'suspicious' }, policy: { matches: () => true } }),
-    fixture({ lock: { alias: 'alias-khac' }, policy: { matches: () => true } }),
+    fixture({ policy: { rawManifestSha256: '5'.repeat(64) } }),
+    fixture({ lock: { allowedCapabilities: [] }, policy: { requiredTools: ['web_extract'] } }),
+    fixture({ lock: { verdict: 'suspicious' } }),
+    fixture({ lock: { alias: 'alias-khac' } }),
   ]) {
     const text = 'Dịch sang tiếng Việt đoạn này';
     assert.equal(createTurnSkills({ config, scope, text, toolAvailable: () => true }), undefined);
@@ -338,8 +369,8 @@ test('a reference that fits its own limit can be rejected within the shared 64 K
     requests.push(request);
     return { choices: [{ message: responses[requests.length - 1] }] };
   } } } }, ledger, { ...scope, model: 'test', messages: [{ role: 'user', content: 'Dùng skill dich-thu' }] },
-  tools, turn.external.isActive, undefined, undefined, {
-    isToolAllowed: turn.external.isToolAllowed, formatToolResult: turn.external.format,
+  tools, turn.isActive, undefined, undefined, {
+    isToolAllowed: turn.isToolAllowed, formatToolResult: turn.format,
   });
   const final = requests.at(-1);
   assert.equal(results(final)['late-reference'].code, 'result_budget_exceeded');

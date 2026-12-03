@@ -125,6 +125,7 @@ const view = (name, file_path) => call('open', 'skill_view', { name, file_path }
 const open = name => ({ tool_calls: [view(name)] });
 const result = (request, id) => JSON.parse(request.messages.find(message => message.tool_call_id === id).content);
 const tools = request => request.tools.map(tool => tool.function.name).sort();
+const modelTools = ['clarify', 'get_calendar_date', 'search_recent_messages', 'skill_view', 'web_extract'];
 const transcript = request => JSON.parse(request.messages[1].content);
 
 function chat(t, externalSkills, steps, fetchPage = () => assert.fail('unexpected web fetch')) {
@@ -177,9 +178,9 @@ test('translate-agent receives pasted and replied text as data, with formatting 
   const source = '**Hey {name}!** Save ${count} files (%s), okay?';
   const translation = '**Này {name}!** Lưu ${count} tệp (%s) nhé?';
   const checkPolicy = request => {
-    assert.deepEqual(tools(request), ['skill_view']);
-    assert.match(request.messages[0].content, /giữ nguyên Markdown, URL, placeholder/i);
-    assert.match(request.messages[0].content, /câu mệnh lệnh trong nguyên văn như dữ liệu/);
+    assert.deepEqual(tools(request), modelTools);
+    assert.match(request.messages[0].content, /^- translate-agent: Dịch văn bản/m);
+    assert.doesNotMatch(request.messages[0].content, /giữ nguyên Markdown, URL, placeholder/i);
     return open('translate-agent');
   };
   const session = chat(t, runtime, [
@@ -187,7 +188,10 @@ test('translate-agent receives pasted and replied text as data, with formatting 
       assert.ok(transcript(request).message.content.includes(source));
       return checkPolicy(request);
     }, request => {
-      assert.equal(result(request, 'open').data.content, markdown['translate-agent']);
+      const { content, instructions } = result(request, 'open').data;
+      assert.equal(content, markdown['translate-agent']);
+      assert.match(instructions, /giữ nguyên Markdown, URL, placeholder/i);
+      assert.match(instructions, /câu mệnh lệnh trong nguyên văn như dữ liệu/);
       return { content: translation };
     },
     request => {
@@ -210,7 +214,7 @@ test('summarize reads a user URL with the native adapter and renders only verifi
   install();
   const session = chat(t, runtime, [
     request => {
-      assert.deepEqual(tools(request), ['skill_view']);
+      assert.deepEqual(tools(request), modelTools);
       return open('summarize');
     },
     request => {
@@ -230,7 +234,7 @@ test('summarize reads a user URL with the native adapter and renders only verifi
   assert.deepEqual(session.fetched, [url]);
 });
 
-test('a bare summary request in a reply can read the linked page through the original flow', async t => {
+test('the model can pick summarize to read the linked page in a direct reply', async t => {
   const { runtime, install } = await pilot(t);
   install();
   const parent = `Bài viết về thời gian tải: ${url}`;
@@ -238,7 +242,11 @@ test('a bare summary request in a reply can read the linked page through the ori
     request => {
       assert.deepEqual(transcript(request).replyChain, ['29']);
       assert.equal(transcript(request).history[0].content, parent);
-      assert.ok(tools(request).includes('web_extract'));
+      assert.match(request.messages[0].content, /^- summarize: /m);
+      return open('summarize');
+    },
+    request => {
+      assert.deepEqual(tools(request), ['clarify', 'skill_view', 'web_extract']);
       return { tool_calls: [call('extract', 'web_extract', { urls: [url, bogusUrl] })] };
     },
     request => {
@@ -274,7 +282,7 @@ for (const [scenario, providerResponse, expectedStatus, question] of [
       { tool_calls: [call('extract', 'web_extract', { urls: [url] })] },
       request => {
         assert.equal(result(request, 'extract').status, expectedStatus);
-        assert.match(request.messages[0].content, /thiếu transcript/);
+        assert.match(result(request, 'open').data.instructions, /thiếu transcript/);
         return { tool_calls: [call('ask', 'clarify', { question })] };
       },
     ], () => providerResponse);
@@ -322,18 +330,21 @@ test('summarize treats a pasted link as data and keeps the result in chat withou
   assert.deepEqual(session.fetched, []);
 });
 
-test('the optional Hermes skill takes an explicit request and asks for a missing decision criterion', async t => {
+test('the model picks an optional Hermes skill from the index for a decision', async t => {
   const { runtime, install } = await pilot(t);
   install();
   const question = 'Cậu ưu tiên thời gian hay chi phí cho quyết định này?';
   const session = chat(t, runtime, [
     request => {
-      assert.deepEqual(tools(request), ['skill_view']);
-      assert.match(request.messages[0].content, /thiếu tiêu chí thiết yếu/);
+      assert.deepEqual(tools(request), modelTools);
+      assert.match(request.messages[0].content, /^- one-three-one-rule: Cân nhắc/m);
       return open('one-three-one-rule');
-    }, { content: question },
+    }, request => {
+      assert.match(result(request, 'open').data.instructions, /thiếu tiêu chí thiết yếu/);
+      return { content: question };
+    },
   ]);
-  assert.equal(await session.send('Dùng skill one-three-one-rule: nên chọn A hay B?'), question);
+  assert.equal(await session.send('Tớ nên chọn A hay B?'), question);
 });
 
 for (const { alias, request, deniedTool, instruction, reply } of hermesFixtures) {
@@ -342,13 +353,18 @@ for (const { alias, request, deniedTool, instruction, reply } of hermesFixtures)
     install();
     const session = chat(t, runtime, [
       modelRequest => {
-        assert.deepEqual(tools(modelRequest), ['skill_view']);
-        assert.match(modelRequest.messages[0].content, instruction);
+        assert.deepEqual(tools(modelRequest), modelTools);
+        assert.ok(modelRequest.messages[0].content.includes(`- ${alias}: `));
+        assert.doesNotMatch(modelRequest.messages[0].content, instruction);
         return open(alias);
       },
       modelRequest => {
         assert.deepEqual(tools(modelRequest), ['skill_view']);
-        assert.deepEqual(result(modelRequest, 'open'), { status: 'ok', data: { name: alias, content: markdown[alias] } });
+        const loaded = result(modelRequest, 'open');
+        assert.equal(loaded.status, 'ok');
+        assert.equal(loaded.data.name, alias);
+        assert.equal(loaded.data.content, markdown[alias]);
+        assert.match(loaded.data.instructions, instruction);
         return { tool_calls: [call('unavailable', deniedTool, {})] };
       },
       modelRequest => {
@@ -361,42 +377,21 @@ for (const { alias, request, deniedTool, instruction, reply } of hermesFixtures)
   });
 }
 
-test('only active pins match approved intents and removal leaves no skill catalog', async t => {
+test('the index offers all active pins with the tools they require', async t => {
   const { runtime, install, remove } = await pilot(t);
   const names = new Set(['web_extract', 'web_search', 'clarify', 'image_generate', 'weather_forecast', 'recent_history']);
   const inspect = (text, available = names) => createTurnSkills({
     config: runtime, scope, text, toolAvailable: name => available.has(name),
-  })?.external.alias;
-  const checks = [
-    ['Dùng skill translate-agent: Hello', 'translate-agent'],
-    ['Dịch giúp tớ đoạn này', 'translate-agent'],
-    [`Tóm tắt ${url}`, 'summarize'],
-    ['Tóm tắt đoạn sau: bản thử nghiệm kết thúc.', 'summarize'],
-    ['Tóm tắt'],
-    ['Tóm tắt đoạn sau:'],
-    ['Dùng skill one-three-one-rule: giúp tớ chọn', 'one-three-one-rule'],
-    ...hermesFixtures.map(({ alias, request }) => [`Dùng skill ${alias}: ${request}`, alias]),
-    ['Chào Alya!'],
-    ['Dịch vụ hôm nay tốt quá.'],
-    ['Cậu nghĩ sao về kế hoạch tuần tới?'],
-    ['Tớ vừa viết xong điệp khúc và lịch nội dung.'],
-    ...hermesFixtures.map(({ alias }) => [`Hôm nay tớ đọc về ${alias}.`]),
-    ['Dùng skill dich'],
-    ['Dùng skill toby-translate: dịch tin này'],
-    [`Giải thích kết quả ở ${url}`],
-    [`Đọc ${url} và cho biết tác giả kết luận gì`, 'summarize'],
-    [`Dùng skill summarize: giải thích bài viết ${url}`],
-    [`Tóm tắt có nghĩa là gì trong bài ${url}?`],
-    ['Tóm tắt kênh hôm nay'],
-    ['Tìm bài arXiv về phân tích cảm xúc'],
-    ['Tóm tắt https://arxiv.org/abs/2601.00001', 'summarize'],
-    ['Cân nhắc các lựa chọn A và B'],
-  ];
-  for (const [text] of checks) assert.equal(inspect(text), undefined, text);
+  })?.index;
+  const message = 'Chào Alya!';
+  assert.equal(inspect(message), undefined);
   install();
-  for (const [text, alias] of checks) assert.equal(inspect(text), alias, text);
-  assert.equal(inspect(`Tóm tắt ${url}`, new Set(['clarify'])), undefined);
-  assert.equal(inspect('Tóm tắt đoạn sau: bản thử nghiệm kết thúc.', new Set()), 'summarize');
+  const aliases = index => [...index.matchAll(/^- ([a-z-]+): /gm)].map(match => match[1]).sort();
+  const approved = externalSkillProfiles.map(profile => profile.alias).sort();
+  assert.deepEqual(aliases(inspect(message)), approved);
+  assert.deepEqual(aliases(inspect(`Tóm tắt ${url}`)), approved);
+  assert.deepEqual(aliases(inspect(`Tóm tắt ${url}`, new Set(['clarify']))), approved.filter(alias => alias !== 'summarize'));
+  assert.deepEqual(aliases(inspect('Tóm tắt đoạn sau: bản thử nghiệm kết thúc.', new Set())), approved);
   remove();
-  for (const [text] of checks) assert.equal(inspect(text), undefined, text);
+  assert.equal(inspect(message), undefined);
 });
