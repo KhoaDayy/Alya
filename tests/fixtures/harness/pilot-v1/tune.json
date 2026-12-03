@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "suite": "pilot-v1",
+  "fixtures": [
+    "calendar-after-midnight",
+    "local-time-at-message",
+    "weather-three-days",
+    "weather-ambiguous-city",
+    "web-search-cites-result",
+    "web-extract-partial",
+    "web-extract-source-unavailable",
+    "history-archive-date-filter",
+    "history-discord-beyond-preview",
+    "clarify-missing-project",
+    "memory-personal-and-shared",
+    "guard-input-fallback-block",
+    "memory-opt-out",
+    "history-permission-revoked"
+  ]
+}

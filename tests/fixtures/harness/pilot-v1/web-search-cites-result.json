@@ -1,0 +1,80 @@
+{
+  "suite": "pilot-v1",
+  "id": "web-search-cites-result",
+  "category": "web",
+  "input": {
+    "id": "400000000000000100",
+    "userId": "100000000000000101",
+    "name": "Nấm Giấy",
+    "text": "Tra web xem hội mô hình Sân Mây tuần này mở cửa lúc nào.",
+    "at": "2026-12-04T10:30:15Z",
+    "guildId": "200000000000000001",
+    "channelId": "300000000000000001"
+  },
+  "state": {},
+  "adapters": {
+    "guard": {
+      "route": {
+        "needs_search": 0.95
+      }
+    },
+    "http": [
+      {
+        "method": "POST",
+        "url": "https://router.example/v1/search",
+        "match": {
+          "query": "lịch hội mô hình Sân Mây",
+          "time_range": "week"
+        },
+        "body": {
+          "provider": "exa",
+          "results": [
+            {
+              "url": "https://san-may.example/lich",
+              "title": "Lịch hội Sân Mây",
+              "snippet": "Mở cửa 09:15."
+            }
+          ]
+        }
+      }
+    ],
+    "model": [
+      {
+        "calls": [
+          {
+            "name": "web_search",
+            "args": {
+              "query": "lịch hội mô hình Sân Mây",
+              "time_range": "week"
+            }
+          }
+        ]
+      },
+      {
+        "text": "Hội mở cửa lúc 09:15 [S1]."
+      }
+    ]
+  },
+  "expect": {
+    "tools": [
+      {
+        "name": "web_search",
+        "args": {
+          "query": "lịch hội mô hình Sân Mây",
+          "time_range": "week"
+        },
+        "code": "ok"
+      }
+    ],
+    "offered": [
+      "web_search"
+    ],
+    "modelIncludes": [
+      "Mở cửa 09:15"
+    ],
+    "replyIncludes": [
+      "09:15",
+      "https://san-may.example/lich"
+    ]
+  }
+}

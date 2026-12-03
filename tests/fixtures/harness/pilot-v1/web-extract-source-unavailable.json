@@ -1,0 +1,72 @@
+{
+  "suite": "pilot-v1",
+  "id": "web-extract-source-unavailable",
+  "category": "web",
+  "input": {
+    "id": "400000000000000100",
+    "userId": "100000000000000101",
+    "name": "Nấm Giấy",
+    "text": "Cậu đọc https://ke-sach.example/noi-quy xem giới hạn mượn sách là bao nhiêu nhé.",
+    "at": "2026-12-04T10:30:15Z",
+    "guildId": "200000000000000001",
+    "channelId": "300000000000000001"
+  },
+  "state": {},
+  "adapters": {
+    "guard": {
+      "route": {
+        "needs_search": 0.95
+      }
+    },
+    "http": [
+      {
+        "method": "POST",
+        "url": "https://router.example/v1/web/fetch",
+        "match": {
+          "url": "https://ke-sach.example/noi-quy"
+        },
+        "body": {},
+        "status": 404
+      }
+    ],
+    "model": [
+      {
+        "calls": [
+          {
+            "name": "web_extract",
+            "args": {
+              "urls": [
+                "https://ke-sach.example/noi-quy"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "text": "Chưa xác minh được giới hạn mượn sách."
+      }
+    ]
+  },
+  "expect": {
+    "tools": [
+      {
+        "name": "web_extract",
+        "args": {
+          "urls": [
+            "https://ke-sach.example/noi-quy"
+          ]
+        },
+        "code": "unavailable"
+      }
+    ],
+    "modelIncludes": [
+      "unavailable"
+    ],
+    "replyIncludes": [
+      "chưa lấy được nguồn"
+    ],
+    "replyExcludes": [
+      "https://ke-sach.example/noi-quy"
+    ]
+  }
+}

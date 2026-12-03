@@ -1,0 +1,87 @@
+{
+  "suite": "pilot-v1",
+  "id": "weather-ambiguous-city",
+  "category": "time-weather",
+  "input": {
+    "id": "400000000000000100",
+    "userId": "100000000000000101",
+    "name": "Nấm Giấy",
+    "text": "Xem dự báo thời tiết ở Cambridge giúp tớ.",
+    "at": "2026-12-04T10:30:15Z",
+    "guildId": "200000000000000001",
+    "channelId": "300000000000000001"
+  },
+  "state": {},
+  "adapters": {
+    "guard": {
+      "route": {
+        "needs_search": 0.95
+      }
+    },
+    "http": [
+      {
+        "method": "GET",
+        "url": "https://wttr.in/Cambridge?format=j1",
+        "body": {},
+        "status": 503
+      },
+      {
+        "method": "GET",
+        "url": "https://geocoding-api.open-meteo.com/v1/search?name=Cambridge&count=10&language=vi",
+        "body": {
+          "results": [
+            {
+              "name": "Cambridge",
+              "admin1": "England",
+              "country": "United Kingdom",
+              "latitude": 52.2,
+              "longitude": 0.12,
+              "timezone": "Europe/London",
+              "feature_code": "PPL"
+            },
+            {
+              "name": "Cambridge",
+              "admin1": "Massachusetts",
+              "country": "United States",
+              "latitude": 42.37,
+              "longitude": -71.11,
+              "timezone": "America/New_York",
+              "feature_code": "PPL"
+            }
+          ]
+        }
+      }
+    ],
+    "model": [
+      {
+        "calls": [
+          {
+            "name": "weather_forecast",
+            "args": {
+              "location": "Cambridge"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "expect": {
+    "tools": [
+      {
+        "name": "weather_forecast",
+        "args": {
+          "location": "Cambridge"
+        },
+        "code": "ok"
+      }
+    ],
+    "offered": [
+      "weather_forecast"
+    ],
+    "replyIncludes": [
+      "Cậu muốn xem thời tiết ở địa điểm nào?",
+      "England",
+      "Massachusetts"
+    ]
+  }
+}

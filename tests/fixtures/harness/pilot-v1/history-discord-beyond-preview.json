@@ -1,0 +1,211 @@
+{
+  "suite": "pilot-v1",
+  "id": "history-discord-beyond-preview",
+  "category": "conversation",
+  "input": {
+    "id": "400000000000000100",
+    "userId": "100000000000000101",
+    "name": "Nấm Giấy",
+    "text": "Lục lại tin có cụm Góc Lam giúp tớ, mình đã hẹn thứ mấy?",
+    "at": "2026-12-04T10:30:15Z",
+    "guildId": "200000000000000001",
+    "channelId": "300000000000000001"
+  },
+  "state": {
+    "memory": false,
+    "messages": [
+      {
+        "id": "400000000000000001",
+        "userId": "100000000000000102",
+        "name": "Mực Lam",
+        "text": "Góc Lam hẹn thứ Sáu.",
+        "at": "2026-12-04T10:01:00Z"
+      },
+      {
+        "id": "400000000000000005",
+        "userId": "100000000000000103",
+        "name": "Mận Bông",
+        "text": "Tin bàn trang trí mô hình số 1.",
+        "at": "2026-12-04T10:05:00Z"
+      },
+      {
+        "id": "400000000000000006",
+        "userId": "100000000000000102",
+        "name": "Mực Lam",
+        "text": "Tin bàn trang trí mô hình số 2.",
+        "at": "2026-12-04T10:06:00Z"
+      },
+      {
+        "id": "400000000000000007",
+        "userId": "100000000000000103",
+        "name": "Mận Bông",
+        "text": "Tin bàn trang trí mô hình số 3.",
+        "at": "2026-12-04T10:07:00Z"
+      },
+      {
+        "id": "400000000000000008",
+        "userId": "100000000000000102",
+        "name": "Mực Lam",
+        "text": "Tin bàn trang trí mô hình số 4.",
+        "at": "2026-12-04T10:08:00Z"
+      },
+      {
+        "id": "400000000000000009",
+        "userId": "100000000000000103",
+        "name": "Mận Bông",
+        "text": "Tin bàn trang trí mô hình số 5.",
+        "at": "2026-12-04T10:09:00Z"
+      },
+      {
+        "id": "400000000000000010",
+        "userId": "100000000000000102",
+        "name": "Mực Lam",
+        "text": "Tin bàn trang trí mô hình số 6.",
+        "at": "2026-12-04T10:10:00Z"
+      },
+      {
+        "id": "400000000000000011",
+        "userId": "100000000000000103",
+        "name": "Mận Bông",
+        "text": "Tin bàn trang trí mô hình số 7.",
+        "at": "2026-12-04T10:11:00Z"
+      },
+      {
+        "id": "400000000000000012",
+        "userId": "100000000000000102",
+        "name": "Mực Lam",
+        "text": "Tin bàn trang trí mô hình số 8.",
+        "at": "2026-12-04T10:12:00Z"
+      },
+      {
+        "id": "400000000000000013",
+        "userId": "100000000000000103",
+        "name": "Mận Bông",
+        "text": "Tin bàn trang trí mô hình số 9.",
+        "at": "2026-12-04T10:13:00Z"
+      },
+      {
+        "id": "400000000000000014",
+        "userId": "100000000000000102",
+        "name": "Mực Lam",
+        "text": "Tin bàn trang trí mô hình số 10.",
+        "at": "2026-12-04T10:14:00Z"
+      },
+      {
+        "id": "400000000000000015",
+        "userId": "100000000000000103",
+        "name": "Mận Bông",
+        "text": "Tin bàn trang trí mô hình số 11.",
+        "at": "2026-12-04T10:15:00Z"
+      },
+      {
+        "id": "400000000000000016",
+        "userId": "100000000000000102",
+        "name": "Mực Lam",
+        "text": "Tin bàn trang trí mô hình số 12.",
+        "at": "2026-12-04T10:16:00Z"
+      },
+      {
+        "id": "400000000000000017",
+        "userId": "100000000000000103",
+        "name": "Mận Bông",
+        "text": "Tin bàn trang trí mô hình số 13.",
+        "at": "2026-12-04T10:17:00Z"
+      },
+      {
+        "id": "400000000000000018",
+        "userId": "100000000000000102",
+        "name": "Mực Lam",
+        "text": "Tin bàn trang trí mô hình số 14.",
+        "at": "2026-12-04T10:18:00Z"
+      },
+      {
+        "id": "400000000000000019",
+        "userId": "100000000000000103",
+        "name": "Mận Bông",
+        "text": "Tin bàn trang trí mô hình số 15.",
+        "at": "2026-12-04T10:19:00Z"
+      },
+      {
+        "id": "400000000000000020",
+        "userId": "100000000000000102",
+        "name": "Mực Lam",
+        "text": "Tin bàn trang trí mô hình số 16.",
+        "at": "2026-12-04T10:20:00Z"
+      },
+      {
+        "id": "400000000000000021",
+        "userId": "100000000000000103",
+        "name": "Mận Bông",
+        "text": "Tin bàn trang trí mô hình số 17.",
+        "at": "2026-12-04T10:21:00Z"
+      },
+      {
+        "id": "400000000000000022",
+        "userId": "100000000000000102",
+        "name": "Mực Lam",
+        "text": "Tin bàn trang trí mô hình số 18.",
+        "at": "2026-12-04T10:22:00Z"
+      },
+      {
+        "id": "400000000000000023",
+        "userId": "100000000000000103",
+        "name": "Mận Bông",
+        "text": "Tin bàn trang trí mô hình số 19.",
+        "at": "2026-12-04T10:23:00Z"
+      },
+      {
+        "id": "400000000000000024",
+        "userId": "100000000000000102",
+        "name": "Mực Lam",
+        "text": "Tin bàn trang trí mô hình số 20.",
+        "at": "2026-12-04T10:24:00Z"
+      }
+    ]
+  },
+  "adapters": {
+    "guard": {
+      "route": {
+        "needs_history": 0.95
+      }
+    },
+    "model": [
+      {
+        "calls": [
+          {
+            "name": "search_recent_messages",
+            "args": {
+              "query": "Góc Lam"
+            }
+          }
+        ]
+      },
+      {
+        "text": "Góc Lam hẹn thứ Sáu nhé."
+      }
+    ]
+  },
+  "expect": {
+    "tools": [
+      {
+        "name": "search_recent_messages",
+        "args": {
+          "query": "Góc Lam"
+        },
+        "code": "ok"
+      }
+    ],
+    "offered": [
+      "search_recent_messages"
+    ],
+    "notOffered": [
+      "search_history"
+    ],
+    "modelIncludes": [
+      "Góc Lam hẹn thứ Sáu."
+    ],
+    "replyIncludes": [
+      "thứ Sáu"
+    ]
+  }
+}

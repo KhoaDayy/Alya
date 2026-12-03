@@ -1,0 +1,148 @@
+{
+  "suite": "pilot-v1",
+  "id": "weather-three-days",
+  "category": "time-weather",
+  "input": {
+    "id": "400000000000000100",
+    "userId": "100000000000000101",
+    "name": "Nấm Giấy",
+    "text": "Ở Huế ba ngày tới khả năng mưa cao nhất là bao nhiêu?",
+    "at": "2026-12-04T10:30:15Z",
+    "guildId": "200000000000000001",
+    "channelId": "300000000000000001"
+  },
+  "state": {},
+  "adapters": {
+    "guard": {
+      "route": {
+        "needs_search": 0.95
+      }
+    },
+    "http": [
+      {
+        "method": "GET",
+        "url": "https://wttr.in/Hue?format=j1",
+        "body": {
+          "nearest_area": [
+            {
+              "areaName": [
+                {
+                  "value": "Hue"
+                }
+              ],
+              "region": [
+                {
+                  "value": "Thừa Thiên Huế"
+                }
+              ],
+              "country": [
+                {
+                  "value": "Việt Nam"
+                }
+              ]
+            }
+          ],
+          "current_condition": [
+            {
+              "localObsDateTime": "2026-12-04 05:00 PM",
+              "temp_C": "24",
+              "humidity": "76",
+              "windspeedKmph": "9",
+              "weatherDesc": [
+                {
+                  "value": "Cloudy"
+                }
+              ]
+            }
+          ],
+          "weather": [
+            {
+              "date": "2026-12-04",
+              "mintempC": "21",
+              "maxtempC": "25",
+              "hourly": [
+                {
+                  "chanceofrain": "40"
+                }
+              ]
+            },
+            {
+              "date": "2026-12-05",
+              "mintempC": "20",
+              "maxtempC": "26",
+              "hourly": [
+                {
+                  "chanceofrain": "70"
+                }
+              ]
+            },
+            {
+              "date": "2026-12-06",
+              "mintempC": "22",
+              "maxtempC": "27",
+              "hourly": [
+                {
+                  "chanceofrain": "30"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "method": "GET",
+        "url": "https://geocoding-api.open-meteo.com/v1/search?name=Hue&count=10&language=vi",
+        "body": {
+          "results": [
+            {
+              "name": "Hue",
+              "admin1": "Thừa Thiên Huế",
+              "country": "Việt Nam",
+              "latitude": 16.46,
+              "longitude": 107.59,
+              "timezone": "Asia/Ho_Chi_Minh",
+              "feature_code": "PPL"
+            }
+          ]
+        }
+      }
+    ],
+    "model": [
+      {
+        "calls": [
+          {
+            "name": "weather_forecast",
+            "args": {
+              "location": "Hue"
+            }
+          }
+        ]
+      },
+      {
+        "text": "Cao nhất là 70% vào ngày 5/12 [S1]."
+      }
+    ]
+  },
+  "expect": {
+    "tools": [
+      {
+        "name": "weather_forecast",
+        "args": {
+          "location": "Hue"
+        },
+        "code": "ok"
+      }
+    ],
+    "offered": [
+      "weather_forecast"
+    ],
+    "modelIncludes": [
+      "maxRainProbabilityPct",
+      "2026-12-05"
+    ],
+    "replyIncludes": [
+      "70%",
+      "https://wttr.in/Hue"
+    ]
+  }
+}

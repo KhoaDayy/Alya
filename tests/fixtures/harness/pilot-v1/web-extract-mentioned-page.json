@@ -1,0 +1,77 @@
+{
+  "suite": "pilot-v1",
+  "id": "web-extract-mentioned-page",
+  "category": "web",
+  "input": {
+    "id": "400000000000000100",
+    "userId": "100000000000000101",
+    "name": "Nấm Giấy",
+    "text": "Đọc trang https://vuon-giay.example/thong-bao xem hạn gửi tranh là ngày nào.",
+    "at": "2026-12-04T10:30:15Z",
+    "guildId": "200000000000000001",
+    "channelId": "300000000000000001"
+  },
+  "state": {},
+  "adapters": {
+    "guard": {
+      "route": {
+        "needs_search": 0.95
+      }
+    },
+    "http": [
+      {
+        "method": "POST",
+        "url": "https://router.example/v1/web/fetch",
+        "match": {
+          "url": "https://vuon-giay.example/thong-bao"
+        },
+        "body": {
+          "provider": "exa",
+          "url": "https://vuon-giay.example/thong-bao",
+          "title": "Thông báo Vườn Giấy",
+          "content": "Hạn nhận tranh là ngày 18/12."
+        }
+      }
+    ],
+    "model": [
+      {
+        "calls": [
+          {
+            "name": "web_extract",
+            "args": {
+              "urls": [
+                "https://vuon-giay.example/thong-bao"
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "text": "Hạn gửi tranh là 18/12 [S1]."
+      }
+    ]
+  },
+  "expect": {
+    "tools": [
+      {
+        "name": "web_extract",
+        "args": {
+          "urls": [
+            "https://vuon-giay.example/thong-bao"
+          ]
+        },
+        "code": "ok"
+      }
+    ],
+    "offered": [
+      "web_extract"
+    ],
+    "modelIncludes": [
+      "Hạn nhận tranh là ngày 18/12"
+    ],
+    "replyIncludes": [
+      "18/12",
+      "https://vuon-giay.example/thong-bao"
+    ]
+  }
+}

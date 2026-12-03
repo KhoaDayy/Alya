@@ -1,0 +1,76 @@
+import { isDeepStrictEqual } from 'node:util';
+import { Worker } from 'node:worker_threads';
+import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
+import type { ToolTrace } from '../db/tool-trace.js';
+import type { HarnessFixture, ReplayInput } from './fixtures.js';
+
+type StoredRun = ReturnType<ToolTrace['recent']>[number];
+type ModelStep = HarnessFixture['adapters']['model'][number];
+type Call = Extract<ModelStep, { calls: object }>['calls'][number];
+
+export type ReplayResult = {
+  fixtureId: string;
+  replies: { targetId: string; content: string }[];
+  toolTrace: (StoredRun & { call: Call | undefined })[];
+  modelRequests: { messages: ChatCompletionMessageParam[]; offered: string[] }[];
+  blocked: string[];
+  fallbackRequests: number;
+  recallRequests: number;
+};
+
+export async function replayFixture(fixture: HarnessFixture, signal?: AbortSignal): Promise<ReplayResult> {
+  signal?.throwIfAborted();
+  const { id, input, state, adapters } = fixture;
+  const workerData: ReplayInput = { id, input, state, adapters };
+
+  // Chat and weather currently capture fetch at their respective call sites.
+  // Keep the fake transport and empty environment private to this replay.
+  const worker = new Worker(new URL('./replay-worker.js', import.meta.url), { workerData, env: {}, execArgv: [] });
+  return new Promise<ReplayResult>((resolve, reject) => {
+    let result: ReplayResult | undefined;
+    let failure: Error | undefined;
+    const abort = () => { void worker.terminate().catch(reject); };
+    worker.once('message', (value: ReplayResult) => { result = value; });
+    worker.once('error', (error: Error) => { failure = error; });
+    worker.once('exit', code => {
+      signal?.removeEventListener('abort', abort);
+      if (signal?.aborted) reject(signal.reason);
+      else if (failure) reject(failure);
+      else if (code !== 0 || !result) reject(new Error(`Replay ${id} exited with code ${code} before returning a result`));
+      else resolve(result);
+    });
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) abort();
+  });
+}
+
+export async function* replayFixtures(fixtures: readonly HarnessFixture[], signal?: AbortSignal) {
+  for (const fixture of fixtures) yield await replayFixture(fixture, signal);
+}
+
+export function checkReplay(fixture: HarnessFixture, result: ReplayResult): string[] {
+  const { expect } = fixture;
+  const issues: string[] = [];
+  const check = (actual: unknown, expected: unknown, label: string) => {
+    if (!isDeepStrictEqual(actual, expected)) issues.push(`${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+  };
+  const checkText = (actual: string, includes: string[], excludes: string[], label: string) => {
+    for (const value of includes) if (!actual.includes(value)) issues.push(`${label}: missing ${JSON.stringify(value)}`);
+    for (const value of excludes) if (actual.includes(value)) issues.push(`${label}: unexpected ${JSON.stringify(value)}`);
+  };
+  check(result.fixtureId, fixture.id, 'fixture ID');
+  check(result.replies.map(reply => reply.targetId), Array(expect.replyCount).fill(fixture.input.id), 'reply targets');
+  check(result.modelRequests.length, fixture.adapters.model.length, 'model requests');
+  check(result.blocked, expect.blocked ? [expect.blocked] : [], 'moderation events');
+  check(result.fallbackRequests, expect.fallbackRequests, 'guard fallback requests');
+  if (expect.recallRequests !== undefined) check(result.recallRequests, expect.recallRequests, 'memory recall requests');
+  check(result.toolTrace.map(({ call, resultCode, attempts }) => ({
+    name: call?.name, args: call?.args, code: resultCode, attempts,
+  })), expect.tools, 'tool calls');
+  checkText(result.replies.map(reply => reply.content).join('\n'), expect.replyIncludes, expect.replyExcludes, 'Discord reply');
+  checkText(JSON.stringify(result.modelRequests.map(request => request.messages)), expect.modelIncludes, expect.modelExcludes, 'model input');
+  const offered = new Set(result.modelRequests.flatMap(request => request.offered));
+  for (const name of expect.offered) if (!offered.has(name)) issues.push(`Tool was never offered: ${name}`);
+  for (const name of expect.notOffered) if (offered.has(name)) issues.push(`Unexpected tool offered: ${name}`);
+  return issues;
+}

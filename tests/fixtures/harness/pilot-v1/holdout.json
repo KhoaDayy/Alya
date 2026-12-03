@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "suite": "pilot-v1",
+  "fixtures": [
+    "calendar-leap-day",
+    "web-extract-mentioned-page",
+    "reply-chain-two-topics",
+    "reply-to-alya-without-mention",
+    "guard-reply-block",
+    "history-cross-channel-and-guild"
+  ]
+}

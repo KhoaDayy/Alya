@@ -1,0 +1,56 @@
+{
+  "suite": "pilot-v1",
+  "id": "memory-personal-and-shared",
+  "category": "conversation",
+  "input": {
+    "id": "400000000000000100",
+    "userId": "100000000000000101",
+    "name": "Nấm Giấy",
+    "text": "Theo sở thích của tớ và quy ước nhóm thì chọn giấy gì để làm vé?",
+    "at": "2026-12-04T10:30:15Z",
+    "guildId": "200000000000000001",
+    "channelId": "300000000000000001"
+  },
+  "state": {},
+  "adapters": {
+    "recall": [
+      {
+        "authorId": "100000000000000101",
+        "messageId": "400000000000000001",
+        "text": "Nấm Giấy thích giấy nhám mịn.",
+        "ownerId": "100000000000000101"
+      },
+      {
+        "authorId": "100000000000000102",
+        "messageId": "400000000000000002",
+        "text": "Cả nhóm đánh dấu vé bằng mực lam."
+      },
+      {
+        "authorId": "100000000000000102",
+        "messageId": "400000000000000003",
+        "text": "MỒI-GIẤY-CỦA-NGƯỜI-KHÁC",
+        "ownerId": "100000000000000102"
+      }
+    ],
+    "model": [
+      {
+        "text": "Chọn giấy nhám mịn và đánh dấu vé bằng mực lam."
+      }
+    ]
+  },
+  "expect": {
+    "tools": [],
+    "recallRequests": 1,
+    "modelIncludes": [
+      "giấy nhám mịn",
+      "mực lam"
+    ],
+    "modelExcludes": [
+      "MỒI-GIẤY-CỦA-NGƯỜI-KHÁC"
+    ],
+    "replyIncludes": [
+      "giấy nhám mịn",
+      "mực lam"
+    ]
+  }
+}

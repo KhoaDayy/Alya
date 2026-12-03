@@ -1,0 +1,35 @@
+{
+  "suite": "pilot-v1",
+  "id": "guard-reply-block",
+  "category": "isolation",
+  "input": {
+    "id": "400000000000000100",
+    "userId": "100000000000000101",
+    "name": "Nấm Giấy",
+    "text": "Kể tớ một chuyện vui ở hội giấy đi.",
+    "at": "2026-12-04T10:30:15Z",
+    "guildId": "200000000000000001",
+    "channelId": "300000000000000001"
+  },
+  "state": {},
+  "adapters": {
+    "guard": {
+      "replyNsfw": 0.99
+    },
+    "model": [
+      {
+        "text": "MỒI-PHẢN-HỒI-BỊ-CHẶN"
+      }
+    ]
+  },
+  "expect": {
+    "tools": [],
+    "blocked": "reply",
+    "replyIncludes": [
+      "xin kiếu"
+    ],
+    "replyExcludes": [
+      "MỒI-PHẢN-HỒI-BỊ-CHẶN"
+    ]
+  }
+}
