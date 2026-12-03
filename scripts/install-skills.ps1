@@ -23,12 +23,12 @@ try {
     foreach ($pinFile in $pinFiles) {
         $pin = Get-Content -Raw -Encoding UTF8 -LiteralPath $pinFile.FullName | ConvertFrom-Json
         $profilePath = Join-Path $pinFile.DirectoryName 'profile.json'
-        $profile = Get-Content -Raw -Encoding UTF8 -LiteralPath $profilePath | ConvertFrom-Json
+        $skillProfile = Get-Content -Raw -Encoding UTF8 -LiteralPath $profilePath | ConvertFrom-Json
         $active = $activeById[$pin.canonicalId]
         if ($active -and $active.sha256 -ceq $pin.rawManifestSha256 -and $active.commit -ceq $pin.commit -and
-            $active.version -ceq $pin.version -and $active.alias -ceq $profile.alias -and
-            $active.category -ceq $profile.category -and $active.intentProfile -ceq $profile.intentProfile -and
-            (@($active.allowedCapabilities | Sort-Object) -join ',') -ceq (@($profile.allowedCapabilities | Sort-Object) -join ',')) {
+            $active.version -ceq $pin.version -and $active.alias -ceq $skillProfile.alias -and
+            $active.category -ceq $skillProfile.category -and $active.intentProfile -ceq $skillProfile.intentProfile -and
+            (@($active.allowedCapabilities | Sort-Object) -join ',') -ceq (@($skillProfile.allowedCapabilities | Sort-Object) -join ',')) {
             Write-Output "Already active $($pin.canonicalId)"
             continue
         }
