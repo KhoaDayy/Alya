@@ -160,11 +160,10 @@ export function createChatResponder(options: ChatResponseOptions) {
     const memory = options.memory && canReadArchive() ? options.memory : undefined;
     const archiveHistory = memory && createArchiveHistory(memory.archive, scope, message.createdTimestamp, canReadArchiveHistory);
     const text = memoryText(message, alyaId);
-    let sources: WebSource[] = [];
     const send = async (chunk: string, participated = true, image?: GeneratedImage, followup = false) => {
       if (!channelAllowed()) return;
       const payload = {
-        ...buildDiscordReply(chunk, image, sources),
+        ...buildDiscordReply(chunk, image),
         allowedMentions: { parse: [], repliedUser: false },
       } satisfies MessageReplyOptions;
       const reply = followup
@@ -199,6 +198,7 @@ export function createChatResponder(options: ChatResponseOptions) {
     };
     const triggerImages = imagesIn(message);
     let generated: GeneratedImage | undefined;
+    let sources: WebSource[] = [];
     let content: string | undefined;
     const { history, replyChain } = await readReplyContext(message, parent);
     if (!channelAllowed()) return;

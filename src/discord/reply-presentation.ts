@@ -98,12 +98,9 @@ export function splitDiscordReply(content: string): string[] {
   return chunks;
 }
 
-export function buildDiscordReply(content: string, image?: GeneratedImage, sources: readonly WebSource[] = []): MessageReplyOptions {
+export function buildDiscordReply(content: string, image?: GeneratedImage): MessageReplyOptions {
   if (!image) {
-    const urls = [...content.matchAll(new RegExp(webUrlToken, 'gi'))].map(match => match[0]);
-    const citationUrls = new Set(sources.map(source => source.url.replace(/[()]/g, char => char === '(' ? '%28' : '%29')));
-    const suppress = urls.length > 0 && urls.every(url => citationUrls.has(url));
-    return suppress ? { content, flags: MessageFlags.SuppressEmbeds } : { content };
+    return /https?:\/\//i.test(content) ? { content, flags: MessageFlags.SuppressEmbeds } : { content };
   }
   return {
     flags: MessageFlags.IsComponentsV2,

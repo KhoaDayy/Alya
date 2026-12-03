@@ -97,7 +97,7 @@ test('web_extract records a failed page and assigns successful source IDs in req
   assert.equal(ledger.summary().spent, 0.002 * picosPerUsd);
   const answer = research.renderAnswer(`Xem [bài](${urls[0]}) và ${urls[2]}. [S99] https://unknown.example.com/`);
   const content = compactSourceLinks(answer, research.citations());
-  assert.deepEqual(buildDiscordReply(content, undefined, research.citations()), {
+  assert.deepEqual(buildDiscordReply(content), {
     content: 'Xem [(1)](https://example.org/Article_%28city%29) và [(2)](https://example.com/other).',
     flags: MessageFlags.SuppressEmbeds,
   });

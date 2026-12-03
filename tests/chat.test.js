@@ -552,7 +552,7 @@ test('reply splitting respects the Discord limit and preserves Unicode character
   assert.equal(chunks.join(''), content);
 });
 
-test('chat sends only the first chunk as a reply and preserves paragraphs, a Markdown link and its preview', async t => {
+test('chat sends only the first chunk as a reply and preserves links without showing previews', async t => {
   const first = 'Bản tin đã cập nhật. '.repeat(90).trimEnd() + '\n\n';
   const link = '[Nguồn tham khảo](' + 'https://example.org/' + 'a'.repeat(230) + ')';
   const second = `- ${link}\n- Đọc thêm tại https://example.org/ban-tin.`;
@@ -560,10 +560,11 @@ test('chat sends only the first chunk as a reply and preserves paragraphs, a Mar
   const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Cho tớ bản tin.', { mentioned: true }));
   assert.equal(reply.content, first);
   assert.equal(reply.failIfNotExists, true);
+  assert.equal(reply.flags, undefined);
   assert.equal(followups.length, 1);
   assert.equal(followups[0].content, second);
   assert.equal(followups[0].failIfNotExists, undefined);
-  assert.equal(followups[0].flags, undefined);
+  assert.equal(followups[0].flags, MessageFlags.SuppressEmbeds);
   assert.ok([reply, ...followups].every(message => message.content.length <= 2_000));
 });
 
