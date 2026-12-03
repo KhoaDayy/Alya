@@ -23,7 +23,7 @@ export type ToolMetadata = {
 };
 
 export type ToolErrorCode = 'invalid_args' | 'denied' | 'unavailable' | 'timeout' | 'cancelled'
-  | 'rate_limited' | 'blocked' | 'execution_failed' | 'execution_unknown';
+  | 'rate_limited' | 'blocked' | 'execution_failed' | 'execution_unknown' | 'result_budget_exceeded';
 
 export type ToolFailure = {
   readonly code: ToolErrorCode;
@@ -53,6 +53,8 @@ export type ToolDispatchEvent = {
   /** One-based position of this call in the turn. */
   readonly callIndex: number;
   readonly toolName?: string;
+  /** Digest of the operator-approved generation for a skill_view call. */
+  readonly skillDigest?: string;
   readonly attempts: number;
   readonly durationMs: number;
   readonly truncated: boolean;
@@ -72,4 +74,6 @@ export type ToolResultFormatter = (input: {
   readonly content: string;
   readonly bytes: number;
   readonly truncated: boolean;
+  /** A whole-result formatter can replace the result with a failure before it reaches the model. */
+  readonly failure?: ToolFailure;
 };

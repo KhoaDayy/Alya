@@ -8,6 +8,7 @@
   },
   "scripts": {
     "build": "tsc",
+    "skills": "node dist/skills/cli.js",
     "start": "node --env-file-if-exists=.env dist/index.js",
     "test": "npm run build && node --test",
     "check:router": "node --env-file-if-exists=.env dist/llm/check-router.js"
@@ -19,11 +20,13 @@
     "mem0ai": "3.3.1",
     "openai": "^6.0.0",
     "yaml": "^2.9.1",
+    "yauzl": "3.4.0",
     "zod": "^4.0.0"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.0",
     "@types/node": "^22.0.0",
+    "@types/yauzl": "3.4.0",
     "typescript": "^5.9.3"
   },
   "overrides": {
