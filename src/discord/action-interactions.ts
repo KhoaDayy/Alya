@@ -9,7 +9,7 @@ import { completeChat } from '../llm/completion.js';
 import { dispatchTool, toolError } from '../llm/tool-dispatch.js';
 import { withinDeadline } from '../llm/turn-deadline.js';
 import { errorSummary } from '../logging.js';
-import type { ToolExecutionContext } from '../tools/contracts.js';
+import type { ToolDispatchEvent, ToolExecutionContext } from '../tools/contracts.js';
 import { definePinMessageTool, pinMessageAction } from '../tools/discord/pin-message.js';
 import { defineUnpinMessageTool, unpinMessageAction } from '../tools/discord/unpin-message.js';
 import { createToolRegistry } from '../tools/registry.js';
@@ -114,22 +114,37 @@ export function createDiscordActionInteractions({ executor, store, policy, chann
     const timeoutMs = 35_000;
     const signal = AbortSignal.any([stopped.signal, AbortSignal.timeout(timeoutMs)]);
     const scope = { guildId: context.guildId, channelId: context.channelId };
+    const turnId = randomUUID();
+    const toolTrace = { turnId, callId: `${turnId}:1` };
+    const recordTrace = (event: ToolDispatchEvent) => {
+      try {
+        trace?.record(scope, event);
+      } catch {
+        console.warn('Không ghi được nhật ký công cụ Discord.');
+      }
+    };
     const isActive = () => !signal.aborted && interaction.ephemeral === true && channelAllowed(scope.guildId, scope.channelId);
     const attempt: { proposal?: Preview } = {};
     let published = false;
     try {
+      const policyStarted = performance.now();
       const decisions = await withinDeadline(signal, timeoutMs, activeSignal => Promise.all(pinActionNames.map(action =>
         policy.authorize(context, { action }, () => isActive() && !activeSignal.aborted))));
       const allowed = decisions.flatMap(decision => decision.status === 'allowed' && decision.target.kind === 'message'
         ? [{ action: decision.action, pinned: decision.target.pinned }] : []);
       const target = allowed[0];
       if (!target || allowed.some(item => item.pinned !== target.pinned)) {
+        const durationMs = Math.round(performance.now() - policyStarted);
+        decisions.forEach((decision, index) => {
+          if (decision.status === 'denied' && (decision.reason === 'outside_scope' || decision.reason === 'cancelled')) return;
+          const callIndex = index + 1;
+          recordTrace({ turnId, callId: `${turnId}:${callIndex}`, turnKind: 'discord', callIndex,
+            toolName: pinActionNames[index], status: 'error', code: 'denied', attempts: 0, truncated: false, durationMs });
+        });
         await interaction.editReply(response(denied));
         return;
       }
 
-      const turnId = randomUUID();
-      const toolTrace = { turnId, callId: `${turnId}:1` };
       const propose = async (action: DiscordMessageAction, execution: ToolExecutionContext) => {
         const card = await interaction.fetchReply();
         if (!card.flags.has(MessageFlags.Ephemeral) || card.channelId !== context.channelId) return toolError('denied');
@@ -168,14 +183,10 @@ export function createDiscordActionInteractions({ executor, store, policy, chann
       const started = performance.now();
       const dispatch = await dispatchTool({ registry, offered, invokedEffects: new Set(), name: action,
         args: call.function.arguments, isAllowed: isActive, signal, timeoutMs });
-      try {
-        trace?.record(scope, { ...toolTrace, turnKind: 'discord', callIndex: 1, ...(entry && { toolName: action }),
-          attempts: dispatch.attempts, durationMs: Math.round(performance.now() - started), truncated: false,
-          ...(dispatch.result.status === 'error' ? { status: 'error', code: dispatch.result.code } : { status: dispatch.result.status }),
-        });
-      } catch {
-        console.warn('Không ghi được nhật ký công cụ Discord.');
-      }
+      recordTrace({ ...toolTrace, turnKind: 'discord', callIndex: 1, ...(entry && { toolName: action }),
+        attempts: dispatch.attempts, durationMs: Math.round(performance.now() - started), truncated: false,
+        ...(dispatch.result.status === 'error' ? { status: 'error', code: dispatch.result.code } : { status: dispatch.result.status }),
+      });
       if (action !== pinMessageAction && action !== unpinMessageAction) {
         await interaction.editReply(response(denied));
         return;
