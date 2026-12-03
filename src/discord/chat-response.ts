@@ -37,9 +37,10 @@ import { buildDiscordReply, compactSourceLinks, splitDiscordReply } from './repl
 import { createResearchTools } from './research-tools.js';
 import { asksForChannelRecap, createTurnSkills } from './turn-skills.js';
 import { ChannelType, PermissionFlagsBits } from 'discord.js';
-import type { Message } from 'discord.js';
+import type { Message, MessageReplyOptions } from 'discord.js';
 
 const limitReply = 'Tớ chưa trả lời được lúc này.';
+const incompleteReply = '(còn tiếp, hỏi thêm nếu cần)';
 const blockedReply = 'Mấy nội dung 18+ thì tớ xin kiếu nhé.';
 const isSnowflake = (id: string) => /^[1-9]\d{16,19}$/.test(id) && BigInt(id) <= 0xffff_ffff_ffff_ffffn;
 const historyPreview = (content: string) => content.slice(0, 360);
@@ -159,13 +160,16 @@ export function createChatResponder(options: ChatResponseOptions) {
     const memory = options.memory && canReadArchive() ? options.memory : undefined;
     const archiveHistory = memory && createArchiveHistory(memory.archive, scope, message.createdTimestamp, canReadArchiveHistory);
     const text = memoryText(message, alyaId);
-    const send = async (chunk: string, participated = true, image?: GeneratedImage) => {
+    let sources: WebSource[] = [];
+    const send = async (chunk: string, participated = true, image?: GeneratedImage, followup = false) => {
       if (!channelAllowed()) return;
-      const reply = await message.reply({
-        ...buildDiscordReply(chunk, image),
+      const payload = {
+        ...buildDiscordReply(chunk, image, sources),
         allowedMentions: { parse: [], repliedUser: false },
-        failIfNotExists: true,
-      });
+      } satisfies MessageReplyOptions;
+      const reply = followup
+        ? await message.channel.send(payload)
+        : await message.reply({ ...payload, failIfNotExists: true });
       if (participated) memory?.archive.participated(scope, message.createdTimestamp, reply.createdTimestamp);
     };
     const refuse = async (stage: ModerationEvent['stage']) => {
@@ -195,7 +199,6 @@ export function createChatResponder(options: ChatResponseOptions) {
     };
     const triggerImages = imagesIn(message);
     let generated: GeneratedImage | undefined;
-    let sources: WebSource[] = [];
     let content: string | undefined;
     const { history, replyChain } = await readReplyContext(message, parent);
     if (!channelAllowed()) return;
@@ -314,6 +317,7 @@ export function createChatResponder(options: ChatResponseOptions) {
     const useVision = Boolean(preparedImages?.primaryUrl);
     const result = await runChatTurn(router, ledger, {
       model: useVision ? options.router.visionModel : options.router.chatModel,
+      userReply: true,
       reasoningEffort: !useVision && route?.needsWeb ? 'low' : 'none',
       messages,
       guildId: message.guildId,
@@ -361,6 +365,7 @@ export function createChatResponder(options: ChatResponseOptions) {
     if (!canContinue()) return;
     if (blockedTool) return refuse('tool');
     if (result?.status === 'limit') return send(limitReply, false);
+    const incomplete = result?.status === 'ok' && 'incomplete' in result && result.incomplete;
     content = result?.status === 'ok' ? result.content : undefined;
     if (research) {
       const question = research.question();
@@ -390,7 +395,7 @@ export function createChatResponder(options: ChatResponseOptions) {
       const outcome = await guard.screen(content, 'reply', turn);
       if (!canContinue()) return;
       if (outcome === 'blocked') return refuse('reply');
-      if (outcome === 'limit') return send(limitReply, false);
+      if (outcome === 'limit') return send(incomplete ? incompleteReply : limitReply, false);
       if (outcome !== 'safe') {
         if (outcome === 'unavailable') {
           onError?.(scope);
@@ -399,11 +404,13 @@ export function createChatResponder(options: ChatResponseOptions) {
         return;
       }
     }
+    if (incomplete) content = content ? `${content}\n\n${incompleteReply}` : incompleteReply;
     if (!content) return;
-    for (const [index, chunk] of splitDiscordReply(compactSourceLinks(content, sources)).entries()) {
+    const chunks = splitDiscordReply(compactSourceLinks(content, sources)).filter(chunk => chunk.trim());
+    for (const [index, chunk] of chunks.entries()) {
       if (disclosedMetadata.size && !(await Promise.all([...disclosedMetadata].map(check => check()))).every(Boolean)) return;
       if (!canContinue()) return;
-      await send(chunk, true, index === 0 ? generated : undefined);
+      await send(chunk, true, index === 0 ? generated : undefined, index > 0);
     }
     if (saved) await memory?.notice(scope, () => canContinue() ? send(memoryNotice) : Promise.resolve());
   };

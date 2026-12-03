@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import {
   ChannelType, Collection, DiscordAPIError, Events, MessageType, PermissionFlagsBits, PermissionsBitField, RESTJSONErrorCodes,
 } from 'discord.js';
-import type { Client, Message, MessageReplyOptions } from 'discord.js';
+import type { Client, Message, MessageCreateOptions, MessageReplyOptions } from 'discord.js';
 import type { ReplayInput } from './fixtures.js';
 import type { ReplayResult } from './replay.js';
 
@@ -21,6 +21,13 @@ export function createReplayDiscord({ input, state }: ReplayInput) {
   const channel = {
     id: channelId, guildId, type: ChannelType.GuildText, isThread: () => false,
     permissionsFor: () => cachedPermissions,
+    async send(options: MessageCreateOptions) {
+      if (typeof options.content !== 'string' || options.files?.length) {
+        throw new Error('Replay recorded an unexpected Discord follow-up');
+      }
+      replies.push({ targetId: null, content: options.content });
+      return { createdTimestamp: Date.parse(input.at) + replies.length };
+    },
     messages: {
       async fetch(options: { message: string } | { before: string; limit: number }) {
         if ('message' in options) {

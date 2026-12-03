@@ -28,11 +28,12 @@ async function setup(t, status = 200, modelMessage = () => ({ content: 'Tớ nh�
     const parsed = JSON.parse(body);
     requests.push({ path: request.url, headers: request.headers, body: parsed });
     if (Array.isArray(parsed.messages[1]?.content)) await delay(15);
+    const { finishReason = 'stop', ...message } = modelMessage(requests.length, parsed);
     response.writeHead(status, { 'Content-Type': 'application/json' });
     response.end(JSON.stringify({
       model: parsed.model === geminiVisionRoute ? 'gemini-2.5-flash' : 'tencent/Hy4-flash',
       usage: { prompt_tokens: 100, completion_tokens: 20 },
-      choices: [{ message: modelMessage(requests.length, parsed) }],
+      choices: [{ message, finish_reason: finishReason }],
     }));
   });
   server.listen(0, '127.0.0.1');
@@ -63,9 +64,14 @@ async function setup(t, status = 200, modelMessage = () => ({ content: 'Tớ nh�
   });
 
   const replies = new EventEmitter();
+  const followups = [];
   const history = new Map();
   const fetches = [];
   const channel = {
+    async send(data) {
+      followups.push(data);
+      return { createdTimestamp: Date.now() };
+    },
     messages: {
       fetch: async (options) => {
         fetches.push(options);
@@ -105,7 +111,7 @@ async function setup(t, status = 200, modelMessage = () => ({ content: 'Tớ nh�
     await handle(message);
     return (await next)[0];
   }
-  return { requests, fetches, makeMessage, handle, expectReply, ledger, trace, stop, blocked, peakRequests: () => peakRequests };
+  return { requests, fetches, makeMessage, handle, expectReply, followups, db, ledger, trace, stop, blocked, peakRequests: () => peakRequests };
 }
 
 test('M4 refuses blocked input before generation and checks the reply before Discord delivery', async t => {
@@ -203,7 +209,7 @@ test('chat gates calls, follows an older reply chain, and includes display names
   assert.equal(headers['x-9router-token-saver'], 'off');
   assert.equal(body.model, 'deepinfra/tencent/Hy4-flash');
   assert.equal(body.reasoning_effort, 'none');
-  assert.equal(body.max_tokens, 512);
+  assert.equal(body.max_tokens, 131_072);
   assert.match(body.messages[0].content, /Cậu là Alya/);
   assert.match(body.messages[0].content, /"date":"2026-12-01","weekday":"Thứ Ba".*"time":"00:05:00"/);
   const transcript = JSON.parse(body.messages[1].content);
@@ -231,6 +237,56 @@ test('chat gates calls, follows an older reply chain, and includes display names
   const overBudget = await expectReply(makeMessage('32', 'linh', 'Linh', '<@alya> ơi', { mentioned: true }));
   assert.equal(overBudget.content, 'Tớ chưa trả lời được lúc này.');
   assert.equal(requests.length, 2);
+});
+
+test('chat continues a length-limited reply at the exact break and settles both calls', async t => {
+  const { requests, makeMessage, expectReply, ledger } = await setup(t, 200, index => index === 1
+    ? { content: 'Tin hiện tại: cậu', finishReason: 'length' }
+    : { content: ' có thể đọc bản đầy đủ.' });
+  const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tin hiện tại là gì?', { mentioned: true }));
+  assert.equal(reply.content, 'Tin hiện tại: cậu có thể đọc bản đầy đủ.');
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].body.max_tokens, requests[0].body.max_tokens);
+  assert.equal(requests[1].body.tools, undefined);
+  assert.deepEqual(requests[1].body.messages.at(-2), { role: 'assistant', content: 'Tin hiện tại: cậu' });
+  assert.equal(ledger.summary().spent, 2 * 12_620_000);
+  assert.equal(ledger.summary().reserved, 0);
+});
+
+test('chat sends complete sentences and a notice when the continuation cannot reserve budget', async t => {
+  const { db, ledger, requests, makeMessage, expectReply } = await setup(t, 200, (_index, request) => {
+    if (!request.response_format) return { content: 'Bản tin đã cập nhật.\n\n1. Tin hiện tại: cậu', finishReason: 'length' };
+    const { questions } = JSON.parse(request.messages[1].content);
+    return { content: JSON.stringify(Object.fromEntries(Object.keys(questions).map(key => [key, 0]))) };
+  }, true, true);
+  db.prepare("INSERT INTO usage_ledger (month, created_at, status, cost_picos) VALUES (?, 0, 'settled', ?)")
+    .run(ledger.summary().month, monthlyLimitPicos - reservationPicos - 12_620_000);
+  const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tin hiện tại là gì?', { mentioned: true }));
+  assert.equal(reply.content, 'Bản tin đã cập nhật.\n\n(còn tiếp, hỏi thêm nếu cần)');
+  assert.equal(requests.filter(({ body }) => !body.response_format).length, 1);
+  assert.equal(JSON.parse(requests.at(-1).body.messages[1].content).state.text, 'Bản tin đã cập nhật.');
+  assert.equal(ledger.summary().spent, monthlyLimitPicos - reservationPicos + 2 * 12_620_000);
+  assert.equal(ledger.summary().reserved, 0);
+});
+
+test('chat drops the unfinished sentence when every continuation also reaches the model limit', async t => {
+  const { requests, makeMessage, expectReply } = await setup(t, 200, index =>
+    ({ content: index === 1 ? 'Bản tin đã cập nhật. Tin hiện tại: cậu' : ' có thể', finishReason: 'length' }));
+  const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tin hiện tại là gì?', { mentioned: true }));
+  assert.equal(requests.length, 4);
+  assert.equal(reply.content, 'Bản tin đã cập nhật.\n\n(còn tiếp, hỏi thêm nếu cần)');
+});
+
+test('chat continues until all seven Vietnamese summary bullets are complete', async t => {
+  const bullets = ['Mưa đã ngớt.', 'Đường đã thông.', 'Chợ đã mở.', 'Điện đã có lại.',
+    'Trường sẽ mở cửa vào thứ Hai.', 'Xe buýt đã chạy trở lại.', 'Bản tin tiếp theo sẽ lên vào buổi tối.'];
+  const summary = bullets.map(line => `- ${line}`).join('\n');
+  const pieces = summary.split('vào');
+  const { requests, makeMessage, expectReply } = await setup(t, 200, index =>
+    ({ content: (index === 1 ? '' : 'vào') + pieces[index - 1], finishReason: index < 3 ? 'length' : 'stop' }));
+  const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tóm tắt 7 gạch đầu dòng.', { mentioned: true }));
+  assert.equal(reply.content, summary);
+  assert.equal(requests.length, 3);
 });
 
 test('chat stays silent when the router fails and retains the reservation', { timeout: 8_000 }, async (t) => {
@@ -493,4 +549,28 @@ test('reply splitting respects the Discord limit and preserves Unicode character
   assert.equal(chunks[0].length, 1_999);
   assert.ok(chunks[1].startsWith('🌸'));
   assert.equal(chunks.join(''), content);
+});
+
+test('chat sends only the first chunk as a reply and preserves paragraphs, a Markdown link and its preview', async t => {
+  const first = 'Bản tin đã cập nhật. '.repeat(90).trimEnd() + '\n\n';
+  const link = '[Nguồn tham khảo](' + 'https://example.org/' + 'a'.repeat(230) + ')';
+  const second = `- ${link}\n- Đọc thêm tại https://example.org/ban-tin.`;
+  const { expectReply, makeMessage, followups } = await setup(t, 200, () => ({ content: first + second }));
+  const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Cho tớ bản tin.', { mentioned: true }));
+  assert.equal(reply.content, first);
+  assert.equal(reply.failIfNotExists, true);
+  assert.equal(followups.length, 1);
+  assert.equal(followups[0].content, second);
+  assert.equal(followups[0].failIfNotExists, undefined);
+  assert.equal(followups[0].flags, undefined);
+  assert.ok([reply, ...followups].every(message => message.content.length <= 2_000));
+});
+
+test('reply splitting closes and reopens long fenced code blocks', () => {
+  const code = 'console.log("Xin chào");\n'.repeat(155);
+  const content = '```js\n' + code + '```';
+  const chunks = splitDiscordReply(content);
+  assert.ok(chunks.length > 1);
+  assert.ok(chunks.every(chunk => chunk.length <= 2_000 && chunk.startsWith('```js\n') && chunk.endsWith('\n```')));
+  assert.equal(chunks.map(chunk => chunk.slice(6, -3)).join(''), code);
 });

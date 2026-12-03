@@ -26,6 +26,7 @@ import { createHeartbeatManager } from '../dist/heartbeat/manage.js';
 import { createHeartbeatReports } from '../dist/heartbeat/report.js';
 import { createHeartbeatScheduler } from '../dist/heartbeat/scheduler.js';
 import { createHeartbeatStore } from '../dist/heartbeat/store.js';
+import { userReplyTimeoutMs } from '../dist/llm/completion.js';
 import { createGuard } from '../dist/llm/guard.js';
 import { createArchive } from '../dist/memory/archive.js';
 import { createMemoryService } from '../dist/memory/memory.js';
@@ -1003,7 +1004,7 @@ test('both 9router HTTP paths receive abort signals and Discord discards the lat
   const modelSignal = await synthesisStarted.promise;
   assert.equal(webSignal.aborted, true);
   assert.equal(modelSignal.aborted, false);
-  t.mock.timers.tick(25_000);
+  t.mock.timers.tick(userReplyTimeoutMs);
   await running;
   assert.equal(modelSignal.aborted, true);
   assert.equal(send.mock.callCount(), 3);

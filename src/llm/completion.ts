@@ -4,6 +4,8 @@ import type { UsageLedger } from '../budget/ledger.js';
 import { internalChatOutputTokens, rateForRoute } from '../budget/pricing.js';
 import { withAiSlot } from './request-slots.js';
 
+export const userReplyTimeoutMs = 120_000;
+
 export type ChatRequest = {
   model: string;
   messages: ChatCompletionMessageParam[];
@@ -35,7 +37,7 @@ export async function completeChat(router: OpenAI, ledger: UsageLedger, request:
       ...(request.json ? { response_format: { type: 'json_object' as const } } : {}),
       max_tokens: maxTokens,
       stream: false,
-    }, { signal: request.signal, maxRetries: 0, ...(request.userReply && { timeout: 120_000 }) });
+    }, { signal: request.signal, maxRetries: 0, ...(request.userReply && { timeout: userReplyTimeoutMs }) });
     const accounting = ledger.settleChat(reservation.id, response?.model, response?.usage);
     if (accounting === 'unpriced') {
       console.error('Đã dừng chat trong tháng vì phản hồi 9router nằm ngoài bảng giá hoặc giới hạn token đã cấu hình.');
