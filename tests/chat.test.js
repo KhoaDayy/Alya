@@ -255,25 +255,25 @@ test('chat continues a length-limited reply at the exact break and settles both 
 
 test('chat sends complete sentences and a notice when the continuation cannot reserve budget', async t => {
   const { db, ledger, requests, makeMessage, expectReply } = await setup(t, 200, (_index, request) => {
-    if (!request.response_format) return { content: 'Bản tin đã cập nhật.\n\n1. Tin hiện tại: cậu', finishReason: 'length' };
+    if (!request.response_format) return { content: 'Bản tin đã cập nhật.\n\n1. Đường đã thông\n2. Tin hiện tại: cậu', finishReason: 'length' };
     const { questions } = JSON.parse(request.messages[1].content);
     return { content: JSON.stringify(Object.fromEntries(Object.keys(questions).map(key => [key, 0]))) };
   }, true, true);
   db.prepare("INSERT INTO usage_ledger (month, created_at, status, cost_picos) VALUES (?, 0, 'settled', ?)")
     .run(ledger.summary().month, monthlyLimitPicos - reservationPicos - 12_620_000);
   const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tin hiện tại là gì?', { mentioned: true }));
-  assert.equal(reply.content, 'Bản tin đã cập nhật.\n\n(còn tiếp, hỏi thêm nếu cần)');
+  assert.equal(reply.content, 'Bản tin đã cập nhật.\n\n1. Đường đã thông\n\n(còn tiếp, hỏi thêm nếu cần)');
   assert.equal(requests.filter(({ body }) => !body.response_format).length, 1);
-  assert.equal(JSON.parse(requests.at(-1).body.messages[1].content).state.text, 'Bản tin đã cập nhật.');
+  assert.equal(JSON.parse(requests.at(-1).body.messages[1].content).state.text, 'Bản tin đã cập nhật.\n\n1. Đường đã thông');
   assert.equal(ledger.summary().spent, monthlyLimitPicos - reservationPicos + 2 * 12_620_000);
   assert.equal(ledger.summary().reserved, 0);
 });
 
-test('chat drops the unfinished sentence when every continuation also reaches the model limit', async t => {
+test('chat drops the unfinished sentence when a continuation makes no progress', async t => {
   const { requests, makeMessage, expectReply } = await setup(t, 200, index =>
-    ({ content: index === 1 ? 'Bản tin đã cập nhật. Tin hiện tại: cậu' : ' có thể', finishReason: 'length' }));
+    ({ content: index === 1 ? 'Bản tin đã cập nhật. Tin hiện tại: cậu' : null, finishReason: 'length' }));
   const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tin hiện tại là gì?', { mentioned: true }));
-  assert.equal(requests.length, 4);
+  assert.equal(requests.length, 2);
   assert.equal(reply.content, 'Bản tin đã cập nhật.\n\n(còn tiếp, hỏi thêm nếu cần)');
 });
 

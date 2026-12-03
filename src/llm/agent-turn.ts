@@ -18,7 +18,6 @@ const defaults = {
   toolCalls: 4,
   modelRequests: 5,
   modelTimeoutMs: 25_000,
-  continuations: 3,
   // Image generation can take 60 seconds, followed or preceded by vision and guard requests.
   toolTimeoutMs: 130_000,
   turnTimeoutMs: 180_000,
@@ -28,18 +27,23 @@ const defaults = {
 const continueReply = 'Viết tiếp đúng chỗ câu trả lời trước bị dừng. Chỉ trả về phần tiếp theo, giữ khoảng trắng hoặc xuống dòng cần thiết ở điểm nối, không nhắc lại phần đã viết.';
 const sentenceEnd = /[.!?…]+["”’»*_)\]]*(?:[ \t]*\[S\d+\])*(?=\s|$)/gi;
 
-function completeSentences(content: string): string {
+function completeReplyPrefix(content: string): string {
   let end = 0;
   let offset = 0;
   let fence = 0;
   for (const line of content.split('\n')) {
+    const lineEnd = offset + line.length;
     const ticks = /^\s*(`{3,})/.exec(line)?.[1]?.length;
     if (ticks && !fence) fence = ticks;
     else if (fence && ticks && ticks >= fence && /^\s*`+\s*$/.test(line)) fence = 0;
     else if (!fence) {
-      const listMarkerLength = /^\s*(?:>\s*)*\d+\.(?:\s+|$)/.exec(line)?.[0].length ?? 0;
-      for (const match of line.matchAll(sentenceEnd)) {
-        if (match.index >= listMarkerLength) end = offset + match.index + match[0].length;
+      const listMarkerLength = /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])(?:\s+|$)/.exec(line)?.[0].length ?? 0;
+      if (listMarkerLength && lineEnd < content.length && line.slice(listMarkerLength).trim()) {
+        end = lineEnd;
+      } else {
+        for (const match of line.matchAll(sentenceEnd)) {
+          if (match.index >= listMarkerLength) end = offset + match.index + match[0].length;
+        }
       }
     }
     offset += line.length + 1;
@@ -121,7 +125,7 @@ export async function runChatTurn(
 
   async function finishReply(first: string) {
     let content = first;
-    for (let round = 0; round < limits.continuations; round++) {
+    while (remainingTime() > 0) {
       if (!isAllowed()) return { status: 'cancelled' as const };
       const next = await complete([
         ...messages,
@@ -131,11 +135,11 @@ export async function runChatTurn(
       if (!isAllowed() || next.status === 'cancelled') return { status: 'cancelled' as const };
       if (next.status !== 'ok' || remainingTime() <= 0) break;
       if (next.finishReason !== 'length' && next.finishReason !== 'stop' && next.finishReason !== undefined) break;
-      if (!next.content) break;
+      if (!next.content?.trim()) break;
       content += next.content;
       if (next.finishReason !== 'length') return { ...next, content: content.trim() };
     }
-    return { status: 'ok' as const, content: completeSentences(content), incomplete: true };
+    return { status: 'ok' as const, content: completeReplyPrefix(content), incomplete: true };
   }
   let remainingModelRequests = limits.modelRequests;
   let remainingTurnBytes = limits.resultLimitBytes;
