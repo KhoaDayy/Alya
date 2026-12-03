@@ -34,15 +34,9 @@ export function registerChat(
     const channelAllowed = () => channels.has(message.guildId, message.channelId);
     try {
       if (!channelAllowed()) return;
-      let parent: Message<true> | undefined;
-      if (!message.mentions.users.has(alyaId)) {
-        if (message.type !== MessageType.Reply) return;
-        if (message.mentions.repliedUser && message.mentions.repliedUser.id !== alyaId) return;
-        parent = await fetchParent(message);
-        if (parent?.author.id !== alyaId) return;
-      }
-
-      queue.submit(message.author.id, async () => {
+      const submit = (parent?: Message<true>) => queue.submit({
+        userId: message.author.id, channelId: message.channelId, messageId: message.id, replyToAlyaId: parent?.id,
+      }, async () => {
         try {
           await respond(message, alyaId, parent, channelAllowed);
         } catch (error) {
@@ -50,6 +44,13 @@ export function registerChat(
           throw error;
         }
       });
+
+      if (message.mentions.users.has(alyaId) && submit()) return;
+      if (message.type !== MessageType.Reply) return;
+      const repliedUser = message.mentions.repliedUser;
+      if (repliedUser && repliedUser.id !== alyaId) return;
+      const parent = await fetchParent(message);
+      if (parent?.author?.id === alyaId) submit(parent);
     } catch (error) {
       onError?.({ guildId: message.guildId, channelId: message.channelId });
       console.error('Lỗi đọc tin nhắn Discord:', errorSummary(error));

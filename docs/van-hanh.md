@@ -41,7 +41,7 @@ Các mức dưới đây là mức Alya dùng để tính ledger. Đối chiếu
 
 Ledger tính 0,005 USD mỗi lượt tìm Brave, 0,007 USD mỗi lượt tìm Exa và 0,001 USD mỗi lượt đọc Exa. Với Gemini Flash Image, Alya giữ theo mức input 0,30 USD và output ảnh 30 USD trên một triệu token, rồi ước tính theo số ảnh trả về vì adapter thiếu usage. Bảng giá vision chấp nhận cả ID phản hồi Gemini 2.5 Flash và 3.5 Flash-Lite theo cấu hình hiện tại.
 
-Chat có cooldown 5 giây mỗi người, tối đa hai lượt đang xử lý và 20 lượt chờ. Alya lấy tối đa 20 tin trước lượt gọi và chuỗi reply cùng kênh. Hạn mức theo ngày dùng chung cho tìm và đọc web, còn tạo ảnh có hạn mức riêng. Ảnh Discord hỗ trợ PNG, JPEG, WebP và GIF. Mô tả ảnh có thời hạn cache 90 ngày.
+Chat có cooldown 5 giây mỗi người. Trong thời gian đó, người dùng vẫn có thể reply một tin Alya gửi sau lượt chat vừa được nhận trong cùng kênh. Chat xử lý tối đa hai lượt cùng lúc và giữ tối đa 20 lượt chờ. Alya lấy tối đa 20 tin trước lượt gọi và chuỗi reply cùng kênh. Hạn mức theo ngày dùng chung cho tìm và đọc web, còn tạo ảnh có hạn mức riêng. Ảnh Discord hỗ trợ PNG, JPEG, WebP và GIF. Mô tả ảnh có thời hạn cache 90 ngày.
 
 Trace giữ metadata lời gọi trong bảy ngày, gồm mã lượt, thứ tự, kết quả, mã lỗi, số lần thử, thời lượng và dấu rút gọn. Dispatcher chỉ thử lại tool thuần đọc khi adapter báo có thể thử lại. Nếu thao tác ghi hoặc tính phí bị ngắt sau khi bắt đầu, `execution_unknown` báo cần kiểm tra trạng thái thực tế.
 
