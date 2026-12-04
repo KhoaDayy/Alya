@@ -9,6 +9,7 @@
   },
   "scripts": {
     "build": "tsc",
+    "harness:lab": "node dist/harness/cli.js",
     "skills": "node dist/skills/cli.js",
     "start": "node --env-file-if-exists=.env dist/index.js",
     "test": "pnpm run build && node --test",
