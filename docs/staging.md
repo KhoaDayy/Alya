@@ -49,6 +49,7 @@ Staging dùng để thử tính năng sau khi PR được merge vào `main`. Th�
 
 - `RunningSha` chỉ có sau tín hiệu Discord ready. `SelectedSha` là bản supervisor sẽ chạy. Presence hiển thị `staging · <SHA ngắn>`. `/alya version` trả riêng SHA đầy đủ và thời điểm build theo UTC.
 - Updater chỉ fast-forward checkout `main`. Mỗi commit được giải nén và chạy `pnpm install --frozen-lockfile` rồi `pnpm run build` trong thư mục riêng dưới `.alya-staging\releases`. Khi có lỗi cài hoặc build, `SelectedSha` và bản đang chạy được giữ lại, còn checkout có thể đã tiến lên. Xem `logs\update-YYYY-MM-DD.log`. Lượt cập nhật tiếp theo sẽ thử build lại.
+- Nếu bản mới thoát trước khi Discord báo ready hoặc chưa ready sau 90 giây, supervisor ghi SHA lỗi vào log bot và khởi động lại bản đã ready gần nhất nếu có. `Status` hiển thị bản khôi phục trong `SelectedSha` và bản lỗi trong `FailedSha`. Lịch cập nhật bỏ qua SHA lỗi cho tới khi `main` có SHA mới. Dùng `Update` để thử lại ngay, ví dụ sau khi sửa token staging.
 - Rollback dùng bản build đã lưu hoặc build SHA đã chọn nếu commit đó hỗ trợ staging. Rollback chỉ đổi mã và dependency. Nếu một thay đổi có migration SQLite không tương thích ngược, bản cũ có thể cần bản sao dữ liệu staging từ trước khi cập nhật. `Resume` sẽ cho phép cập nhật lên `origin/main` vào lượt định kỳ tiếp theo.
 - `Stop` cũng áp dụng sau lần đăng nhập tiếp theo. Updater vẫn có thể chuẩn bị bản mới lúc bot đang tắt. Sau khi đổi `.env`, dùng `Stop` rồi `Start` để nạp lại. `Uninstall` giữ `.env`, dữ liệu, log và các bản build để dùng lại.
 - Log bot và log cập nhật tách riêng theo ngày địa phương trong `logs\`. Dùng `-Follow` với `-Log bot` hoặc `-Log update`. Sau nửa đêm, chạy lại lệnh để theo dõi tệp ngày mới. Nếu cập nhật báo nhánh `main` chưa sạch hoặc không thể fast-forward, kiểm tra `git status` và log trước khi thử lại.
@@ -59,10 +60,21 @@ Staging dùng để thử tính năng sau khi PR được merge vào `main`. Th�
 | --- | --- |
 | SQLite và chi phí | `data\alya.sqlite` cùng WAL/SHM riêng. Đây là kho danh sách kênh, lịch sử, cache ảnh, nhật ký công cụ, hành động Discord, heartbeat và sổ chi phí. Supervisor đặt cố định `SQLITE_PATH` và thư mục làm việc trong clone staging. |
 | Bộ nhớ | mem0 OSS dùng vector store cục bộ ở `data\alya.sqlite.mem0`, tắt telemetry và history riêng. Khóa bộ nhớ có guild ID và user/channel ID. Không cấu hình mem0 Cloud, vector DB từ xa hay cloud DB cho runtime này. Văn bản embedding vẫn được gửi qua 9router khi bật AI. |
-| Kỹ năng và Hub | Kho cũ `data\skills-store.sqlite` chỉ được đọc để chuyển dữ liệu cục bộ. Kỹ năng và trạng thái Hub nằm trong `data\skills`, bao gồm `.hub` và khóa SQLite. Supervisor không chuyển tiếp `ALYA_SKILLS_DIR`, `ALYA_SKILLS_STORE` hay `ALYA_SKILLS_EXTERNAL_DIRS`. ClawHub và GitHub là nguồn tải công khai của lệnh quản trị kỹ năng. Chạy lệnh kỹ năng trong clone staging với đường dẫn cục bộ. |
+| Kỹ năng và Hub | Kho cũ `data\skills-store.sqlite` chỉ được đọc để chuyển dữ liệu cục bộ. Kỹ năng và trạng thái Hub nằm trong `data\skills`, bao gồm `.hub` và khóa SQLite. Supervisor và launcher CLI ghim các đường dẫn này trong clone staging. ClawHub và GitHub là nguồn tải công khai của lệnh quản trị kỹ năng. |
 | Discord, heartbeat và nhắc việc | Token và Application ID riêng, một guild thử, danh sách kênh lấy từ SQLite staging. Bot kiểm tra ID ứng dụng trước khi đăng nhập và bỏ qua guild ngoài danh sách. Heartbeat dùng cấu hình quản trị riêng. Runtime nhận tương tác qua gateway, không cần webhook; tin nhắn webhook bị bỏ qua trong luồng chat/bộ nhớ. |
 | 9router, Jev, web và ảnh | Chat, embeddings, tìm web, đọc URL và tạo ảnh dùng các route 9router đã cấu hình. Jev có thể phân loại bằng API riêng. Mặc định các tích hợp này tắt vì thiếu key. Dùng 9router riêng và tài khoản/project thử cho nhà cung cấp nếu cần cách ly lịch sử, quota và hóa đơn phía dịch vụ. Hạn mức SQLite của Alya chỉ theo dõi lượt sử dụng của Alya staging. |
 | Log, bản build và dữ liệu thử | Log hằng ngày nằm trong `logs\`; bản build, pnpm store và tệp tạm của bot nằm trong `.alya-staging\`. Harness chạy thủ công mặc định ghi vào `data\harness-lab` tính từ thư mục làm việc. Supervisor chỉ chuyển tiếp các khóa cấu hình nó nhận từ `.env` staging và từ chối liên kết dẫn ra ngoài đường dẫn dữ liệu. |
+
+### Chạy CLI trên staging
+
+Dùng launcher sau để chạy CLI bằng bản build staging đã chọn. Launcher lấy cài đặt từ `.env` staging, ghim SQLite, kho kỹ năng, dữ liệu harness và tệp tạm vào clone này. Launcher bỏ qua biến đường dẫn kế thừa từ cửa sổ PowerShell và từ chối `--store` hoặc liên kết trong cây dữ liệu.
+
+```powershell
+.\scripts\staging.ps1 Cli -Tool skills -CliArgs @('list')
+.\scripts\staging.ps1 Cli -Tool skills -CliArgs @('uninstall', 'official:ten-skill')
+.\scripts\staging.ps1 Cli -Tool harness:lab -CliArgs @('run', '--suite', 'pilot-v1')
+.\scripts\staging.ps1 Cli -Tool check:router
+```
 
 ## Kiểm thử thủ công trên staging
 

@@ -1,12 +1,14 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true, Position = 0)]
-    [ValidateSet('Init', 'Install', 'Start', 'Stop', 'Status', 'Update', 'AutoUpdate', 'Logs', 'Rollback', 'Pause', 'Resume', 'Uninstall')]
+    [ValidateSet('Init', 'Install', 'Start', 'Stop', 'Status', 'Update', 'AutoUpdate', 'Logs', 'Rollback', 'Pause', 'Resume', 'Uninstall', 'Cli')]
     [string]$Action,
     [string]$ProviderEnv,
     [string]$Sha,
     [ValidateSet('bot', 'update')][string]$Log = 'bot',
     [switch]$Follow,
+    [ValidateSet('skills', 'check:router', 'harness:lab')][string]$Tool,
+    [string[]]$CliArgs,
     [string]$NodePath,
     [string]$PnpmPath
 )
@@ -58,6 +60,22 @@ function Read-State {
         $reader = [IO.StreamReader]::new($file)
         return ($reader.ReadToEnd() | ConvertFrom-Json)
     } finally { $file.Dispose() }
+}
+
+function Read-LaunchFailure {
+    param([string]$Commit)
+    if ($Commit -cnotmatch '^[a-f0-9]{40}$') { throw 'Invalid staging release SHA.' }
+    Read-State (Join-Path $state "failed-$Commit.json")
+}
+
+function Read-Selection {
+    $request = Read-State $releaseFile
+    if (!$request) { return }
+    $failure = Read-LaunchFailure $request.current
+    if ($failure -and $failure.attempt -eq $request.attempt) {
+        return [pscustomobject]@{ current = $failure.fallback; previous = $failure.previous; failed = $request.current }
+    }
+    return $request
 }
 
 function Write-UpdateLog {
@@ -130,9 +148,10 @@ function Select-Release {
     param([string]$Commit, $Current)
     if ($Commit -eq $Current.current) { return }
     Build-Release $Commit
+    $Current = Read-Selection
     $pending = Join-Path $state 'release.tmp'
     Assert-RegularFile $pending
-    $json = @{ current = $Commit; previous = $Current.current } | ConvertTo-Json -Compress
+    $json = @{ current = $Commit; previous = $Current.current; attempt = [Guid]::NewGuid().ToString('N') } | ConvertTo-Json -Compress
     [IO.File]::WriteAllText($pending, $json)
     if (Test-Path -LiteralPath $releaseFile) { [IO.File]::Replace($pending, $releaseFile, [NullString]::Value) }
     else { [IO.File]::Move($pending, $releaseFile) }
@@ -144,7 +163,7 @@ function Update-Staging {
     if ((Invoke-Git branch --show-current) -ne 'main' -or (Invoke-Git status --porcelain --untracked-files=no)) {
         throw 'Update requires a clean staging checkout on main.'
     }
-    $current = Read-State $releaseFile
+    $current = Read-Selection
     Invoke-Git fetch --no-tags origin main
     $target = Invoke-Git rev-parse --verify 'refs/remotes/origin/main^{commit}'
     $oldHead = Invoke-Git rev-parse HEAD
@@ -153,6 +172,10 @@ function Update-Staging {
         # merge --ff-only also accepts a target behind HEAD, so explicitly require ancestry.
         Invoke-Git merge-base --is-ancestor $oldHead $target
         Invoke-Git merge --ff-only $target
+    }
+    if ($Action -eq 'AutoUpdate' -and (Read-LaunchFailure $target)) {
+        Write-UpdateLog "Skipping $target after startup failure. Use Update to retry manually."
+        return
     }
     Select-Release $target $current
 }
@@ -213,7 +236,7 @@ try {
     New-Item -ItemType Directory -Force -Path $state, $logs, $releases | Out-Null
     if ($Action -eq 'Status') {
         $task = Get-StagingTask $supervisorTask
-        $release = Read-State $releaseFile
+        $release = Read-Selection
         $running = Read-State $runningFile
         $runningSha = $null
         $runningPid = $null
@@ -229,6 +252,7 @@ try {
             RunningSha = $runningSha
             SelectedSha = $release.current
             PreviousSha = $release.previous
+            FailedSha = $release.failed
         }
         return
     }
@@ -237,6 +261,12 @@ try {
         Assert-RegularFile $path
         if (!(Test-Path -LiteralPath $path)) { throw "No log for today. Previous logs are under $logs." }
         Get-Content -LiteralPath $path -Encoding UTF8 -Tail 80 -Wait:$Follow
+        return
+    }
+    if ($Action -eq 'Cli') {
+        if (!$Tool) { throw 'Choose -Tool skills, check:router, or harness:lab.' }
+        & $NodePath $runtime cli $Tool @CliArgs
+        if ($LASTEXITCODE -ne 0) { throw "Staging CLI failed (exit $LASTEXITCODE)." }
         return
     }
 
@@ -270,7 +300,7 @@ try {
             }
             Update { Update-Staging }
             Rollback {
-                $release = Read-State $releaseFile
+                $release = Read-Selection
                 if (!$release) { throw 'No staging release to roll back.' }
                 $target = $release.previous
                 if ($Sha) {

@@ -1,4 +1,4 @@
-import { fork } from 'node:child_process';
+import { fork, spawnSync } from 'node:child_process';
 import { appendFileSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -12,6 +12,9 @@ const logs = join(root, 'logs');
 const dotenv = join(root, '.env');
 const releases = join(state, 'releases');
 const running = join(state, 'running.json');
+const releaseFile = join(state, 'release.json');
+const lastGoodFile = join(state, 'last-good.json');
+const stopped = join(state, 'stopped');
 const shaPattern = /^[a-f0-9]{40}$/;
 const configKeys = [
   'DISCORD_TOKEN', 'DISCORD_APPLICATION_ID', 'ALLOWED_GUILD_IDS', 'DISCORD_ACTION_ALLOWLIST', 'BOT_ADMIN_IDS',
@@ -125,7 +128,7 @@ function log(message) {
   appendFileSync(path, `[${today.toISOString()}] ${message}\n`);
 }
 
-function launch(sha) {
+function stagingEnv() {
   checkLayout();
   checkPath(join(root, 'data'), true, true);
   const tmp = join(state, 'tmp');
@@ -134,15 +137,23 @@ function launch(sha) {
   const text = readFileSync(dotenv, 'utf8');
   const input = parseEnv(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
   if (input.ALYA_ENV !== 'staging') fail('Dat ALYA_ENV=staging trong .env.');
-  for (const key of ['DISCORD_TOKEN', 'DISCORD_APPLICATION_ID', 'ALLOWED_GUILD_IDS']) {
-    if (!input[key]?.trim()) fail(`Hay dien ${key} trong .env staging.`);
-  }
   if (input.AI_API_KEY?.trim() && !input.AI_BASE_URL?.trim()) fail('Hay dien AI_BASE_URL cua 9router staging.');
   const env = Object.fromEntries(systemKeys.map(key => [key, process.env[key]]).filter(([, value]) => value !== undefined));
   for (const key of configKeys) {
     if (input[key] !== undefined) env[key] = input[key];
   }
-  Object.assign(env, { ALYA_ENV: 'staging', SQLITE_PATH: './data/alya.sqlite', TEMP: tmp, TMP: tmp });
+  return Object.assign(env, {
+    ALYA_ENV: 'staging', SQLITE_PATH: join(root, 'data', 'alya.sqlite'),
+    ALYA_SKILLS_DIR: join(root, 'data', 'skills'), ALYA_SKILLS_STORE: join(root, 'data', 'skills-store.sqlite'),
+    ALYA_SKILLS_EXTERNAL_DIRS: '', TEMP: tmp, TMP: tmp,
+  });
+}
+
+function launch(sha) {
+  const env = stagingEnv();
+  for (const key of ['DISCORD_TOKEN', 'DISCORD_APPLICATION_ID', 'ALLOWED_GUILD_IDS']) {
+    if (!env[key]?.trim()) fail(`Hay dien ${key} trong .env staging.`);
+  }
   const child = fork(validateBuild(sha), [], { cwd: root, env, execArgv: [], silent: true, windowsHide: true });
   const secrets = ['DISCORD_TOKEN', ...providerKeys].map(key => env[key]).filter(Boolean);
   for (const stream of [child.stdout, child.stderr]) {
@@ -154,11 +165,81 @@ function launch(sha) {
   return child;
 }
 
-function writeRunning({ sha, child, ready }) {
-  const pending = join(state, 'running.tmp');
+function writeState(path, value) {
+  const pending = `${path}.tmp`;
+  checkPath(path, false);
   checkPath(pending, false);
-  writeFileSync(pending, JSON.stringify({ sha, pid: child.pid, ready }));
-  renameSync(pending, running);
+  writeFileSync(pending, JSON.stringify(value));
+  renameSync(pending, path);
+}
+
+function writeRunning({ sha, child, ready }) {
+  writeState(running, { sha, pid: child.pid, ready });
+}
+
+function failurePath(sha) {
+  if (typeof sha !== 'string' || !shaPattern.test(sha)) fail('SHA staging khong hop le.');
+  return join(state, `failed-${sha}.json`);
+}
+
+function selectedRelease() {
+  // PowerShell publishes the request; the supervisor owns its startup outcome.
+  const request = readJson(releaseFile);
+  if (!request) return;
+  const failure = readJson(failurePath(request.current));
+  const sha = failure && request.attempt === failure.attempt ? failure.fallback : request.current;
+  return { sha, attempt: request.attempt };
+}
+
+function recordStartupFailure({ sha, attempt }, reason) {
+  const request = readJson(releaseFile);
+  const lastGood = readJson(lastGoodFile);
+  if (item(stopped) || request?.current !== sha || request.attempt !== attempt || lastGood?.sha === sha) return;
+  const path = failurePath(sha);
+  const failure = readJson(path);
+  if (failure && failure.attempt === attempt) return;
+  const fallback = lastGood?.sha ?? null;
+  writeState(path, { attempt, fallback, previous: lastGood?.previous ?? null });
+  log(`Khoi dong that bai ${sha}: ${reason}. ${fallback ? `Quay lai ban da ready ${fallback}.` : 'Chua co ban da ready.'}`);
+}
+
+function markReady(sha) {
+  const lastGood = readJson(lastGoodFile);
+  if (lastGood?.sha !== sha) writeState(lastGoodFile, { sha, previous: lastGood?.sha ?? null });
+  const failed = failurePath(sha);
+  checkPath(failed, false);
+  rmSync(failed, { force: true });
+}
+
+function runCli(tool, args) {
+  const entries = new Map([
+    ['skills', ['skills', 'cli.js']],
+    ['check:router', ['llm', 'check-router.js']],
+    ['harness:lab', ['harness', 'cli.js']],
+  ]);
+  const entry = entries.get(tool);
+  if (!entry) fail('CLI staging: skills, check:router, harness:lab.');
+  if (args.some(arg => /^--store(?:=|$)/.test(arg))) fail('CLI staging dung kho co dinh. Hay bo --store.');
+  const { sha } = selectedRelease() ?? {};
+  if (!sha) fail('Hay chon mot ban build staging bang Update truoc.');
+  validateBuild(sha);
+  const directory = join(releasePath(sha), 'dist', entry[0]);
+  const script = join(directory, entry[1]);
+  checkPath(directory, true);
+  checkPath(script, false);
+  const env = stagingEnv();
+  if (tool === 'harness:lab') {
+    if (env.AI_API_KEY) {
+      env.HARNESS_9ROUTER_API_KEY = env.AI_API_KEY;
+      env.HARNESS_9ROUTER_BASE_URL = env.AI_BASE_URL;
+    }
+    if (args.length && !args.includes('--help') && !args.includes('-h')) {
+      args = ['--store', join(root, 'data', 'harness-lab'), ...args];
+    }
+  }
+  const result = spawnSync(process.execPath, [script, ...args], { cwd: root, env, stdio: 'inherit', windowsHide: true });
+  if (result.error) throw result.error;
+  process.exitCode = result.status ?? 1;
 }
 
 async function supervise() {
@@ -168,13 +249,15 @@ async function supervise() {
   checkPath(running, false);
   rmSync(running, { force: true });
   while (true) {
-    const sha = item(join(state, 'stopped')) ? undefined : readJson(join(state, 'release.json'))?.current;
+    const target = item(stopped) ? undefined : selectedRelease();
+    const sha = target?.sha;
     if (sha !== previousTarget) {
       retryAt = 0;
       previousTarget = sha;
     }
     if (active && (active.sha !== sha || (!active.ready && Date.now() >= active.deadline))) {
       if (!active.stopping) {
+        if (active.sha === sha) recordStartupFailure(active, 'het han cho Discord ready');
         log(`Dung ${active.sha}; ${active.sha !== sha ? 'yeu cau dung hoac doi version' : 'het han cho Discord ready'}.`);
         active.stopping = Date.now() + 10_000;
         if (active.child.connected) active.child.send('stop', () => {});
@@ -185,11 +268,12 @@ async function supervise() {
     if (sha && !active && Date.now() >= retryAt) {
       try {
         const child = launch(sha);
-        const run = { child, sha, ready: false, deadline: Date.now() + 90_000 };
+        const run = { child, ...target, ready: false, deadline: Date.now() + 90_000 };
         active = run;
         child.on('message', message => {
           if (run.ready || run.stopping || message?.ready !== sha) return;
           run.ready = true;
+          markReady(sha);
           writeRunning(run);
           log(`Discord ready ${sha} (PID ${child.pid}).`);
         });
@@ -197,13 +281,16 @@ async function supervise() {
         child.once('close', (code, signal) => {
           rmSync(running, { force: true });
           log(`Da thoat ${sha} (code ${code}, signal ${signal}).`);
+          if (!run.ready && !run.stopping) recordStartupFailure(run, `thoat truoc Discord ready (code ${code}, signal ${signal})`);
           active = undefined;
           retryAt = sha === previousTarget ? Date.now() + 10_000 : 0;
         });
         if (child.pid) writeRunning(run);
         log(`Khoi dong ${sha}.`);
       } catch (error) {
-        log(error[knownError] ? error.message : `Khong the khoi dong (${error.code ?? error.name}).`);
+        const reason = error[knownError] ? error.message : `Khong the khoi dong (${error.code ?? error.name})`;
+        log(`${sha}: ${reason}`);
+        recordStartupFailure(target, reason);
         retryAt = Date.now() + 10_000;
       }
     }
@@ -213,14 +300,18 @@ async function supervise() {
 
 try {
   checkLayout();
-  const [command, argument] = process.argv.slice(2);
+  const [command, argument, ...args] = process.argv.slice(2);
   if (command === 'check') process.exitCode = 0;
   else if (command === 'init') init(argument);
   else if (command === 'supervise') await supervise();
+  else if (command === 'cli') runCli(argument, args);
   else if (command === 'validate-build') validateBuild(argument);
   else if (command === 'discard-build') {
-    const release = readJson(join(state, 'release.json'));
-    if (argument === release?.current || argument === release?.previous) fail('Khong xoa ban dang duoc su dung.');
+    const release = readJson(releaseFile);
+    const lastGood = readJson(lastGoodFile);
+    if ([release?.current, release?.previous, lastGood?.sha, lastGood?.previous].includes(argument)) {
+      fail('Khong xoa ban dang duoc su dung.');
+    }
     rmSync(releasePath(argument), { recursive: true, force: true });
   } else fail('Lenh staging khong hop le.');
 } catch (error) {
