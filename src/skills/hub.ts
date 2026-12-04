@@ -244,7 +244,7 @@ function installLocked(input: InstallInput): { name: string; entry: HubLockEntry
   };
   const migrated = input.migratedFrom ? [...lock.migrated, input.identifier] : lock.migrated;
   const { [installPath]: _published, ...publishing } = lock.publishing;
-  const uninstalled = lock.uninstalled.filter(name => name !== skillName && name !== upstreamName);
+  const uninstalled = lock.uninstalled.filter(name => name !== skillName);
   writeHubLock(dir, { ...lock, installed: { ...lock.installed, [skillName]: entry }, migrated, publishing, uninstalled });
   rmSync(installationBackup(dir, installPath), { recursive: true, force: true });
   return { name: skillName, entry, changed };

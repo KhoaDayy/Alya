@@ -391,6 +391,23 @@ test('a bundled-name uninstall before the first sync persists while explicit rei
   assert.equal(openFileSkills({ dir: session.dir, external: [] }).list()[0].source, 'hub');
 });
 
+test('updating a different alias keeps the bundled name uninstalled before first sync', async t => {
+  const aliasId = 'clawhub:alternate/translate';
+  const latest = bundle({ identifier: aliasId, version: '2.0.0' });
+  const session = cli(t, async () => latest);
+  const { dir } = session;
+  installSkillFiles({ dir, source: 'clawhub', identifier: aliasId, pin: '1.0.0', installedName: 'alias', files: latest.files });
+  installSkillFiles({ dir, source: 'clawhub', identifier: id, pin: '1.0.0', files: bundle().files });
+  assert.equal((await session.run('uninstall', 'translate')).code, 0);
+  const updated = await session.run('update', aliasId, '--version', '2.0.0');
+  assert.equal(updated.code, 0, updated.stderr);
+  assert.deepEqual(readHubLock(dir).uninstalled, ['translate']);
+  const root = temp(t);
+  writeSkill(root, 'translation/translate', 'translate');
+  assert.deepEqual(syncBundledSkills(dir, root).copied, []);
+  assert.equal(openFileSkills({ dir, external: [] }).list()[0].name, 'alias');
+});
+
 test('a failed final hub lock write leaves published bytes hidden until the install is retried', t => {
   const dir = temp(t);
   writeSkill(dir, 'general/translate', 'translate', 'Old local body');
