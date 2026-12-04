@@ -1,0 +1,110 @@
+import { isMap, parseDocument } from 'yaml';
+
+/** One installed skill. Skills are guidance for the model and never grant or restrict tools. */
+export type LibrarySkill = {
+  readonly name: string;
+  readonly description: string;
+  readonly category: string;
+  /** Digest of the installed bundle, recorded in the tool trace. */
+  readonly digest?: string;
+  /** Relative POSIX paths of the files next to SKILL.md. */
+  readonly files: readonly string[];
+  /** Read SKILL.md or a listed file as UTF-8. Returns undefined for a missing or binary file. */
+  readonly read: (path: string) => string | undefined;
+};
+
+export type SkillLibrary = {
+  /** A snapshot of every enabled skill. */
+  readonly list: () => readonly LibrarySkill[];
+};
+
+export type SkillConditions = {
+  readonly platforms: readonly string[];
+  readonly requiresTools: readonly string[];
+  readonly requiresToolsets: readonly string[];
+  readonly fallbackForTools: readonly string[];
+  readonly fallbackForToolsets: readonly string[];
+};
+
+const noConditions: SkillConditions = {
+  platforms: [], requiresTools: [], requiresToolsets: [], fallbackForTools: [], fallbackForToolsets: [],
+};
+
+/** Hermes toolset names mapped to the Alya tools that provide them. Toolsets Alya lacks, such as terminal, stay unavailable. */
+export const skillToolsets: Readonly<Record<string, readonly string[]>> = {
+  web: ['web_search', 'web_extract'],
+  search: ['web_search'],
+  vision: ['inspect_message_images'],
+  image_gen: ['image_generate'],
+  memory: ['remember'],
+  session_search: ['search_history', 'search_recent_messages', 'recent_history'],
+  clarify: ['clarify'],
+  cronjob: ['heartbeat_manage'],
+  skills: ['skills_list', 'skill_view'],
+  discord: ['discord_get_server_info', 'discord_get_member_info'],
+  terminal: [],
+  file: [],
+  code_execution: [],
+  browser: [],
+  delegation: [],
+};
+
+const frontmatterPattern = /^﻿?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+
+function stringList(value: unknown): string[] {
+  if (typeof value === 'string') return value.split(/[\s,]+/).filter(Boolean);
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+    .map(item => item.trim()) : [];
+}
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+/** Read the optional Hermes conditions from SKILL.md frontmatter. Invalid YAML yields no conditions. */
+export function skillConditions(markdown: string): SkillConditions {
+  const [, frontmatter] = frontmatterPattern.exec(markdown) ?? [];
+  if (frontmatter === undefined) return noConditions;
+  const yaml = parseDocument(frontmatter, { uniqueKeys: false });
+  if (yaml.errors.length || !isMap(yaml.contents)) return noConditions;
+  const data = record(yaml.toJS({ maxAliasCount: 0 })) ?? {};
+  const metadata = record(data.metadata);
+  const hermes = { ...record(data.hermes), ...record(metadata?.hermes) };
+  const field = (key: string) => stringList(hermes[key]);
+  return {
+    platforms: stringList(data.platforms ?? metadata?.platforms).map(name => name.toLowerCase()),
+    requiresTools: field('requires_tools'),
+    requiresToolsets: field('requires_toolsets'),
+    fallbackForTools: field('fallback_for_tools'),
+    fallbackForToolsets: field('fallback_for_toolsets'),
+  };
+}
+
+export function currentSkillPlatform(platform: NodeJS.Platform = process.platform): string {
+  return platform === 'win32' ? 'windows' : platform === 'darwin' ? 'macos' : platform;
+}
+
+/** Apply the Hermes rules: platforms, requires_* hide when missing, fallback_for_* hide when present. */
+export function isSkillVisible(
+  conditions: SkillConditions,
+  toolAvailable: (name: string) => boolean,
+  platform = currentSkillPlatform(),
+): boolean {
+  const toolsetAvailable = (name: string) => (skillToolsets[name] ?? []).some(toolAvailable);
+  if (conditions.platforms.length && !conditions.platforms.includes(platform)) return false;
+  if (!conditions.requiresTools.every(toolAvailable)) return false;
+  if (!conditions.requiresToolsets.every(toolsetAvailable)) return false;
+  if (conditions.fallbackForTools.some(toolAvailable)) return false;
+  return !conditions.fallbackForToolsets.some(toolsetAvailable);
+}
+
+/** Files a skill may expose through skill_view, grouped like the Hermes linked_files result. */
+export function linkedFiles(files: readonly string[]) {
+  const groups: Record<string, string[]> = {};
+  for (const path of files) {
+    if (path === 'SKILL.md') continue;
+    const group = /^(references|templates|scripts|assets)\//.exec(path)?.[1] ?? 'other';
+    (groups[group] ??= []).push(path);
+  }
+  return groups;
+}

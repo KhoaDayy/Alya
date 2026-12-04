@@ -1,80 +1,118 @@
-import { toolError } from '../llm/tool-dispatch.js';
-import { listExternalSkills, type ExternalSkills, type ExternalSkillScope } from '../skills/external-catalog.js';
-import type { ToolDispatchEvent, ToolResultFormatter } from '../tools/contracts.js';
+import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
+import { skillIndexDescription } from '../skills/catalog.js';
+import { currentSkillPlatform, isSkillVisible, linkedFiles, skillConditions } from '../skills/library.js';
+import type { LibrarySkill, SkillLibrary } from '../skills/library.js';
+import type { ToolResult } from '../tools/contracts.js';
 import { formatToolResult } from '../tools/result-budget.js';
-import { defineSkillViewTool } from '../tools/skill-view.js';
+import { defineSkillsListTool, defineSkillViewTool } from '../tools/skill-view.js';
+import { stateToolError } from '../tools/state-policy.js';
 
 export function asksForChannelRecap(text: string): boolean {
   return /(?:tóm tắt|tổng kết|điểm lại|recap|summarize).{0,45}(?:kênh|server|channel|chat gần đây|tin nhắn (?:gần đây|hôm nay|hôm qua))/iu.test(text);
 }
 
-export function createTurnSkills(input: {
-  config: ExternalSkills; scope: ExternalSkillScope; text: string; replyText?: string; toolAvailable: (name: string) => boolean;
-}) {
-  const { config, scope, text, replyText, toolAvailable } = input;
-  const candidates = listExternalSkills(config, scope, { text, replyText }, toolAvailable)
-    .sort((a, b) => a.category.localeCompare(b.category) || a.alias.localeCompare(b.alias));
-  if (!candidates.length) return;
+/** Skills visible on this host with the current turn's tools, following the Hermes conditional activation rules. */
+export function visibleSkills(
+  library: SkillLibrary,
+  toolAvailable: (name: string) => boolean = () => true,
+  platform = currentSkillPlatform(),
+): LibrarySkill[] {
+  let skills: readonly LibrarySkill[];
+  try {
+    skills = library.list();
+  } catch {
+    console.warn('Không đọc được danh mục skill.');
+    return [];
+  }
+  return skills.filter(skill => {
+    const entry = skill.read('SKILL.md');
+    return entry !== undefined && isSkillVisible(skillConditions(entry), toolAvailable, platform);
+  }).sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
+}
 
-  const byName = new Map(candidates.map(skill => [skill.alias, skill]));
+/**
+ * Progressive disclosure for one Discord turn: the prompt lists every visible skill, skills_list returns the
+ * metadata, and skill_view loads SKILL.md or a linked file. Loading a skill never changes which tools are offered.
+ */
+export function createTurnSkills(input: {
+  library: SkillLibrary; toolAvailable: (name: string) => boolean; platform?: string;
+}) {
+  const skills = visibleSkills(input.library, input.toolAvailable, input.platform);
+  if (!skills.length) return;
+  const byName = new Map(skills.map(skill => [skill.name, skill]));
   const categories = new Map<string, string[]>();
-  for (const { category, alias, description } of candidates) {
+  for (const { category, name, description } of skills) {
     const entries = categories.get(category) ?? [];
-    entries.push(`- ${alias}: ${description}`);
+    entries.push(`- ${name}: ${skillIndexDescription(description, 160)}`);
     categories.set(category, entries);
   }
-  const index = ['## Skills', '<available_skills>', ...[...categories].flatMap(([category, entries]) =>
-    [`${category}:`, ...entries]), '</available_skills>'].join('\n');
+  const index = ['<available_skills>', ...[...categories].flatMap(([category, entries]) => [`${category}:`, ...entries]),
+    '</available_skills>'].join('\n');
+  const loaded = new Set<string>();
+  let lastDigest: string | undefined;
 
-  let selected: typeof candidates[number] | undefined;
-  const delivered = new Set<string>();
-  const verified = new Set<string>();
-  const opened = () => delivered.has('SKILL.md');
+  function open(name: string, filePath?: string): ToolResult {
+    const skill = byName.get(name);
+    if (!skill) return stateToolError('invalid_args', 'Không có skill này trong danh mục.');
+    const path = filePath ?? 'SKILL.md';
+    if (path !== 'SKILL.md' && !skill.files.includes(path)) {
+      return stateToolError('invalid_args', 'file_path phải là một tệp trong linked_files của skill.');
+    }
+    let content: string | undefined;
+    try {
+      content = skill.read(path);
+    } catch {
+      content = undefined;
+    }
+    if (content === undefined) return stateToolError('unavailable', 'Không đọc được tệp này dưới dạng văn bản.');
+    loaded.add(name);
+    lastDigest = skill.digest;
+    if (filePath !== undefined) return { status: 'ok', data: { name, file_path: filePath, content } };
+    const files = linkedFiles(skill.files);
+    return {
+      status: 'ok',
+      data: {
+        name, category: skill.category, description: skill.description, content,
+        linked_files: Object.keys(files).length ? files : undefined,
+      },
+    };
+  }
 
-  const format: ToolResultFormatter = input => {
-    if (input.toolName !== 'skill_view' || input.result.status !== 'ok' || !selected) return formatToolResult(input);
-    const content = JSON.stringify(input.result);
-    const bytes = Buffer.byteLength(content);
-    const failure = !selected.isActive() ? toolError('unavailable') :
-      bytes > Math.min(input.resultLimitBytes, input.remainingTurnBytes) ? toolError('result_budget_exceeded') : undefined;
-    if (failure) return { ...formatToolResult({ ...input, result: failure }), failure };
-    const { data } = input.result;
-    const path = data && typeof data === 'object' && 'file_path' in data ? data.file_path : undefined;
-    delivered.add(typeof path === 'string' ? path : 'SKILL.md');
-    return { content, bytes, truncated: false };
-  };
+  const names = [...byName.keys()];
+  const tools = [
+    defineSkillsListTool([...categories.keys()], category => ({
+      status: 'ok',
+      data: {
+        skills: skills.filter(skill => !category || skill.category === category)
+          .map(({ name, description, category }) => ({ name, description, category })),
+      },
+    })),
+    defineSkillViewTool(names, open),
+  ];
 
   return {
     index,
-    tool: defineSkillViewTool([...byName.keys()], (name, filePath) => {
-      const skill = byName.get(name);
-      if (!skill || (selected && selected !== skill) || delivered.has(filePath ?? 'SKILL.md') ||
-          (filePath !== undefined && (!opened() || !skill.references.includes(filePath)))) return toolError('denied');
-      if (!skill.isActive()) return toolError('unavailable');
-      selected = skill;
-      try {
-        const content = skill.read(filePath);
-        if (content === undefined || !skill.isActive()) return toolError('unavailable');
-        return {
-          status: 'ok',
-          data: {
-            name, file_path: filePath, content,
-            instructions: filePath === undefined ? skill.instructions : undefined,
-            references: filePath === undefined && skill.references.length ? skill.references : undefined,
-          },
-        };
-      } catch {
-        return toolError('blocked');
-      }
-    }),
-    get selectedDigest() { return selected?.rawManifestSha256; },
-    isActive: () => selected?.isActive() ?? true,
-    isToolAllowed: (name: string) => !selected || name === 'skill_view' ||
-      (opened() && selected.allowedTools.has(name) && toolAvailable(name)),
-    format,
-    onDispatch(event: ToolDispatchEvent) {
-      if (event.toolName && event.status !== 'error') verified.add(event.toolName);
+    tools,
+    names,
+    has: (name: string) => byName.has(name),
+    loaded: (): ReadonlySet<string> => loaded,
+    /** Digest of the skill opened by the latest successful skill_view call. */
+    get lastDigest() { return lastDigest; },
+    /** Messages that record skill_view calls the user asked for before the model starts, as /skill does. */
+    preload(requested: readonly string[]): ChatCompletionMessageParam[] {
+      return requested.filter(name => byName.has(name)).flatMap((name, position) => {
+        const id = `skill-preload-${position + 1}`;
+        const result = open(name);
+        const { content } = formatToolResult({
+          toolName: 'skill_view', result, resultLimitBytes: 24 * 1024, remainingTurnBytes: 24 * 1024,
+        });
+        return [
+          { role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name: 'skill_view', arguments: JSON.stringify({ name }) } }] },
+          { role: 'tool', tool_call_id: id, content },
+        ] satisfies ChatCompletionMessageParam[];
+      });
     },
-    canAnswer: () => !selected || (opened() && [...selected.requiredTools].every(name => verified.has(name))),
   };
 }
+
+export type TurnSkills = NonNullable<ReturnType<typeof createTurnSkills>>;

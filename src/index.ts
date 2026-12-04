@@ -25,8 +25,7 @@ import { createMemoryService } from './memory/memory.js';
 import { createRouterClient } from './providers/9router/client.js';
 import { createRouterTools } from './providers/9router/tools.js';
 import { createJev } from './providers/jev.js';
-import { externalSkillProfiles } from './skills/external-profiles.js';
-import { openExternalSkills } from './skills/external-store.js';
+import { openStoredSkills } from './skills/external-store.js';
 import { createCaptionCache } from './vision/caption-cache.js';
 import { Client, Events, GatewayIntentBits, Partials } from 'discord.js';
 import { readFileSync } from 'node:fs';
@@ -48,7 +47,7 @@ async function main(): Promise<void> {
   let stopMemory: (() => Promise<void>) | undefined;
   let stopHeartbeat: (() => Promise<void>) | undefined;
   let stopActionInteractions: (() => Promise<void>) | undefined;
-  let externalSkills: Awaited<ReturnType<typeof openExternalSkills>>;
+  let skills: Awaited<ReturnType<typeof openStoredSkills>>;
 
   function stop(): Promise<void> {
     shutdown ??= (async () => {
@@ -60,7 +59,7 @@ async function main(): Promise<void> {
         await client.destroy();
       } finally {
         try {
-          externalSkills?.close();
+          skills?.close();
         } finally {
           db.close();
         }
@@ -128,7 +127,7 @@ async function main(): Promise<void> {
       } else {
         console.info('Heartbeat chờ cấu hình BOT_ADMIN_IDS.');
       }
-      externalSkills = await openExternalSkills(externalSkillProfiles);
+      skills = await openStoredSkills();
       stopChat = registerChat(client, {
         chatGuidance,
         allowedGuildIds: config.allowedGuildIds, channels, ledger, router, soul, captionCache: createCaptionCache(db), memory,
@@ -136,7 +135,7 @@ async function main(): Promise<void> {
         guard,
         heartbeat,
         routerTools,
-        externalSkills,
+        skills,
         trace,
         onBlocked: incidents.recordBlock,
         onError: incidents.recordError,

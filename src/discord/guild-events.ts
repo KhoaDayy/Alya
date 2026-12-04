@@ -6,6 +6,7 @@ import { errorSummary } from '../logging.js';
 import { memberInfoAction } from '../tools/discord/member-info.js';
 import { pinActionNames, pinPilotCommand } from './action-interactions.js';
 import { memberInfoCommand } from './member-info-interaction.js';
+import { skillCommand } from './skill-command.js';
 
 export function registerGuildEvents(
   client: Client, allowedGuildIds: ReadonlySet<string>, actionRules: readonly DiscordActionRule[] = [],
@@ -26,6 +27,7 @@ export function registerGuildEvents(
       for (const command of commandDefinitions) {
         await guild.commands.create(command);
       }
+      await guild.commands.create(skillCommand);
       if (actionRules.some(rule => rule.guildId === guild.id && rule.action === memberInfoAction)) {
         await guild.commands.create(memberInfoCommand);
       }
