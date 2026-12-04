@@ -282,6 +282,17 @@ test('chat keeps a closed code block when the router rejects a continuation', as
   assert.equal(reply.content, `${block}\n\n(còn tiếp, hỏi thêm nếu cần)`);
 });
 
+test('chat closes an interrupted code block when the router rejects a continuation', async t => {
+  t.mock.method(console, 'warn', () => {});
+  const code = 'Đây là script:\n````py\nif True:\n    print(1)\n';
+  const { requests, makeMessage, expectReply } = await setup(t, 200, index => index === 1
+    ? { content: `${code}p`, finishReason: 'length' }
+    : { statusCode: 503 });
+  const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Viết script.', { mentioned: true }));
+  assert.equal(requests.length, 2);
+  assert.equal(reply.content, code + '````\n\n(còn tiếp, hỏi thêm nếu cần)');
+});
+
 test('chat sends complete sentences and a notice when the continuation cannot reserve budget', async t => {
   const { db, ledger, requests, makeMessage, expectReply } = await setup(t, 200, (_index, request) => {
     if (!request.response_format) return { content: 'Bản tin đã cập nhật.\n\n1. Đường đã thông\n2. Tin hiện tại: cậu', finishReason: 'length' };
@@ -686,6 +697,19 @@ test('chat keeps a closed code block when delivery reaches ten messages', async 
   assert.equal(sent.length, 10);
   assert.ok(sent.every(chunk => chunk.length <= 2_000));
   assert.equal(sent[9], `${block}\n\n(còn tiếp, hỏi thêm nếu cần)`);
+});
+
+test('chat closes an interrupted code block when delivery reaches ten messages', async t => {
+  const firstNine = `Mục ${'a'.repeat(1900)}.\n\n`.repeat(9);
+  const code = 'Đây là script:\n````py\n' + 'x'.repeat(1920) + '\n';
+  const content = `${firstNine}${code}${'y'.repeat(45)}\n${'z '.repeat(1000)}`;
+  const { expectReply, makeMessage, followups, stop } = await setup(t, 200, () => ({ content }));
+  const first = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Viết script.', { mentioned: true }));
+  await stop();
+  const sent = [first, ...followups].map(message => message.content);
+  assert.equal(sent.length, 10);
+  assert.ok(sent.every(chunk => chunk.length <= 2_000));
+  assert.equal(sent[9], code + '````\n\n(còn tiếp, hỏi thêm nếu cần)');
 });
 
 test('reply splitting keeps a short leading line with the start of a long next line', () => {

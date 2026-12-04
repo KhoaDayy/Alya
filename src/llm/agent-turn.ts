@@ -28,10 +28,12 @@ const defaults = {
 const continueReply = 'Viết tiếp đúng chỗ câu trả lời trước bị dừng. Chỉ trả về phần tiếp theo, giữ khoảng trắng hoặc xuống dòng cần thiết ở điểm nối, không nhắc lại phần đã viết.';
 const sentenceEnd = /[.!?…]+["”’»*_)\]]*(?:[ \t]*\[S\d+\])*(?=\s|$)/gi;
 
-export function completeReplyPrefix(content: string, maxLength = content.length): string {
+export function completeReplyPrefix(content: string, maxLength = Infinity): string {
   let end = 0;
   let offset = 0;
   let fence = 0;
+  let codeEnd = 0;
+  let closingTicks = 0;
   for (const line of content.split('\n')) {
     if (offset >= maxLength) break;
     const lineEnd = offset + line.length;
@@ -40,7 +42,12 @@ export function completeReplyPrefix(content: string, maxLength = content.length)
     else if (fence && ticks && ticks >= fence && /^\s*`+\s*$/.test(line)) {
       fence = 0;
       if (lineEnd <= maxLength) end = lineEnd;
-    } else if (!fence) {
+    } else if (fence) {
+      if (lineEnd < content.length && lineEnd + 1 + fence <= maxLength && line.trim()) {
+        codeEnd = lineEnd + 1;
+        closingTicks = fence;
+      }
+    } else {
       const listMarkerLength = /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])(?:\s+|$)/.exec(line)?.[0].length ?? 0;
       if (listMarkerLength && lineEnd < content.length && lineEnd <= maxLength && line.slice(listMarkerLength).trim()) {
         end = lineEnd;
@@ -54,6 +61,7 @@ export function completeReplyPrefix(content: string, maxLength = content.length)
     }
     offset += line.length + 1;
   }
+  if (codeEnd > end) return content.slice(0, codeEnd).trimStart() + '`'.repeat(closingTicks);
   return content.slice(0, end).trim();
 }
 
