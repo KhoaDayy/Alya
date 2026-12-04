@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
+import fs from 'node:fs';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -12,7 +14,7 @@ import { createTurnSkills } from '../dist/discord/turn-skills.js';
 import { optionalSkillsRoot, syncBundledSkills } from '../dist/skills/bundled.js';
 import { runSkillsCli } from '../dist/skills/cli.js';
 import { openFileSkills } from '../dist/skills/fs-library.js';
-import { directoryDigest, installSkillFiles, readHubLock, readSkillDirectory, uninstallSkill } from '../dist/skills/hub.js';
+import { directoryDigest, hubLockPath, installSkillFiles, readHubLock, readSkillDirectory, uninstallSkill } from '../dist/skills/hub.js';
 import { migrateSkillStore, migrationDone } from '../dist/skills/migrate.js';
 import { buildPackageManifest } from '../dist/skills/package-manifest.js';
 import { prepareSkills } from '../dist/skills/startup.js';
@@ -340,6 +342,73 @@ test('uninstalling a hub skill that is also bundled stays uninstalled after the 
   const again = syncBundledSkills(session.dir, root);
   assert.deepEqual(again.copied, []);
   assert.equal(existsSync(join(session.dir, 'translation', 'translate')), false);
+});
+
+test('a failed final hub lock write leaves published bytes hidden until the install is retried', t => {
+  const dir = temp(t);
+  writeSkill(dir, 'general/translate', 'translate', 'Old local body');
+  const library = openFileSkills({ dir, external: [] });
+  const [stale] = library.list();
+  assert.equal(stale.source, 'local');
+  rmSync(join(dir, 'general', 'translate'), { recursive: true });
+  const input = { dir, source: 'clawhub', identifier: id, pin: '1.0.0', files: bundle().files };
+  const rename = fs.renameSync;
+  let lockWrites = 0;
+  const mock = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === hubLockPath(dir) && ++lockWrites === 2) throw new Error('Injected final lock write failure');
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => installSkillFiles({ ...input, now() {
+      assert.deepEqual(library.list(), []);
+      assert.equal(stale.read('SKILL.md'), undefined);
+      return new Date();
+    } }), /Injected final lock write failure/);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.ok(existsSync(join(dir, 'general', 'translate', 'SKILL.md')));
+  assert.ok(readHubLock(dir).publishing['general/translate']);
+  assert.deepEqual(library.list(), []);
+  assert.equal(stale.read('SKILL.md'), undefined);
+  assert.equal(installSkillFiles(input).changed, false);
+  assert.deepEqual(readHubLock(dir).publishing, {});
+  assert.equal(library.list()[0].source, 'hub');
+  assert.match(library.list()[0].read('SKILL.md'), /Preserve formatting/);
+});
+
+test('discovery discards an older lock snapshot when another process exits after publishing', t => {
+  const dir = temp(t);
+  const input = { dir, source: 'clawhub', identifier: id, pin: '1.0.0', files: bundle().files };
+  const hubUrl = new URL('../dist/skills/hub.js', import.meta.url).href;
+  const script = `
+    import { installSkillFiles } from ${JSON.stringify(hubUrl)};
+    installSkillFiles({ ...${JSON.stringify({ ...input, files: undefined })},
+      files: [{ path: 'SKILL.md', bytes: Buffer.from(${JSON.stringify(entrypoint)}) }], now: () => process.exit(71) });`;
+  const library = openFileSkills({ dir, external: [] });
+  const readdir = fs.readdirSync;
+  let interrupted;
+  const mock = t.mock.method(fs, 'readdirSync', (path, options) => {
+    if (!interrupted && path === dir) {
+      interrupted = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: 5_000 });
+    }
+    return readdir(path, options);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.deepEqual(library.list(), []);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.ok(interrupted);
+  assert.equal(interrupted.status, 71, interrupted.stderr);
+  assert.ok(existsSync(join(dir, 'general', 'translate', 'SKILL.md')));
+  assert.deepEqual(openFileSkills({ dir, external: [] }).list(), []);
+  installSkillFiles(input);
+  assert.equal(library.list()[0].source, 'hub');
 });
 
 test('hub install and SQLite migration verify files deeper than the runtime discovery limit', async t => {

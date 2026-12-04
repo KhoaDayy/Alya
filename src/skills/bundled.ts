@@ -39,8 +39,11 @@ function syncLocked(dir: string, root: string): BundledSync {
   if (existsSync(noBundledMarker(dir))) return { ...result, skipped: true };
   mkdirSync(dir, { recursive: true });
   const manifest = readManifest(dir);
-  const hubInstalled = readHubLock(dir).installed;
-  const hubPaths = new Set(Object.values(hubInstalled).map(entry => resolve(dir, entry.install_path)));
+  const { installed: hubInstalled, publishing } = readHubLock(dir);
+  const hubPaths = new Set([
+    ...Object.values(hubInstalled).map(entry => resolve(dir, entry.install_path)),
+    ...Object.keys(publishing).map(path => resolve(dir, path)),
+  ]);
   const present = new Map(findSkillDirectories(dir).flatMap(({ directory, category }) => {
     const skill = loadSkillDirectory(directory, category);
     return skill ? [[skill.name, directory] as const] : [];

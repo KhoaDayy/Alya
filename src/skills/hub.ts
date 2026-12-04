@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import Database from 'better-sqlite3';
-import { z } from 'zod';
 import { validateExternalSkillFrontmatter } from './catalog.js';
 import { describeSkill } from './library.js';
 import { findSkillByName } from './fs-library.js';
+import { hubCategory, hubLockPath, hubName, parseHubLock, readHubLockText, writeHubLock } from './hub-lock.js';
+import type { HubLock, HubLockEntry } from './hub-lock.js';
 import { decodePackageText, normalizePackagePath, PACKAGE_LIMITS, packageContentDigest, sha256, verifyPackageManifest } from './package-manifest.js';
 import type { PackageFile, PackageManifest, SkillPackage } from './package-manifest.js';
 import { scanSkillPackage, scannerVersion, skillCapabilities } from './static-scan.js';
@@ -17,56 +18,16 @@ export class SkillHubError extends Error {
   }
 }
 
-const name = z.string().max(64).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
-const category = z.string().max(64).regex(/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/);
-const digest = z.string().regex(/^[a-f0-9]{64}$/);
-const lockEntrySchema = z.object({
-  source: z.string().min(1),
-  identifier: z.string().min(1),
-  pin: z.string().nullable(),
-  category,
-  install_path: z.string().min(1),
-  content_hash: digest,
-  scan_verdict: z.literal('clean'),
-  scanner: z.string(),
-  license: z.string().nullable(),
-  author: z.string().nullable(),
-  installed_at: z.string(),
-  updated_at: z.string(),
-  migrated_from: z.string().optional(),
-  files: z.array(z.object({ path: z.string(), byteLength: z.number().int().min(0), sha256: digest })),
-  /** The verified upstream manifest, absent for official skills copied from this repository. */
-  manifest: z.unknown().optional(),
-});
-const lockSchema = z.object({ version: z.literal(1), installed: z.record(name, lockEntrySchema),
-  migrated: z.array(z.string()).default([]) });
-
-export type HubLockEntry = z.infer<typeof lockEntrySchema>;
-export type HubLock = z.infer<typeof lockSchema>;
-
-export const hubLockPath = (dir: string) => join(dir, '.hub', 'lock.json');
+export { hubLockPath, writeHubLock } from './hub-lock.js';
+export type { HubLock, HubLockEntry } from './hub-lock.js';
 
 /** Read <skills dir>/.hub/lock.json. A missing lock is empty; a corrupt lock is an error. */
 export function readHubLock(dir: string): HubLock {
-  const path = hubLockPath(dir);
-  if (!existsSync(path)) return { version: 1, installed: {}, migrated: [] };
   try {
-    return lockSchema.parse(JSON.parse(readFileSync(path, 'utf8')));
+    return parseHubLock(readHubLockText(dir));
   } catch {
-    throw new SkillHubError(`The skill hub lock is invalid: ${path}`);
+    throw new SkillHubError(`The skill hub lock is invalid: ${hubLockPath(dir)}`);
   }
-}
-
-function writeAtomic(path: string, text: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const temporary = `${path}.${randomUUID()}.tmp`;
-  writeFileSync(temporary, text);
-  renameSync(temporary, path);
-}
-
-export function writeHubLock(dir: string, lock: HubLock): void {
-  const sorted = Object.fromEntries(Object.entries(lock.installed).sort(([a], [b]) => a.localeCompare(b)));
-  writeAtomic(hubLockPath(dir), `${JSON.stringify({ ...lock, installed: sorted, migrated: [...new Set(lock.migrated)].sort() }, null, 2)}\n`);
 }
 
 /** Read the package inventory independently of the runtime linked-file discovery limits. */
@@ -104,7 +65,9 @@ function inside(root: string, path: string) {
 }
 
 /** Write files into a staging directory, verify them on disk, then swap the staged copy into place. */
-export function writeSkillDirectory(dir: string, target: string, files: readonly PackageFile[], expectedDigest: string): void {
+export function writeSkillDirectory(
+  dir: string, target: string, files: readonly PackageFile[], expectedDigest: string, beforePublish?: () => void,
+): void {
   if (!inside(dir, target)) throw new SkillHubError('The skill path leaves the skills directory.');
   const staging = join(dir, '.hub', 'staging', randomUUID());
   try {
@@ -116,9 +79,15 @@ export function writeSkillDirectory(dir: string, target: string, files: readonly
     }
     if (directoryDigest(staging) !== expectedDigest) throw new SkillHubError('Written skill files do not match the verified digest.');
     mkdirSync(dirname(target), { recursive: true });
+    beforePublish?.();
     const previous = existsSync(target) ? join(dir, '.hub', 'staging', `${randomUUID()}.old`) : undefined;
     if (previous) renameSync(target, previous);
-    renameSync(staging, target);
+    try {
+      renameSync(staging, target);
+    } catch (error) {
+      if (previous) renameSync(previous, target);
+      throw error;
+    }
     if (previous) rmSync(previous, { recursive: true, force: true });
   } finally {
     rmSync(staging, { recursive: true, force: true });
@@ -193,7 +162,7 @@ export function installSkillFiles({ dir, ...input }: InstallInput) {
 function installLocked(input: InstallInput): { name: string; entry: HubLockEntry; changed: boolean } {
   const { dir, files } = input;
   const upstreamName = packageName(files, input.directoryName);
-  const installedName = name.safeParse(input.installedName ?? upstreamName);
+  const installedName = hubName.safeParse(input.installedName ?? upstreamName);
   if (!installedName.success) throw new SkillHubError('Invalid installed skill name.');
   const skillName = installedName.data;
   const contentHash = packageContentDigest(files);
@@ -201,7 +170,7 @@ function installLocked(input: InstallInput): { name: string; entry: HubLockEntry
     throw new SkillHubError(`The fetched skill digest ${contentHash} does not match --expect-sha256.`);
   }
   scanSkillFiles(files, input.registryVerdict);
-  const skillCategory = category.safeParse(input.category ?? 'general');
+  const skillCategory = hubCategory.safeParse(input.category ?? 'general');
   if (!skillCategory.success) throw new SkillHubError('Invalid category name.');
   const lock = readHubLock(dir);
   const current = lock.installed[skillName];
@@ -212,21 +181,29 @@ function installLocked(input: InstallInput): { name: string; entry: HubLockEntry
   if (current && current.identifier !== input.identifier) {
     throw new SkillHubError(`Skill ${skillName} is already installed from ${current.identifier}.`);
   }
-  const existing = findSkillByName(dir, skillName);
   const installPath = current?.install_path ?? `${skillCategory.data}/${skillName}`;
-  if (!current && existing) {
+  const target = join(dir, ...installPath.split('/'));
+  const pending = lock.publishing[installPath];
+  if (pending && pending.identifier !== input.identifier) {
+    throw new SkillHubError(`Skill ${skillName} is already installed from ${pending.identifier}.`);
+  }
+  const existing = findSkillByName(dir, skillName);
+  if (!current && existing && (!pending || resolve(existing) !== resolve(target))) {
     throw new SkillHubError(`A local skill named ${skillName} already exists. Remove or rename it before installing.`);
   }
-  const target = join(dir, ...installPath.split('/'));
   const onDisk = existsSync(target) ? directoryDigest(target) : undefined;
-  if (!current && onDisk !== undefined && onDisk !== contentHash) {
+  if (!current && onDisk !== undefined && onDisk !== contentHash && onDisk !== pending?.content_hash) {
     throw new SkillHubError(`Skill ${skillName} is already installed from another directory entry.`);
   }
   const changed = onDisk !== contentHash;
-  if (changed && current && onDisk !== undefined && onDisk !== current.content_hash && !input.force) {
+  if (changed && current && onDisk !== undefined && onDisk !== current.content_hash && onDisk !== pending?.content_hash && !input.force) {
     throw new SkillModifiedError(`Skill ${skillName} was edited after install. Keep the edit, or pass --force to replace it.`);
   }
-  if (changed) writeSkillDirectory(dir, target, files, contentHash);
+  if (changed) {
+    writeSkillDirectory(dir, target, files, contentHash, () => writeHubLock(dir, {
+      ...lock, publishing: { ...lock.publishing, [installPath]: { identifier: input.identifier, content_hash: contentHash } },
+    }));
+  }
   const now = (input.now ?? (() => new Date()))().toISOString();
   const entry: HubLockEntry = {
     source: input.source,
@@ -247,7 +224,8 @@ function installLocked(input: InstallInput): { name: string; entry: HubLockEntry
     ...(input.manifest ? { manifest: input.manifest } : {}),
   };
   const migrated = input.migratedFrom ? [...lock.migrated, input.identifier] : lock.migrated;
-  writeHubLock(dir, { ...lock, installed: { ...lock.installed, [skillName]: entry }, migrated });
+  const { [installPath]: _published, ...publishing } = lock.publishing;
+  writeHubLock(dir, { ...lock, installed: { ...lock.installed, [skillName]: entry }, migrated, publishing });
   return { name: skillName, entry, changed };
 }
 
@@ -280,7 +258,8 @@ function uninstallLocked(dir: string, skillName: string): HubLockEntry {
   rmSync(target, { recursive: true, force: true });
   const { [skillName]: _removed, ...installed } = lock.installed;
   const migrated = entry.migrated_from ? [...lock.migrated, entry.identifier] : lock.migrated;
-  writeHubLock(dir, { ...lock, installed, migrated });
+  const { [entry.install_path]: _publishing, ...publishing } = lock.publishing;
+  writeHubLock(dir, { ...lock, installed, migrated, publishing });
   return entry;
 }
 

@@ -3,6 +3,8 @@ import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node
 import { delimiter, join, relative, resolve, sep } from 'node:path';
 import { describeSkill } from './library.js';
 import type { LibrarySkill, SkillLibrary } from './library.js';
+import { parseHubLock, readHubLockText } from './hub-lock.js';
+import type { HubLock } from './hub-lock.js';
 
 export const skillFileLimits = Object.freeze({ fileBytes: 1024 * 1024, files: 256, depth: 4 });
 
@@ -129,16 +131,8 @@ export function openFileSkills(options: { dir?: string; external?: readonly stri
     list() {
       const byName = new Map<string, LibrarySkill>();
       for (const root of dirs) {
-        const hubNames = installedNames(root);
-        const bundledNames = bundledNamesIn(join(root, '.bundled_manifest'));
-        for (const { directory, category } of findSkillDirectories(root)) {
-          const name = directory.split(sep).at(-1)!;
-          const installedName = hubNames.get(relative(root, directory).split(sep).join('/'));
-          const source = installedName ? 'hub' : bundledNames.has(name) ? 'bundled' : 'local';
-          const skill = loadSkillDirectory(directory, category, source);
-          if (!skill) continue;
-          const visibleName = installedName ?? skill.name;
-          if (!byName.has(visibleName)) byName.set(visibleName, { ...skill, name: visibleName });
+        for (const skill of discoverSkills(root)) {
+          if (!byName.has(skill.name)) byName.set(skill.name, skill);
         }
       }
       return [...byName.values()];
@@ -146,21 +140,48 @@ export function openFileSkills(options: { dir?: string; external?: readonly stri
   };
 }
 
-/** Map installed paths to hub names. Read leniently: a missing or unreadable lock lists nothing. */
-function installedNames(root: string): Map<string, string> {
+const pathKey = (path: string) => process.platform === 'win32' ? path.toLowerCase() : path;
+const relativeSkillPath = (root: string, dir: string) => pathKey(relative(root, dir).split(sep).join('/'));
+
+function installedNames(lock: HubLock): Map<string, string> {
+  return new Map(Object.entries(lock.installed).map(([name, entry]) => [pathKey(entry.install_path), name]));
+}
+
+function sameLock(root: string, snapshot: string | undefined): boolean {
   try {
-    const value: unknown = JSON.parse(readFileSync(join(root, '.hub', 'lock.json'), 'utf8'));
-    const installed = value && typeof value === 'object' && 'installed' in value ? (value as { installed: unknown }).installed : undefined;
-    const names = new Map<string, string>();
-    if (installed && typeof installed === 'object') {
-      for (const [name, entry] of Object.entries(installed)) {
-        if (entry && typeof entry.install_path === 'string') names.set(entry.install_path, name);
-      }
-    }
-    return names;
+    return readHubLockText(root) === snapshot;
   } catch {
-    return new Map();
+    return false;
   }
+}
+
+/** Every writer changes the lock revision before publishing hub files, and again after committing their provenance. */
+function discoverSkills(root: string): LibrarySkill[] {
+  let snapshot: string | undefined;
+  let lock: HubLock;
+  try {
+    snapshot = readHubLockText(root);
+    lock = parseHubLock(snapshot);
+  } catch {
+    return [];
+  }
+  const hubNames = installedNames(lock);
+  const pending = new Set(Object.keys(lock.publishing).map(pathKey));
+  const bundled = bundledNamesIn(join(root, '.bundled_manifest'));
+  const skills: LibrarySkill[] = [];
+  for (const { directory, category } of findSkillDirectories(root)) {
+    const path = relativeSkillPath(root, directory);
+    if (pending.has(path)) continue;
+    const installedName = hubNames.get(path);
+    const source = installedName ? 'hub' : bundled.has(directory.split(sep).at(-1)!) ? 'bundled' : 'local';
+    const skill = loadSkillDirectory(directory, category, source);
+    if (!skill) continue;
+    skills.push({ ...skill, name: installedName ?? skill.name, read(path) {
+      const content = skill.read(path);
+      return sameLock(root, snapshot) ? content : undefined;
+    } });
+  }
+  return sameLock(root, snapshot) ? skills : [];
 }
 
 function bundledNamesIn(path: string): Set<string> {
@@ -173,9 +194,13 @@ function bundledNamesIn(path: string): Set<string> {
 
 /** The directory of a skill with this installed name or, for unmanaged skills, its frontmatter name. */
 export function findSkillByName(root: string, name: string): string | undefined {
-  const hubNames = installedNames(root);
+  const lock = parseHubLock(readHubLockText(root));
+  const hubNames = installedNames(lock);
+  const pending = new Set(Object.keys(lock.publishing).map(pathKey));
   return findSkillDirectories(root).find(({ directory, category }) => {
-    const installedName = hubNames.get(relative(root, directory).split(sep).join('/'));
+    const path = relativeSkillPath(root, directory);
+    if (pending.has(path)) return false;
+    const installedName = hubNames.get(path);
     return (installedName ?? loadSkillDirectory(directory, category)?.name) === name;
   })?.directory;
 }
