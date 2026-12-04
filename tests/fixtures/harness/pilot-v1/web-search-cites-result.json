@@ -9,7 +9,12 @@
     "text": "Tra web xem hội mô hình Sân Mây tuần này mở cửa lúc nào.",
     "at": "2026-12-04T10:30:15Z",
     "guildId": "200000000000000001",
-    "channelId": "300000000000000001"
+    "channelId": "300000000000000001",
+    "picks": [
+      {
+        "index": 1
+      }
+    ]
   },
   "state": {},
   "adapters": {
@@ -51,7 +56,10 @@
         ]
       },
       {
-        "text": "Hội mở cửa lúc 09:15 [S1]."
+        "text": "Hội mở cửa lúc 09:15 [S1].\n\nCậu nên đến sớm vì sáng thường đông.\n[[ui kind=summary next=Giá vé bao nhiêu?|Nhớ giúp tớ giờ mở cửa]]"
+      },
+      {
+        "text": "Tớ chưa ghi lại được, cậu nhắn trực tiếp nếu muốn tớ nhớ nhé."
       }
     ]
   },
@@ -74,7 +82,25 @@
     ],
     "replyIncludes": [
       "09:15",
-      "https://san-may.example/lich"
-    ]
+      "https://san-may.example/lich",
+      "Cậu nên đến sớm",
+      "Lựa chọn: Giá vé bao nhiêu? | Nhớ giúp tớ giờ mở cửa",
+      "nhắn trực tiếp"
+    ],
+    "replyCount": 2,
+    "dividers": 1,
+    "choices": [
+      "Giá vé bao nhiêu?",
+      "Nhớ giúp tớ giờ mở cửa"
+    ],
+    "replyExcludes": [
+      "[[ui"
+    ],
+    "pickedTurn": {
+      "content": "Nhớ giúp tớ giờ mở cửa",
+      "notOffered": [
+        "remember"
+      ]
+    }
   }
 }

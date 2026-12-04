@@ -14,7 +14,7 @@ export type ReplayWorkerData = ReplayInput & { chatGuidance?: ChatGuidance };
 export type ReplayResult = {
   fixtureId: string;
   /** `cardId` and `choices` are set when the reply was a card with buttons. */
-  replies: { targetId: string | null; content: string; cardId?: string; choices?: string[] }[];
+  replies: { targetId: string | null; content: string; cardId?: string; choices?: string[]; dividers?: number }[];
   refusedPicks: number;
   toolTrace: (StoredRun & { call: Call | undefined })[];
   modelRequests: { messages: ChatCompletionMessageParam[]; offered: string[]; tools: ChatCompletionTool[] }[];
@@ -66,6 +66,8 @@ export function checkReplay(fixture: HarnessFixture, result: ReplayResult): stri
   };
   check(result.fixtureId, fixture.id, 'fixture ID');
   if (expect.choices) check(result.replies[0]?.choices, expect.choices, 'card choices');
+  if (expect.dividers !== undefined) check(result.replies[0]?.dividers, expect.dividers, 'card dividers');
+  if (expect.plainReply && result.replies.some(reply => reply.cardId)) issues.push('Discord reply: unexpected card');
   if (expect.refusedPicks !== undefined) check(result.refusedPicks, expect.refusedPicks, 'refused picks');
   if (expect.pickedTurn) {
     const cardId = result.replies[0]?.cardId;

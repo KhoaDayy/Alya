@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import {
-  ChannelType, Collection, DiscordAPIError, Events, MessageType, PermissionFlagsBits, PermissionsBitField, RESTJSONErrorCodes,
+  ChannelType, Collection, ComponentType, DiscordAPIError, Events, MessageType, PermissionFlagsBits, PermissionsBitField, RESTJSONErrorCodes,
 } from 'discord.js';
 import type { APIMessageTopLevelComponent, Client, Message, MessageCreateOptions, MessageReplyOptions } from 'discord.js';
 import { componentReplyText } from '../discord/reply-presentation.js';
@@ -101,7 +101,8 @@ export function createReplayDiscord({ input, state }: ReplayInput) {
       });
     const id = String(BigInt(row.id) + 1n);
     const createdTimestamp = Date.parse(row.at) + 1;
-    replies.push({ targetId: row.id, content: componentReplyText(raw), cardId: id, choices: buttons.map(button => button.label) });
+    replies.push({ targetId: row.id, content: componentReplyText(raw), cardId: id, choices: buttons.map(button => button.label),
+      dividers: raw.filter(component => component.type === ComponentType.Separator).length });
     const sent = Object.assign(messageFor({ id, userId: alyaId, name: 'Alya', text: '', at: new Date(createdTimestamp).toISOString(),
       replyTo: row.id, storedIn: 'discord' }, false), {
       components: raw.map(component => ({ ...component, toJSON: () => component })),

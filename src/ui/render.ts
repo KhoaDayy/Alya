@@ -6,6 +6,8 @@ import {
   ButtonStyle,
   ComponentType,
   MessageFlags,
+  SeparatorBuilder,
+  SeparatorSpacingSize,
   TextDisplayBuilder,
   escapeMarkdown,
 } from 'discord.js';
@@ -27,15 +29,26 @@ export function parseUiCustomId(customId: string): { stateId: string; index: num
 
 /** Plain-text form of the same UI, for when the card cannot be shown. */
 export function renderUiText(ui: UiMessage): string {
-  return ui.blocks.map(block => block.kind === 'text' ? block.text : numberedOptions(block.options)).join('\n\n');
+  return ui.blocks.flatMap(block => block.kind === 'text' ? [block.text]
+    : block.kind === 'choices' ? [numberedOptions(block.options)] : []).join('\n\n');
 }
 
-/** Components V2 reply for a validated UI. `stateId` names the server-side state that gives the buttons meaning. */
-export function renderUiReply(ui: UiMessage, stateId: string): MessageReplyOptions {
-  const components = ui.blocks.map(block => block.kind === 'text'
-    ? new TextDisplayBuilder().setContent(block.text)
-    : new ActionRowBuilder<ButtonBuilder>().addComponents(block.options.map((option, index) =>
-      new ButtonBuilder().setCustomId(uiCustomId(stateId, index)).setLabel(option).setStyle(ButtonStyle.Secondary))));
+/**
+ * Components V2 reply for a validated UI. `stateId` names the server-side state that gives the buttons meaning; a UI
+ * with choices needs one.
+ */
+export function renderUiReply(ui: UiMessage, stateId?: string): MessageReplyOptions {
+  const components = ui.blocks.map(block => {
+    switch (block.kind) {
+      case 'text': return new TextDisplayBuilder().setContent(block.text);
+      case 'divider': return new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small);
+      case 'choices': {
+        if (!stateId) throw new Error('Choices need interaction state');
+        return new ActionRowBuilder<ButtonBuilder>().addComponents(block.options.map((option, index) =>
+          new ButtonBuilder().setCustomId(uiCustomId(stateId, index)).setLabel(option).setStyle(ButtonStyle.Secondary)));
+      }
+    }
+  });
   return { flags: MessageFlags.IsComponentsV2, components };
 }
 

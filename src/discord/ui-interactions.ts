@@ -30,15 +30,14 @@ export async function sendUiCard(
   deliver: (body: MessageReplyOptions) => Promise<Message>,
 ): Promise<Message> {
   const choices = choicesOf(ui);
-  if (!choices) return deliver(buildDiscordReply(fallback));
-  const id = store.create(binding, choices.options.map(text => ({ kind: 'reply' as const, text })), trust);
+  const id = choices && store.create(binding, choices.options.map(text => ({ kind: 'reply' as const, text })), trust);
   try {
     const card = await deliver(renderUiReply(ui, id));
-    if (card?.id) store.bind(id, card.id);
-    else store.discard(id);
+    if (id && card?.id) store.bind(id, card.id);
+    else if (id) store.discard(id);
     return card;
   } catch (error) {
-    store.discard(id);
+    if (id) store.discard(id);
     // 400 means Discord refused the payload itself; other failures, such as a deleted source message, stay errors.
     if (!(error instanceof DiscordAPIError) || error.status !== 400) throw error;
     console.warn('Discord từ chối thẻ lựa chọn, gửi dạng văn bản:', errorSummary(error));

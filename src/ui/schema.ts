@@ -11,6 +11,11 @@ export const uiLimits = {
   /** clarify asks with 2 to 4 options; one row holds up to 5 buttons. */
   minChoices: 2,
   maxChoices: 4,
+  /** Suggested follow-ups: 1 to 3 short questions in the user's voice. */
+  maxFollowUps: 3,
+  followUpLabel: 40,
+  /** Discord allows 40 components per message; keep headroom. */
+  components: 30,
 } as const;
 
 const visibleText = z.string().trim().min(1);
@@ -20,22 +25,34 @@ const textBlock = z.strictObject({ kind: z.literal('text'), text: visibleText })
 const choicesBlock = z.strictObject({
   kind: z.literal('choices'),
   options: z.array(visibleText.max(uiLimits.choiceLabel).refine(label => !/[\r\n]/.test(label), 'single line'))
-    .min(uiLimits.minChoices).max(uiLimits.maxChoices)
+    .min(1).max(uiLimits.maxChoices)
     .refine(options => new Set(options.map(option => option.toLocaleLowerCase())).size === options.length, 'unique options'),
 });
 
+/** A thin line between parts that the reader compares or should see as separate. */
+const dividerBlock = z.strictObject({ kind: z.literal('divider') });
+
 /**
  * What the content is, chosen from meaning rather than layout. The renderer and validator use it to pick a fixed layout.
- * Phase 1 has `clarify`; later kinds (`followups`, `comparison`, `checklist`, `search_results`, `selection`, `summary`)
- * are added here with their own validation.
+ * `clarify` and `followups` carry choices; `comparison`, `checklist` and `summary` are kinds the model may name in its
+ * reply directive. Later kinds (`search_results`, `selection`) are added here with their own validation.
  */
-export const uiKinds = ['clarify'] as const;
+export const uiKinds = ['clarify', 'followups', 'comparison', 'checklist', 'summary'] as const;
 export type UiKind = typeof uiKinds[number];
+/** Kinds the model may name in a reply directive. */
+export const replyKinds = ['comparison', 'checklist', 'summary'] as const satisfies readonly UiKind[];
+export type ReplyKind = typeof replyKinds[number];
 
 const uiMessage = z.strictObject({
   kind: z.enum(uiKinds),
-  blocks: z.array(z.discriminatedUnion('kind', [textBlock, choicesBlock])).min(1).max(4),
+  blocks: z.array(z.discriminatedUnion('kind', [textBlock, choicesBlock, dividerBlock])).min(1).max(uiLimits.components),
 }).refine(({ blocks }) => blocks.filter(block => block.kind === 'choices').length <= 1, 'one choices block')
+  .refine(({ kind, blocks }) => blocks.every(block => block.kind !== 'choices' || (kind === 'clarify'
+    ? block.options.length >= uiLimits.minChoices
+    : block.options.length <= uiLimits.maxFollowUps && block.options.every(option => option.length <= uiLimits.followUpLabel))),
+  'choices fit the kind')
+  .refine(({ blocks }) => blocks.reduce((sum, block) => sum + (block.kind === 'choices' ? 1 + block.options.length : 1), 0) <=
+    uiLimits.components, 'too many components')
   .refine(({ blocks }) => blocks.some(block => block.kind === 'text'), 'needs text')
   .refine(({ blocks }) => blocks.reduce((sum, block) => sum + (block.kind === 'text' ? block.text.length : 0), 0) <=
     uiLimits.textChars, 'text too long');
