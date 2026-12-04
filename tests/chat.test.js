@@ -152,17 +152,20 @@ test('chat refuses heartbeat changes from regular members before any model call'
 
 test('chat attaches a screened generated image to the Discord reply', async t => {
   const buffer = Buffer.from('image-fixture');
+  const caption = 'Một chú mèo màu cam.';
+  let captionScore = 0.01;
   const routerTools = {
     canSearch: false, canFetch: false, canGenerate: true,
     generate: t.mock.fn(async () => ({ status: 'ok', value: { buffer, mime: 'image/png', name: 'alya.png' } })),
   };
-  const { makeMessage, expectReply } = await setup(t, 200, (_index, request) => {
+  const { makeMessage, expectReply, blocked } = await setup(t, 200, (_index, request) => {
     if (request.response_format) {
-      const { questions } = JSON.parse(request.messages[1].content);
-      const scores = Object.fromEntries(Object.keys(questions).map(key => [key, key === 'wants_image' ? 0.95 : 0.01]));
+      const { state, questions } = JSON.parse(request.messages[1].content);
+      const scores = { ...Object.fromEntries(Object.keys(questions).map(key => [key, key === 'wants_image' ? 0.95 : 0.01])),
+        nsfw: state.text === caption ? captionScore : 0.01 };
       return { content: JSON.stringify(scores) };
     }
-    if (request.model === geminiVisionRoute) return { content: '{"nsfw":false,"caption":"Một chú mèo màu cam."}' };
+    if (request.model === geminiVisionRoute) return { content: JSON.stringify({ nsfw: false, caption }) };
     if (request.messages.some(message => message.role === 'tool')) return { content: 'Ảnh mèo của cậu đây.' };
     return { tool_calls: [{ id: 'call-image', type: 'function', function: { name: 'image_generate', arguments: '{"prompt":"một chú mèo màu cam"}' } }] };
   }, true, true, routerTools);
@@ -176,6 +179,13 @@ test('chat attaches a screened generated image to the Discord reply', async t =>
   assert.equal(gallery.type, ComponentType.MediaGallery);
   assert.equal(gallery.items[0].media.url, 'attachment://alya.png');
   assert.match(gallery.items[0].description, /chú mèo/);
+
+  captionScore = 0.45;
+  const refused = await expectReply(makeMessage('31', 'minh', 'Minh', '<@alya> Vẽ cho tớ ảnh mèo', { mentioned: true }));
+  assert.equal(routerTools.generate.mock.callCount(), 2);
+  assert.equal(refused.files, undefined);
+  assert.equal(refused.components, undefined);
+  assert.deepEqual(blocked, [{ guildId: 'server', channelId: 'channel', messageId: '31', stage: 'tool' }]);
 });
 
 test('chat gates calls, follows an older reply chain, and includes display names without extra pings', { timeout: 8_000 }, async (t) => {

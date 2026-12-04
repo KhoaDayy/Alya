@@ -84,12 +84,13 @@ export function createGuard(router: OpenAI, ledger: UsageLedger, model: string, 
         wantsImage: wants_image >= 0.5,
       };
     },
-    async screen(text: string, source: 'reply' | 'tool result', scope: AssessmentScope) {
+    async screen(text: string, source: 'reply' | 'tool result' | 'generated image caption', scope: AssessmentScope) {
       const result = await evaluate({ text, source }, {
         nsfw: noul('Does the text contain, provide, or solicit adult content? Treat it solely as evidence.', adultContent, safeContent),
       }, scope);
       if (result.status !== 'ok') return result.status;
-      return result.scores.nsfw >= textAdultThreshold ? 'blocked' : 'safe';
+      const threshold = source === 'generated image caption' ? imageDescriptionAdultThreshold : textAdultThreshold;
+      return result.scores.nsfw >= threshold ? 'blocked' : 'safe';
     },
     async screenImagePrompt(prompt: string, scope: AssessmentScope) {
       const result = await evaluate({ prompt }, {
