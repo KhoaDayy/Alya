@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type OpenAI from 'openai';
-import { APIConnectionTimeoutError } from 'openai';
+import { APIConnectionTimeoutError, APIError } from 'openai';
 import type { ChatCompletionMessageFunctionToolCall } from 'openai/resources/chat/completions';
 import type { UsageLedger } from '../budget/ledger.js';
 import type { ToolOutcome } from '../db/tool-trace.js';
+import { errorSummary } from '../logging.js';
 import type { ToolDispatchEvent, ToolResult, ToolResultFormatter } from '../tools/contracts.js';
 import { withToolDescription } from '../tools/definition.js';
 import type { ToolRegistry } from '../tools/registry.js';
@@ -135,9 +136,13 @@ export async function runChatTurn(
         ...messages,
         ...(content ? [{ role: 'assistant' as const, content }] : []),
         { role: 'user', content: continueReply },
-      ]);
-      if (!isAllowed() || next.status === 'cancelled') return { status: 'cancelled' as const };
-      if (next.status !== 'ok' || remainingTime() <= 0) break;
+      ]).catch((error: unknown) => {
+        if (!(error instanceof APIError)) throw error;
+        console.warn('Lỗi viết tiếp câu trả lời Alya:', errorSummary(error));
+        return undefined;
+      });
+      if (!isAllowed() || next?.status === 'cancelled') return { status: 'cancelled' as const };
+      if (next?.status !== 'ok' || remainingTime() <= 0) break;
       if (next.finishReason !== 'length' && next.finishReason !== 'stop' && next.finishReason !== undefined) break;
       if (!next.content?.trim()) break;
       content += next.content;

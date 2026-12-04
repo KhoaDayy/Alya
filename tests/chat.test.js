@@ -31,9 +31,9 @@ async function setup(t, status = 200, modelMessage = () => ({ content: 'Tớ nh�
     const parsed = JSON.parse(body);
     requests.push({ path: request.url, headers: request.headers, body: parsed });
     if (Array.isArray(parsed.messages[1]?.content)) await delay(15);
-    const { finishReason = 'stop', usage = { prompt_tokens: 100, completion_tokens: 20 }, ...message } =
+    const { finishReason = 'stop', statusCode = status, usage = { prompt_tokens: 100, completion_tokens: 20 }, ...message } =
       modelMessage(requests.length, parsed);
-    response.writeHead(status, { 'Content-Type': 'application/json' });
+    response.writeHead(statusCode, { 'Content-Type': 'application/json' });
     response.end(JSON.stringify({
       model: parsed.model === geminiVisionRoute ? 'gemini-2.5-flash' : 'tencent/Hy4-flash',
       usage,
@@ -255,6 +255,20 @@ test('chat continues a length-limited reply at the exact break and settles both 
   assert.deepEqual(requests[1].body.messages.at(-2), { role: 'assistant', content: 'Tin hiện tại: cậu' });
   assert.equal(ledger.summary().spent, 2 * 12_620_000);
   assert.equal(ledger.summary().reserved, 0);
+});
+
+test('chat keeps the completed reply prefix when the router rejects a continuation', async t => {
+  const warning = t.mock.method(console, 'warn', () => {});
+  const { requests, makeMessage, expectReply, ledger } = await setup(t, 200, index => index === 1
+    ? { content: 'Bản tin đã cập nhật. Câu này chưa', finishReason: 'length' }
+    : { statusCode: 503 });
+  const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tin hiện tại là gì?', { mentioned: true }));
+  assert.equal(reply.content, 'Bản tin đã cập nhật.\n\n(còn tiếp, hỏi thêm nếu cần)');
+  assert.equal(requests.length, 2);
+  assert.equal(ledger.summary().spent, 12_620_000);
+  assert.equal(ledger.summary().reserved, 0);
+  assert.equal(warning.mock.callCount(), 1);
+  assert.match(warning.mock.calls[0].arguments.join(' '), /HTTP 503/);
 });
 
 test('chat sends complete sentences and a notice when the continuation cannot reserve budget', async t => {
