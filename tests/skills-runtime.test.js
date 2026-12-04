@@ -7,6 +7,7 @@ import { createChatResponder } from '../dist/discord/chat-response.js';
 import { skillChoices } from '../dist/discord/skill-command.js';
 import { asksForRawOutput, renderStructuredReply } from '../dist/discord/structured-reply.js';
 import { createTurnSkills } from '../dist/discord/turn-skills.js';
+import { skillIndexDescription } from '../dist/skills/catalog.js';
 import { openStoredSkills } from '../dist/skills/external-store.js';
 import { isSkillVisible, skillConditions } from '../dist/skills/library.js';
 import { buildPackageManifest } from '../dist/skills/package-manifest.js';
@@ -131,6 +132,29 @@ test('a failed read after opening a skill reaches the research fallback instead 
   const reply = await session.send(`đọc bài này giúp tôi ${link}`);
   assert.notEqual(reply, failure);
   assert.equal(reply, 'Tớ chưa lấy được nguồn để xác minh câu này.');
+});
+
+test('a failed read in a skill turn can still ask the user for the source text', async t => {
+  const link = 'https://example.org/video';
+  const question = 'Trang trả 403. Cậu có thể dán phần nội dung cần tóm tắt không?';
+  const session = chat(t, library(summarize), [
+    { tool_calls: [call('open', 'skill_view', { name: 'summarize' })] },
+    { tool_calls: [call('read', 'web_extract', { urls: [link] })] },
+    request => {
+      assert.equal(result(request, 'read').status, 'error');
+      return { tool_calls: [call('ask', 'clarify', { question })] };
+    },
+  ], () => ({ status: 'unavailable', failure: { code: 'unavailable', message: 'HTTP 403' } }));
+  assert.equal(await session.send(`Tóm tắt lời thoại ${link}`), question);
+  assert.deepEqual(session.fetched, [link]);
+});
+
+test('index descriptions count Vietnamese combining marks and never split a grapheme', () => {
+  const cluster = 'ạ́';
+  assert.equal(skillIndexDescription(cluster.repeat(30)), `${cluster.repeat(19)}…`);
+  assert.equal(skillIndexDescription(`${'a'.repeat(55)} chữ sau`), `${'a'.repeat(55)} chữ…`);
+  assert.equal(skillIndexDescription(['Ghi chú', '`đã duyệt`'].join(String.fromCharCode(10))), 'Ghi chú đã duyệt');
+  assert.equal(skillIndexDescription(`${'b'.repeat(150)} cuối câu dài`, 160), `${'b'.repeat(150)} cuối câu…`);
 });
 
 test('several skills load in one turn and skill_view reads a linked file', async t => {
