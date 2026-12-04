@@ -40,6 +40,16 @@ const describe = (item: Heartbeat) => ({
   instruction: item.instruction,
 });
 
+export type HeartbeatOrigin = Pick<Message<true>, 'guildId' | 'channelId' | 'guild' | 'author' | 'member' | 'id'> & {
+  channel: Message<true>['channel'] | null;
+};
+export type HeartbeatChange = { input: z.output<typeof args>; current?: Heartbeat };
+type ChangeResult = { action: Action; schedule?: ReturnType<typeof describe>; id?: number; queued?: boolean }
+  | { confirmation_required: true } | ReturnType<typeof stateToolError>;
+export type AuthorizeHeartbeatChange = (
+  change: HeartbeatChange, apply: () => ChangeResult, canCommit: () => boolean,
+) => ChangeResult | Promise<ChangeResult>;
+
 function describeRun(run: ReturnType<HeartbeatStore['runHistory']>['runs'][number]) {
   const { status, scheduledAt, finishedAt, manual, failure } = run;
   return {
@@ -56,8 +66,8 @@ export function defineHeartbeatManageTool(
   store: HeartbeatStore,
   channels: ChannelWhitelist,
   isAdmin: (id: string) => boolean,
-  message: Message<true>,
-  requested: Action,
+  message: HeartbeatOrigin,
+  authorize?: AuthorizeHeartbeatChange,
 ) {
   const { guildId, channelId, guild, author } = message;
   const useOrigin = () => {
@@ -99,8 +109,8 @@ export function defineHeartbeatManageTool(
         });
         return { schedules, next_after_id: visible.length > page.length ? page.at(-1)?.id : null };
       }
-      if (action !== requested || changed) {
-        return stateToolError('denied', 'Mỗi tin chỉ thực hiện đúng một thao tác thay đổi đã được yêu cầu.');
+      if (changed) {
+        return stateToolError('denied', 'Mỗi tin chỉ thực hiện đúng một thao tác thay đổi.');
       }
       if (destination && destination !== channelId) {
         return stateToolError('denied', 'Hãy quản lý lịch trong chính kênh nhận báo cáo.');
@@ -126,7 +136,6 @@ export function defineHeartbeatManageTool(
       const save = (persist: () => Heartbeat | undefined, failure: string) => {
         try {
           const saved = persist();
-          changed = Boolean(saved);
           if (!saved) return stateToolError('execution_failed', failure);
           if (saved.channelId !== channelId) return stateToolError('denied', 'Lịch thuộc một kênh khác.');
           return { action, schedule: describe(saved) };
@@ -136,6 +145,15 @@ export function defineHeartbeatManageTool(
           throw error;
         }
       };
+      const commit = async (current: Heartbeat | undefined, apply: () => ChangeResult, allowed = canRun) => {
+        const canCommit = () => !changed && canRun() && allowed();
+        if (!canCommit()) return stateToolError('denied', 'Cậu chưa có quyền thay đổi lịch này.');
+        const persist = () => canCommit() ? apply() : stateToolError('denied', 'Cậu chưa có quyền thay đổi lịch này.');
+        const result = authorize ? await authorize({ input, current }, persist, canCommit) : action === 'create'
+          ? persist() : stateToolError('denied', 'Cần xác nhận thay đổi lịch trong Discord.');
+        changed = !('error' in result);
+        return result;
+      };
       if (action === 'create') {
         if (!schedule || !instruction) return stateToolError('invalid_args', 'Cần biết thời điểm hoặc chu kỳ và việc cần làm.');
         const newSchedule = schedule;
@@ -143,22 +161,24 @@ export function defineHeartbeatManageTool(
         if (!canRun() || !allowed?.() || changed) {
           return stateToolError('denied', 'Kênh báo cáo cần có trong whitelist và đủ quyền xem, đọc, gửi.');
         }
-        return save(() => store.create({ guildId, channelId, ownerId: author.id, schedule: newSchedule, instruction, toolset }, message.id),
-          heartbeatJobLimitMessage);
+        return commit(undefined, () => save(
+          () => store.create({ guildId, channelId, ownerId: author.id, schedule: newSchedule, instruction, toolset }, message.id),
+          heartbeatJobLimitMessage,
+        ), allowed);
       }
       const current = id && store.get(guildId, id);
       if (!current || current.channelId !== channelId) return stateToolError('invalid_args', 'Cần ID của lịch trong kênh này.');
       const canMutate = () => canRun() && !changed;
       if (!canMutate()) return stateToolError('denied', 'Cậu chưa có quyền thay đổi lịch này.');
       if (action === 'delete') {
-        changed = store.delete(current);
-        return changed ? { action, id } : stateToolError('execution_failed', 'Lịch đã thay đổi. Hãy xem lại ID.');
+        return commit(current, () => store.delete(current)
+          ? { action, id } : stateToolError('execution_failed', 'Lịch đã thay đổi. Hãy xem lại ID.'));
       }
       if (action === 'run_now') {
         const allowed = await resolve();
         if (!allowed?.() || !canMutate()) return stateToolError('denied', 'Kênh báo cáo hiện chưa đủ quyền.');
-        changed = store.enqueue(current, message.id);
-        return changed ? { action, id, queued: true } : stateToolError('execution_failed', `Lịch đang chạy, đã có lượt chờ hoặc chưa đủ ${minimumMinutes} phút từ lượt trước.`);
+        return commit(current, () => store.enqueue(current, message.id) ? { action, id, queued: true }
+          : stateToolError('execution_failed', `Lịch đang chạy, đã có lượt chờ hoặc chưa đủ ${minimumMinutes} phút từ lượt trước.`), allowed);
       }
       if (action === 'update' && !schedule && !instruction && !toolset) {
         return stateToolError('invalid_args', 'Cần cho biết phần muốn sửa.');
@@ -166,15 +186,13 @@ export function defineHeartbeatManageTool(
       if (action === 'resume' && current.completed) {
         return stateToolError('invalid_args', 'Lịch một lần đã chạy. Hãy sửa thời điểm để đặt lịch lại.');
       }
-      if (action !== 'pause') {
-        const allowed = await resolve();
-        if (!allowed?.() || !canMutate()) return stateToolError('denied', 'Kênh báo cáo hiện chưa đủ quyền.');
-      }
-      return save(() => store.update(current, {
+      const allowed = action === 'pause' ? canMutate : await resolve();
+      if (!allowed?.() || !canMutate()) return stateToolError('denied', 'Kênh báo cáo hiện chưa đủ quyền.');
+      return commit(current, () => save(() => store.update(current, {
         ownerId: action === 'pause' ? current.ownerId : author.id,
         schedule: action === 'update' ? schedule : undefined,
         toolset: action === 'update' ? toolset : undefined,
         instruction: action === 'update' ? instruction ?? current.instruction : current.instruction,
-      }, action === 'pause' || (action === 'update' && Boolean(current.paused))), 'Lịch đã thay đổi. Hãy thử lại.');
+      }, action === 'pause' || (action === 'update' && Boolean(current.paused))), 'Lịch đã thay đổi. Hãy thử lại.'), allowed);
     });
 }

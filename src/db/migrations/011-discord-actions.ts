@@ -1,4 +1,5 @@
-export default `
+export function discordActionSchema(heartbeat = false) {
+  return `
   CREATE TABLE discord_pending_actions (
     id TEXT PRIMARY KEY NOT NULL,
     guild_id TEXT NOT NULL,
@@ -7,7 +8,7 @@ export default `
     source_id TEXT NOT NULL UNIQUE,
     card_message_id TEXT NOT NULL UNIQUE,
     message_id TEXT NOT NULL,
-    action TEXT NOT NULL CHECK (action IN ('discord_pin_message', 'discord_unpin_message')),
+    action TEXT NOT NULL CHECK (action IN ('discord_pin_message', 'discord_unpin_message'${heartbeat ? ", 'heartbeat_manage'" : ''})),
     before_pinned INTEGER CHECK (before_pinned IN (0, 1)),
     policy_version INTEGER NOT NULL,
     turn_id TEXT,
@@ -22,7 +23,7 @@ export default `
     claimed_at INTEGER,
     confirmation_id TEXT UNIQUE,
     attempt_id TEXT UNIQUE,
-    reconciliation_id TEXT UNIQUE
+    reconciliation_id TEXT UNIQUE${heartbeat ? ',\n    heartbeat_payload TEXT CHECK ((action = \'heartbeat_manage\') = (heartbeat_payload IS NOT NULL))' : ''}
   );
 
   CREATE UNIQUE INDEX discord_actions_pending_actor ON discord_pending_actions (guild_id, channel_id, actor_id)
@@ -44,3 +45,6 @@ export default `
   );
   CREATE INDEX discord_action_audit_action ON discord_action_audit (action_id, id);
 `;
+}
+
+export default discordActionSchema();

@@ -1,7 +1,10 @@
 import type { Message } from 'discord.js';
 import type { ChannelWhitelist } from '../db/channel-whitelist.js';
+import type { DiscordActionStore } from '../db/discord-actions.js';
+import { createHeartbeatConfirmations } from '../discord/heartbeat-confirmations.js';
 import { defineHeartbeatManageTool } from '../tools/heartbeat-manage.js';
 import type { Action } from '../tools/heartbeat-manage.js';
+import { stateToolError } from '../tools/state-policy.js';
 import type { HeartbeatStore } from './store.js';
 
 const management: Array<[Action, RegExp]> = [
@@ -44,11 +47,19 @@ export function heartbeatRequest(text: string): Action | undefined {
   if (recurring && /tóm tắt|báo cáo|gửi|\bheartbeat\b|lập lịch/iu.test(text)) return 'create';
 }
 
-export function createHeartbeatManager(store: HeartbeatStore, channels: ChannelWhitelist, adminIds: ReadonlySet<string>) {
+export function createHeartbeatManager(
+  store: HeartbeatStore, channels: ChannelWhitelist, adminIds: ReadonlySet<string>, actions?: DiscordActionStore,
+) {
   const isAdmin = (id: string) => adminIds.has(id);
+  const confirmations = actions && createHeartbeatConfirmations(actions, store, channels, isAdmin);
   return {
     isAdmin,
-    tool: (message: Message<true>, requested: Action) => defineHeartbeatManageTool(store, channels, isAdmin, message, requested),
+    handleButton: confirmations?.handle,
+    tool: (message: Message<true>, hasUntrustedInput = () => false) => defineHeartbeatManageTool(store, channels, isAdmin, message,
+      (change, apply, canCommit) => {
+        if (change.input.action === 'create' && !hasUntrustedInput()) return apply();
+        return confirmations?.propose(message, change, canCommit) ?? stateToolError('denied', 'Cần xác nhận thay đổi lịch trong Discord.');
+      }),
   };
 }
 

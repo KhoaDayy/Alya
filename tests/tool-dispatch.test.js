@@ -29,7 +29,7 @@ function heartbeatCreateTool(fetch, create) {
   return defineHeartbeatManageTool({ create }, { has: () => true }, () => true, {
     guild, guildId: 'guild', channelId, member, author: member, id: 'message',
     content: 'Cứ hai phút tóm tắt kênh này giúp tớ.',
-  }, 'create');
+  });
 }
 
 function setup(registry, respond) {

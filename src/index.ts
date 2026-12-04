@@ -103,8 +103,10 @@ async function main(): Promise<void> {
       allowedGuildIds: config.allowedGuildIds, isChannelAllowed: channelAllowed });
     const actionExecutor = createDiscordActionExecutor({ store: actionStore, policy: actionPolicy,
       transport: createDiscordActionTransport(config.token), routeFor: pinActionRoute });
+    const heartbeatStore = createHeartbeatStore(db);
+    const heartbeat = createHeartbeatManager(heartbeatStore, channels, config.botAdminIds, actionStore);
     const actionInteractions = createDiscordActionInteractions({ store: actionStore, policy: actionPolicy, executor: actionExecutor, channelAllowed,
-      ai: ai && router ? { router: ai, model: router.chatModel } : undefined, ledger, trace });
+      ai: ai && router ? { router: ai, model: router.chatModel } : undefined, ledger, trace, heartbeatButton: heartbeat.handleButton });
     stopActionInteractions = actionInteractions.close;
     client.once(Events.ClientReady, actionInteractions.startRecovery);
     registerGateway(client, config.allowedGuildIds, channels, ledger, memory, trace, actionRules, actionInteractions);
@@ -114,8 +116,6 @@ async function main(): Promise<void> {
       console.info(jevConfig ? 'Jev đã được cấu hình.' : 'Chưa cấu hình Jev. Alya đang dùng Hy4-flash để phân loại.');
       const soul = readFileSync(new URL('../SOUL.md', import.meta.url), 'utf8').trim();
       const { guidance: chatGuidance } = loadChatGuidance();
-      const heartbeatStore = createHeartbeatStore(db);
-      const heartbeat = createHeartbeatManager(heartbeatStore, channels, config.botAdminIds);
       if (config.botAdminIds.size) {
         stopHeartbeat = startHeartbeat(client, {
           store: heartbeatStore,

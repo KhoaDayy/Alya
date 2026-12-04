@@ -16,6 +16,7 @@ import { createHeartbeatScheduler } from '../dist/heartbeat/scheduler.js';
 import { nextOccurrence } from '../dist/heartbeat/cron.js';
 import { createHeartbeatStore, HeartbeatJobLimitError, maximumJobsPerGuild } from '../dist/heartbeat/store.js';
 import { parseOnce } from '../dist/heartbeat/schedule.js';
+import { defineHeartbeatManageTool } from '../dist/tools/heartbeat-manage.js';
 import { createArchive } from '../dist/memory/archive.js';
 
 const main = '111111111111111111';
@@ -83,7 +84,7 @@ test('heartbeat reopens SQLite, reads the latest instruction, and emits one catc
   await scheduler.close();
 });
 
-test('heartbeat tool enforces actor, current request, origin channel and whitelist for every mutation', async t => {
+test('heartbeat tool enforces actor, confirmation, origin channel and whitelist', async t => {
   const db = openDatabase(':memory:');
   t.after(() => db.close());
   const channels = createChannelWhitelist(db);
@@ -97,20 +98,20 @@ test('heartbeat tool enforces actor, current request, origin channel and whiteli
   async function invoke(id, content, values) {
     const action = heartbeatRequest(content);
     assert.ok(action);
-    const tool = manager.tool({ ...message, id, content }, action);
+    const tool = defineHeartbeatManageTool(store, channels, manager.isAdmin, { ...message, id, content }, (_change, apply) => apply());
     return JSON.parse(await tool.execute(JSON.stringify(values)));
   }
   const createArgs = { action: 'create', cron: settings.schedule.cron, instruction: settings.instruction };
-  assert.equal(manager.tool({ ...message, author: { id: 'member' } }, 'create'), undefined);
+  assert.equal(manager.tool({ ...message, author: { id: 'member' } }), undefined);
   assert.equal(heartbeatRequest('Lịch thi đấu hôm nay có gì?'), undefined);
   assert.equal(heartbeatRequest('Tạo lịch nhắc tớ xóa tin lúc 21:00'), 'create');
   assert.equal(heartbeatRequest('Nhắc tớ xóa lịch cũ lúc 21:00'), 'create');
   assert.equal(heartbeatRequest('Sửa lịch 1 thành nhắc xóa tin lúc 21:00'), 'update');
   assert.ok((await invoke('m0', 'Đặt heartbeat 15 phút', { ...createArgs, channel_id: other })).error);
-  assert.ok((await invoke('m1', 'Xem danh sách heartbeat', createArgs)).error);
-
   const created = await invoke('m2', 'Mỗi 15 phút tóm tắt kênh giúp tớ.', createArgs);
   assert.equal(created.schedule.id, 1);
+  const tool = manager.tool({ ...message, id: 'unconfirmed' });
+  assert.equal(JSON.parse(await tool.execute('{"action":"delete","id":1}')).code, 'denied');
   const moved = await invoke('m3', `Sửa lịch 1 gửi vào <#${other}>`, { action: 'update', id: 1, channel_id: other });
   assert.equal(moved.code, 'denied');
   assert.equal((await invoke('m4', 'Xem danh sách lịch', { action: 'list' })).schedules[0].channel_id, main);
@@ -121,7 +122,7 @@ test('heartbeat tool enforces actor, current request, origin channel and whiteli
   assert.equal((await invoke('m9', 'Xóa lịch 1', { action: 'delete', id: 1 })).action, 'delete');
   assert.deepEqual(runRows(db), ['cancelled']);
   channels.remove(guildId, main);
-  assert.equal(manager.tool({ ...message, id: 'm10', content: 'Tạo lịch Heartbeat' }, 'create'), undefined);
+  assert.equal(manager.tool({ ...message, id: 'm10', content: 'Tạo lịch Heartbeat' }), undefined);
 });
 
 test('heartbeat rechecks a paused or edited schedule before delivery and never replays an interrupted claim', async t => {
@@ -422,7 +423,8 @@ test('admin can change and resume a one-off job while recent runs conceal the AI
   const runTool = async (content, input, channelId = main) => {
     const requested = heartbeatRequest(content);
     assert.ok(requested);
-    const tool = manager.tool({ guild, guildId, channelId, id: String(++messageId), member: {}, author: { id: 'admin' }, content }, requested);
+    const tool = defineHeartbeatManageTool(store, channels, manager.isAdmin,
+      { guild, guildId, channelId, id: String(++messageId), member: {}, author: { id: 'admin' }, content }, (_change, apply) => apply());
     return JSON.parse(await tool.execute(JSON.stringify(input)));
   };
   const instruction = 'Nhắc họp nhóm';
