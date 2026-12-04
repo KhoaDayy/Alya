@@ -192,9 +192,11 @@ export function createChatResponder(options: ChatResponseOptions) {
         ...buildDiscordReply(chunk, image),
         allowedMentions: { parse: [], repliedUser: false },
       } satisfies MessageReplyOptions;
-      const reply = await timed('send', () => followup
-        ? message.channel.send(payload)
-        : message.reply({ ...payload, failIfNotExists: true }));
+      const sendStarted = performance.now();
+      const reply = followup
+        ? await message.channel.send(payload)
+        : await message.reply({ ...payload, failIfNotExists: true });
+      timer?.mark('send', sendStarted);
       if (participated) memory?.archive.participated(scope, message.createdTimestamp, reply.createdTimestamp);
     };
     const refuse = async (stage: ModerationEvent['stage']) => {
