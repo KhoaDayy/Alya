@@ -11,6 +11,7 @@ import { skillCommand } from './skill-command.js';
 export function registerGuildEvents(
   client: Client, allowedGuildIds: ReadonlySet<string>, actionRules: readonly DiscordActionRule[] = [],
   pinPilotEnabled = false,
+  leaveOtherGuilds = true,
 ): void {
   let ready = false;
   const configuringGuildIds = new Set<string>();
@@ -20,6 +21,7 @@ export function registerGuildEvents(
     configuringGuildIds.add(guild.id);
     try {
       if (!allowedGuildIds.has(guild.id)) {
+        if (!leaveOtherGuilds) return;
         await guild.leave();
         console.info(`Đã rời server ngoài danh sách: ${guild.id}`);
         return;
