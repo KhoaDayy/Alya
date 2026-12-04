@@ -40,6 +40,7 @@ function setup(registry, respond) {
   const ledger = {
     reserveChat: () => ({ status: 'reserved', id: ++reserved }),
     settleChat: id => { settled.push(id); return 'settled'; },
+    settleChatEstimate: id => { settled.push(id); },
   };
   const router = { chat: { completions: { async create(request, options) {
     requests.push({ ...request, signal: options.signal });
@@ -48,9 +49,9 @@ function setup(registry, respond) {
   } } } };
   return {
     requests, events, settled, reserved: () => reserved,
-    run: ({ isAllowed = () => true, screen, signal, options } = {}) => runChatTurn(router, ledger, {
+    run: ({ isAllowed = () => true, screen, signal, options, userReply = false } = {}) => runChatTurn(router, ledger, {
       model: 'test-model', messages: [{ role: 'user', content: 'Tin hiện tại.' }],
-      guildId: 'guild', userId: 'user', signal,
+      guildId: 'guild', userId: 'user', signal, userReply,
     }, registry, isAllowed, screen, undefined, { onDispatch: event => events.push(event), ...options }),
   };
 }
@@ -190,6 +191,27 @@ test('the model and call limits independently reserve one last synthesis request
   assert.equal(shorterTurn.requests.length, 2);
   assert.equal(shorterTurn.requests[1].tools, undefined);
   assert.equal(readResults(shorterTurn.requests[1]).length, 1);
+});
+
+test('user chat admits twelve regular calls across rounds without charging skill tools', async () => {
+  const registry = createToolRegistry('discord', [
+    tool('read', () => ({ value: true })),
+    tool('skills_list', () => ({ skills: [] })),
+    tool('skill_view', () => ({ text: 'Skill instructions.' })),
+  ]);
+  const turn = setup(registry, (round, request) => {
+    if (round === 1) return { tool_calls: [call('list', 'skills_list')] };
+    if (round <= 13) return { tool_calls: [call(`read-${round}`, 'read')] };
+    assert.ok(request.tools.every(item => item.function.name !== 'read'));
+    if (round === 14) return { tool_calls: [call('beyond-cap', 'read'), call('view', 'skill_view')] };
+    return { content: 'Xong.' };
+  });
+  assert.equal((await turn.run({ userReply: true })).content, 'Xong.');
+  assert.equal(turn.requests.length, 15);
+  assert.deepEqual(turn.events.map(event => event.toolName), ['skills_list', ...Array(12).fill('read'), 'skill_view']);
+  const results = turn.requests.at(-1).messages.filter(message => message.role === 'tool');
+  assert.equal(results.length, 14);
+  assert.ok(results.reduce((sum, message) => sum + Buffer.byteLength(message.content), 0) <= 64 * 1024);
 });
 
 test('channel revocation discards in-flight data and cancels later calls and synthesis', async () => {
