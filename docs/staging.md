@@ -15,13 +15,13 @@ Staging dùng để thử tính năng sau khi PR được merge vào `main`. Th�
    .\scripts\staging.ps1 Init
    ```
 
-   Nếu đã có tệp chứa key nhà cung cấp dành cho staging, có thể thay lệnh `Init` trên bằng lệnh sau. Script chỉ lấy `AI_API_KEY` và `JEV_API_KEY`, không in giá trị và từ chối ghi đè `.env` có sẵn.
+   Nếu đã có tệp chứa cấu hình nhà cung cấp dành cho staging, có thể thay lệnh `Init` trên bằng lệnh sau. Script chỉ nhập `AI_API_KEY`, `JEV_API_KEY`, `AI_CHAT_MODEL`, `AI_IMAGE_MODEL`, `AI_VISION_ENABLED`, `AI_VISION_MODEL`, `AI_WEB_FETCH_MODEL`, `AI_WEB_SEARCH_MODEL` và `JEV_BASE_URL`. Các giá trị không xuất hiện trong đầu ra. `.env` có sẵn được giữ nguyên.
 
    ```powershell
    .\scripts\staging.ps1 Init -ProviderEnv 'C:\duong-dan\provider-keys.env'
    ```
 
-4. Mở `Alya-staging\.env` bằng trình soạn thảo. Giữ `ALYA_ENV=staging` và tự điền `DISCORD_TOKEN`, `DISCORD_APPLICATION_ID`, `ALLOWED_GUILD_IDS` của ứng dụng và server thử. Nhập đúng một server. Để trống key AI nếu chỉ thử slash command. Khi cần thử chat, điền `AI_BASE_URL` và `AI_API_KEY` của một 9router staging có cấu hình và dữ liệu riêng. Chỉ bật Jev với key và tài khoản thử riêng. Mẫu đặt ngân sách nội bộ `BUDGET_MONTHLY_USD=5`.
+4. Mở `Alya-staging\.env` bằng trình soạn thảo. Giữ `ALYA_ENV=staging` và tự điền `DISCORD_TOKEN`, `DISCORD_APPLICATION_ID`, `ALLOWED_GUILD_IDS` của ứng dụng và server thử. Nhập đúng một server. Để trống key AI nếu chỉ thử slash command. Khi cần thử chat, điền `AI_BASE_URL` và `AI_API_KEY` của một 9router staging có cấu hình và dữ liệu riêng. Chỉ bật Jev với key và tài khoản thử riêng.
 5. Đăng ký hai tác vụ rồi khởi động bot. Nếu PowerShell chặn script trong clone cục bộ, gọi qua `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\staging.ps1 Install`. Cách gọi này áp dụng `RemoteSigned` cho riêng tiến trình PowerShell đó. Tác vụ cập nhật dùng cùng chế độ.
 
    ```powershell
