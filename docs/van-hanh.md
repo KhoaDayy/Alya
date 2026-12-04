@@ -180,9 +180,9 @@ Bản trước lưu skill trong `data/skills-store.sqlite` (hoặc `ALYA_SKILLS_
 
 1. Mở kho SQLite ở chế độ chỉ đọc và kiểm lại byte của từng skill với manifest đã duyệt.
 2. Ghi skill vào `<thư mục skill>/<nhóm>/<tên>/`, đọc lại và so digest với `rawManifestSha256` cũ.
-3. Ghi nguồn, pin và digest vào `.hub/lock.json`, rồi ghi `.hub/migrated-from-sqlite.json` khi mọi skill đã chuyển xong.
+3. Ghi nguồn, pin, digest và định danh đã chuyển vào `.hub/lock.json`, rồi ghi `.hub/migrated-from-sqlite.json` khi mọi skill đã chuyển xong.
 
-File SQLite được giữ nguyên làm bản sao lưu. Nếu thư mục skill đã có skill cùng tên nhưng nội dung khác, Alya giữ bản trên đĩa, báo `conflict` trong log và thử lại ở lần khởi động sau. Có thể chạy tay và xem kết quả từng skill:
+File SQLite được giữ nguyên làm bản sao lưu. Nếu thư mục skill đã có skill cùng tên nhưng nội dung khác, Alya giữ bản trên đĩa, báo `conflict` trong log và thử lại ở lần khởi động sau. Tiến độ được ghi theo từng skill, nên chạy lại tự động hoặc thủ công đều bỏ qua skill đã chuyển, kể cả khi người vận hành đã gỡ skill đó. Có thể chạy tay và xem kết quả từng skill:
 
 ```powershell
 pnpm run skills migrate

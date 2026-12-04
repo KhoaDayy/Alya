@@ -164,7 +164,9 @@ export async function runSkillsCli(args: readonly string[], dependencies: CliDep
       throw new SkillHubError('Resolved skill source or pin does not match the request.');
     }
     const { name, entry, changed } = installSkillPackage(dir, pkg, {
-      installedName: installed?.[0], category: values.category ?? installed?.[1].category, expectSha256: expected, force: values.force,
+      operation: command === 'update' ? 'update' : 'install',
+      installedName: installed?.[0], category: values.category ?? installed?.[1].category,
+      expectSha256: expected, force: values.force,
     });
     const { manifest: _manifest, ...summary } = entry;
     out(`${safeJson({ name, ...summary, changed }, 2)}\n`);

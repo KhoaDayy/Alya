@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, sep } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findSkillDirectories, loadSkillDirectory } from './fs-library.js';
-import { directoryDigest, readHubLock, readSkillDirectory, writeSkillDirectory } from './hub.js';
+import { directoryDigest, readHubLock, readSkillDirectory, withHubMutation, writeSkillDirectory } from './hub.js';
 
 /** Skills shipped with Alya and seeded into the runtime directory, like Hermes' bundled skills/. */
 export const bundledSkillsRoot = fileURLToPath(new URL('../../skills/', import.meta.url));
@@ -30,11 +30,17 @@ export type BundledSync = { copied: string[]; updated: string[]; kept: string[];
  * untouched copy follows the bundled version. Hub-installed skills and a .no-bundled-skills marker opt out.
  */
 export function syncBundledSkills(dir: string, root = bundledSkillsRoot): BundledSync {
+  if (existsSync(noBundledMarker(dir))) return { copied: [], updated: [], kept: [], skipped: true };
+  return withHubMutation(dir, () => syncLocked(dir, root));
+}
+
+function syncLocked(dir: string, root: string): BundledSync {
   const result: BundledSync = { copied: [], updated: [], kept: [], skipped: false };
   if (existsSync(noBundledMarker(dir))) return { ...result, skipped: true };
   mkdirSync(dir, { recursive: true });
   const manifest = readManifest(dir);
   const hubInstalled = readHubLock(dir).installed;
+  const hubPaths = new Set(Object.values(hubInstalled).map(entry => resolve(dir, entry.install_path)));
   const present = new Map(findSkillDirectories(dir).flatMap(({ directory, category }) => {
     const skill = loadSkillDirectory(directory, category);
     return skill ? [[skill.name, directory] as const] : [];
@@ -43,15 +49,20 @@ export function syncBundledSkills(dir: string, root = bundledSkillsRoot): Bundle
     const skill = loadSkillDirectory(directory, category);
     if (!skill) continue;
     const bundledHash = directoryDigest(directory);
-    if (Object.hasOwn(hubInstalled, skill.name)) {
+    const target = join(dir, category, directory.split(sep).at(-1)!);
+    const current = present.get(skill.name);
+    if (Object.hasOwn(hubInstalled, skill.name) || hubPaths.has(resolve(target)) ||
+        (current && hubPaths.has(resolve(current)))) {
       // Hub-managed, but remember the name so an uninstall counts as a deletion and is not re-seeded.
       if (!manifest.has(skill.name)) manifest.set(skill.name, bundledHash);
       continue;
     }
-    const current = present.get(skill.name);
     if (!current) {
       if (manifest.has(skill.name)) continue;
-      const target = join(dir, category, directory.split(sep).at(-1)!);
+      if (existsSync(target)) {
+        result.kept.push(skill.name);
+        continue;
+      }
       writeSkillDirectory(dir, target, readSkillDirectory(directory), bundledHash);
       manifest.set(skill.name, bundledHash);
       result.copied.push(skill.name);

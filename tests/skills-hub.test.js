@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,7 +12,7 @@ import { createTurnSkills } from '../dist/discord/turn-skills.js';
 import { optionalSkillsRoot, syncBundledSkills } from '../dist/skills/bundled.js';
 import { runSkillsCli } from '../dist/skills/cli.js';
 import { openFileSkills } from '../dist/skills/fs-library.js';
-import { directoryDigest, readHubLock } from '../dist/skills/hub.js';
+import { directoryDigest, installSkillFiles, readHubLock, readSkillDirectory, uninstallSkill } from '../dist/skills/hub.js';
 import { migrateSkillStore, migrationDone } from '../dist/skills/migrate.js';
 import { buildPackageManifest } from '../dist/skills/package-manifest.js';
 import { prepareSkills } from '../dist/skills/startup.js';
@@ -188,6 +189,39 @@ test('bundled seeding respects deletions, edits, hub installs and the opt-out ma
   assert.deepEqual(openFileSkills({ dir: optedOut, external: [] }).list(), []);
 });
 
+test('bundled sync preserves occupied destinations with no valid SKILL.md', t => {
+  const root = temp(t);
+  const dir = temp(t);
+  for (const name of ['draft', 'invalid']) {
+    writeSkill(root, `research/${name}`, name);
+    const target = join(dir, 'research', name);
+    mkdirSync(target, { recursive: true });
+    writeFileSync(join(target, 'notes.txt'), 'Operator notes');
+  }
+  const invalid = join(dir, 'research', 'invalid', 'SKILL.md');
+  writeFileSync(invalid, 'Work in progress');
+  assert.deepEqual(syncBundledSkills(dir, root).kept, ['draft', 'invalid']);
+  assert.equal(existsSync(join(dir, 'research', 'draft', 'SKILL.md')), false);
+  assert.equal(readFileSync(invalid, 'utf8'), 'Work in progress');
+  for (const name of ['draft', 'invalid']) {
+    assert.equal(readFileSync(join(dir, 'research', name, 'notes.txt'), 'utf8'), 'Operator notes');
+  }
+});
+
+test('bundled sync respects the recorded install path of a hub skill with an alias', t => {
+  const root = temp(t);
+  const dir = temp(t);
+  const bundled = writeSkill(root, 'research/shared', 'shared', 'Original body');
+  syncBundledSkills(dir, root);
+  installSkillFiles({ dir, source: 'clawhub', identifier: 'clawhub:fixture/shared', pin: '1.0.0',
+    files: readSkillDirectory(bundled), installedName: 'alias', category: 'zzz' });
+  const lock = readHubLock(dir).installed.alias;
+  writeSkill(root, 'research/shared', 'shared', 'Updated bundle');
+  syncBundledSkills(dir, root);
+  assert.equal(directoryDigest(join(dir, lock.install_path)), lock.content_hash);
+  assert.equal(openFileSkills({ dir, external: [] }).list().find(skill => skill.name === 'alias').source, 'hub');
+});
+
 function legacyStore(t, skills) {
   const directory = temp(t, 'alya-legacy-store-');
   const path = join(directory, 'skills-store.sqlite');
@@ -236,6 +270,11 @@ test('migration preserves distinct aliases for skills with a shared upstream nam
   const library = openFileSkills({ dir, external: [] });
   assert.deepEqual(skillChoices(library, '').map(choice => choice.value), ['alpha', 'beta']);
   const turn = createTurnSkills({ library, toolAvailable: () => true });
+  const list = turn.tools.find(tool => tool.definition.function.name === 'skills_list');
+  const discovery = JSON.parse(await list.execute(JSON.stringify({ category: 'research', include_descriptions: true })));
+  assert.deepEqual(discovery.data.skills.map(({ name, description }) => [name, description]),
+    [['alpha', 'Mô tả alpha'], ['beta', 'Mô tả beta']]);
+  assert.equal(turn.tainted(), true);
   const view = turn.tools.find(tool => tool.definition.function.name === 'skill_view');
   for (const [name, body] of [['alpha', 'Alpha body'], ['beta', 'Beta body']]) {
     const response = JSON.parse(await view.execute(JSON.stringify({ name })));
@@ -329,12 +368,87 @@ test('skills report where they came from: hub, bundled or local', async t => {
 });
 
 test('a rerun of an incomplete migration keeps edits to skills it already migrated', async t => {
-  const storePath = legacyStore(t, [{ name: 'alpha', category: 'research', body: 'Stored' }]);
+  const storePath = legacyStore(t, [
+    { name: 'alpha', category: 'research', body: 'Stored' }, { name: 'beta', category: 'research', body: 'Stored' },
+  ]);
   const dir = join(temp(t), 'skills');
-  assert.equal((await migrateSkillStore({ dir, storePath })).status, 'migrated');
+  const conflict = writeSkill(dir, 'research/beta', 'beta', 'Conflicting edit');
+  assert.equal((await migrateSkillStore({ dir, storePath })).status, 'incomplete');
   writeSkill(dir, 'research/alpha', 'alpha', 'Operator edit');
+  rmSync(conflict, { recursive: true });
   const rerun = await migrateSkillStore({ dir, storePath, force: true });
-  assert.deepEqual(rerun.skills.map(skill => skill.status), ['kept-edited']);
+  assert.deepEqual(rerun.skills.map(skill => skill.status), ['kept-edited', 'written']);
   assert.equal(rerun.status, 'migrated');
   assert.match(readFileSync(join(dir, 'research', 'alpha', 'SKILL.md'), 'utf8'), /Operator edit/);
+});
+
+test('partial migration retries and manual migration never restore an exported skill after uninstall', async t => {
+  const storePath = legacyStore(t, [
+    { name: 'alpha', category: 'research', body: 'Stored' }, { name: 'beta', category: 'research', body: 'Stored' },
+  ]);
+  const session = cli(t);
+  const { dir } = session;
+  const conflict = writeSkill(dir, 'research/beta', 'beta', 'Conflicting edit');
+  assert.equal((await migrateSkillStore({ dir, storePath })).status, 'incomplete');
+  uninstallSkill(dir, 'alpha');
+  assert.deepEqual(readHubLock(dir).migrated, ['clawhub:fixture/alpha']);
+  rmSync(conflict, { recursive: true });
+  const retry = await migrateSkillStore({ dir, storePath });
+  assert.deepEqual(retry.skills.map(skill => skill.status), ['already-exported', 'written']);
+  assert.equal(retry.status, 'migrated');
+  uninstallSkill(dir, 'beta');
+  // A completed migration marker also protects exports made by versions without a lock history.
+  writeFileSync(join(dir, '.hub', 'lock.json'), JSON.stringify({ version: 1, installed: {} }));
+  const manual = await session.run('migrate', '--store', storePath);
+  assert.equal(manual.code, 0, manual.stderr);
+  assert.deepEqual(manual.json().skills.map(skill => skill.status), ['already-exported', 'already-exported']);
+  assert.deepEqual(openFileSkills({ dir, external: [] }).list(), []);
+});
+
+test('concurrent install, uninstall and migration retain hub provenance across processes', { timeout: 15_000 }, async t => {
+  const dir = temp(t);
+  const storePath = legacyStore(t, [{ name: 'legacy', category: 'research', body: 'Legacy body' }]);
+  installSkillFiles({ dir, source: 'clawhub', identifier: id, pin: '1.0.0', files: bundle().files });
+  const hubUrl = new URL('../dist/skills/hub.js', import.meta.url).href;
+  const migrateUrl = new URL('../dist/skills/migrate.js', import.meta.url).href;
+  const script = `
+    import { installSkillFiles, uninstallSkill } from ${JSON.stringify(hubUrl)};
+    import { migrateSkillStore } from ${JSON.stringify(migrateUrl)};
+    import { once } from 'node:events';
+    const [kind, dir, storePath] = process.argv.slice(1);
+    const start = once(process, 'message');
+    process.send('ready');
+    await start;
+    if (kind === 'install') {
+      const bytes = Buffer.from('---\\nname: fresh\\ndescription: Fresh skill\\n---\\nFresh body\\n');
+      installSkillFiles({ dir, source: 'clawhub', identifier: 'clawhub:fixture/fresh', pin: '1.0.0',
+        files: [{ path: 'SKILL.md', bytes }], now() {
+          process.send('writing');
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
+          return new Date();
+        } });
+    } else if (kind === 'uninstall') {
+      uninstallSkill(dir, 'translate');
+    } else {
+      if ((await migrateSkillStore({ dir, storePath })).status !== 'migrated') throw new Error('Migration incomplete');
+    }
+    process.disconnect();`;
+  const workers = ['install', 'uninstall', 'migrate'].map(kind => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script, kind, dir, storePath],
+      { stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true });
+    t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill(); });
+    let errors = '';
+    child.stderr.setEncoding('utf8').on('data', chunk => { errors += chunk; });
+    return { child, ready: once(child, 'message'), close: once(child, 'close'), errors: () => errors };
+  });
+  await Promise.all(workers.map(async worker => assert.equal((await worker.ready)[0], 'ready')));
+  const writing = once(workers[0].child, 'message');
+  workers[0].child.send('start');
+  assert.equal((await writing)[0], 'writing');
+  for (const worker of workers.slice(1)) worker.child.send('start');
+  await Promise.all(workers.map(async worker => assert.deepEqual(await worker.close, [0, null], worker.errors())));
+  const lock = readHubLock(dir);
+  assert.deepEqual(Object.keys(lock.installed), ['fresh', 'legacy']);
+  assert.deepEqual(lock.migrated, ['clawhub:fixture/legacy']);
+  assert.equal(existsSync(join(dir, 'general', 'translate')), false);
 });

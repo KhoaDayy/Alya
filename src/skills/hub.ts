@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
+import Database from 'better-sqlite3';
 import { z } from 'zod';
 import { validateExternalSkillFrontmatter } from './catalog.js';
 import { describeSkill } from './library.js';
@@ -37,7 +38,8 @@ const lockEntrySchema = z.object({
   /** The verified upstream manifest, absent for official skills copied from this repository. */
   manifest: z.unknown().optional(),
 });
-const lockSchema = z.object({ version: z.literal(1), installed: z.record(name, lockEntrySchema) });
+const lockSchema = z.object({ version: z.literal(1), installed: z.record(name, lockEntrySchema),
+  migrated: z.array(z.string()).default([]) });
 
 export type HubLockEntry = z.infer<typeof lockEntrySchema>;
 export type HubLock = z.infer<typeof lockSchema>;
@@ -47,7 +49,7 @@ export const hubLockPath = (dir: string) => join(dir, '.hub', 'lock.json');
 /** Read <skills dir>/.hub/lock.json. A missing lock is empty; a corrupt lock is an error. */
 export function readHubLock(dir: string): HubLock {
   const path = hubLockPath(dir);
-  if (!existsSync(path)) return { version: 1, installed: {} };
+  if (!existsSync(path)) return { version: 1, installed: {}, migrated: [] };
   try {
     return lockSchema.parse(JSON.parse(readFileSync(path, 'utf8')));
   } catch {
@@ -64,7 +66,7 @@ function writeAtomic(path: string, text: string): void {
 
 export function writeHubLock(dir: string, lock: HubLock): void {
   const sorted = Object.fromEntries(Object.entries(lock.installed).sort(([a], [b]) => a.localeCompare(b)));
-  writeAtomic(hubLockPath(dir), `${JSON.stringify({ version: 1, installed: sorted }, null, 2)}\n`);
+  writeAtomic(hubLockPath(dir), `${JSON.stringify({ ...lock, installed: sorted, migrated: [...new Set(lock.migrated)].sort() }, null, 2)}\n`);
 }
 
 /** Read the files of a skill directory as package files. */
@@ -140,6 +142,7 @@ type InstallInput = {
   registryVerdict?: string | null;
   expectSha256?: string;
   migratedFrom?: string;
+  operation?: 'install' | 'update';
   /** Replace a hub skill whose files were edited since install. Without it the edit is kept and the install fails. */
   force?: boolean;
   now?: () => Date;
@@ -147,8 +150,26 @@ type InstallInput = {
 
 export class SkillModifiedError extends SkillHubError {}
 
+/** SQLite supplies a cross-process writer lock that the OS releases if the process exits. Skill data stays in files. */
+export function withHubMutation<T>(
+  dir: string, run: (install: (input: Omit<InstallInput, 'dir'>) => ReturnType<typeof installLocked>) => T,
+): T {
+  const path = join(dir, '.hub', 'operations.sqlite');
+  mkdirSync(dirname(path), { recursive: true });
+  const mutex = new Database(path, { timeout: 5_000 });
+  try {
+    return mutex.transaction(() => run(input => installLocked({ ...input, dir }))).immediate();
+  } finally {
+    mutex.close();
+  }
+}
+
 /** Install verified files into <dir>/<category>/<name> and record them in .hub/lock.json. */
-export function installSkillFiles(input: InstallInput): { name: string; entry: HubLockEntry; changed: boolean } {
+export function installSkillFiles({ dir, ...input }: InstallInput) {
+  return withHubMutation(dir, install => install(input));
+}
+
+function installLocked(input: InstallInput): { name: string; entry: HubLockEntry; changed: boolean } {
   const { dir, files } = input;
   const upstreamName = packageName(files, input.directoryName);
   const installedName = name.safeParse(input.installedName ?? upstreamName);
@@ -163,6 +184,10 @@ export function installSkillFiles(input: InstallInput): { name: string; entry: H
   if (!skillCategory.success) throw new SkillHubError('Invalid category name.');
   const lock = readHubLock(dir);
   const current = lock.installed[skillName];
+  if (input.operation === 'update' && !current) throw new SkillHubError(`${input.identifier} is no longer installed.`);
+  if (input.operation === 'install' && Object.values(lock.installed).some(entry => entry.identifier === input.identifier)) {
+    throw new SkillHubError(`${input.identifier} is already installed. Use update to change its pin.`);
+  }
   if (current && current.identifier !== input.identifier) {
     throw new SkillHubError(`Skill ${skillName} is already installed from ${current.identifier}.`);
   }
@@ -200,27 +225,32 @@ export function installSkillFiles(input: InstallInput): { name: string; entry: H
       .sort((a, b) => a.path.localeCompare(b.path)),
     ...(input.manifest ? { manifest: input.manifest } : {}),
   };
-  writeHubLock(dir, { version: 1, installed: { ...lock.installed, [skillName]: entry } });
+  const migrated = input.migratedFrom ? [...lock.migrated, input.identifier] : lock.migrated;
+  writeHubLock(dir, { ...lock, installed: { ...lock.installed, [skillName]: entry }, migrated });
   return { name: skillName, entry, changed };
 }
 
 /** Install a package fetched by a pinned source adapter. */
 export function installSkillPackage(
   dir: string, pkg: SkillPackage,
-  options: { installedName?: string; category?: string; expectSha256?: string; force?: boolean; now?: () => Date } = {},
+  options: Pick<InstallInput, 'installedName' | 'category' | 'expectSha256' | 'force' | 'now' | 'operation'> = {},
 ) {
   const manifest = verifyPackageManifest(pkg.manifest, pkg.files);
   const directoryName = (manifest.subdir && manifest.subdir !== '.' ? manifest.subdir : manifest.canonicalId).split(/[/:]/).at(-1);
   return installSkillFiles({
     dir, source: manifest.source, identifier: manifest.canonicalId, pin: manifest.commit ?? manifest.resolvedVersion,
-    files: pkg.files, directoryName, installedName: options.installedName, category: options.category,
+    ...options, files: pkg.files, directoryName,
     license: manifest.checkedLicense, author: manifest.author,
-    manifest, registryVerdict: manifest.registryVerdict, expectSha256: options.expectSha256 ?? manifest.rawManifestSha256, force: options.force, now: options.now,
+    manifest, registryVerdict: manifest.registryVerdict, expectSha256: options.expectSha256 ?? manifest.rawManifestSha256,
   });
 }
 
 /** Remove a hub-installed skill. Skills the operator wrote by hand are removed by deleting their folder. */
 export function uninstallSkill(dir: string, skillName: string): HubLockEntry {
+  return withHubMutation(dir, () => uninstallLocked(dir, skillName));
+}
+
+function uninstallLocked(dir: string, skillName: string): HubLockEntry {
   const lock = readHubLock(dir);
   const entry = lock.installed[skillName];
   if (!entry) throw new SkillHubError(`Skill ${skillName} was not installed from a hub. Delete its folder to remove it.`);
@@ -228,7 +258,8 @@ export function uninstallSkill(dir: string, skillName: string): HubLockEntry {
   if (!inside(dir, target)) throw new SkillHubError('The skill path leaves the skills directory.');
   rmSync(target, { recursive: true, force: true });
   const { [skillName]: _removed, ...installed } = lock.installed;
-  writeHubLock(dir, { version: 1, installed });
+  const migrated = entry.migrated_from ? [...lock.migrated, entry.identifier] : lock.migrated;
+  writeHubLock(dir, { ...lock, installed, migrated });
   return entry;
 }
 
