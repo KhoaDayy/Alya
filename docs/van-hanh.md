@@ -3,7 +3,7 @@
 - [9router và kiểm tra provider](#9router-và-kiểm-tra-provider)
 - [Ngân sách và giới hạn runtime](#ngân-sách-và-giới-hạn-runtime)
 - [Pilot Harness²](#pilot-harness)
-- [Kho skill ngoài](#kho-skill-ngoài)
+- [Skill](#skill)
 - [Pilot Discord](#pilot-discord)
 - [Heartbeat](#heartbeat)
 - [Dữ liệu và sao lưu](#dữ-liệu-và-sao-lưu)
@@ -117,7 +117,7 @@ Nếu người vận hành duyệt route trên với trần 1 USD, lệnh chạy
 pnpm run harness:lab run --suite pilot-v1 --max-usd 1 --live
 ```
 
-## Kho skill ngoài
+## Skill
 
 Skill dùng cơ chế nạp dần của Hermes Agent. System prompt của mỗi lượt chat liệt kê mọi skill đang bật theo nhóm, gồm tên và mô tả. Alya chỉ ẩn skill khi `platforms` không khớp hệ điều hành của máy chạy bot hoặc khi điều kiện `metadata.hermes` không thỏa: `requires_tools`, `requires_toolsets` ẩn skill nếu lượt thiếu công cụ đó, còn `fallback_for_tools`, `fallback_for_toolsets` ẩn skill nếu lượt đã có công cụ đó. Alya không lọc danh mục theo từ khóa trong tin nhắn. Model tự đối chiếu yêu cầu, gọi `skills_list` để xem danh mục, `skill_view(name)` để nạp `SKILL.md` và có thể nạp nhiều skill trong một lượt. [Cơ chế nạp skill của Hermes](https://hermes-agent.nousresearch.com/docs/user-guide/features/skills)
 
@@ -127,7 +127,31 @@ Skill dùng cơ chế nạp dần của Hermes Agent. System prompt của mỗi 
 
 Trong Discord, `/skill name:<tên> request:<việc cần làm>` nạp sẵn skill được chọn rồi xử lý phần còn lại như một tin nhắn gửi Alya. Ô `name` có gợi ý tự động. Bỏ trống `request` để Alya hỏi cậu cần gì.
 
-CLI chạy độc lập với Discord. Cả CLI và bot dùng `ALYA_SKILLS_STORE`, mặc định `data/skills-store.sqlite`. Nếu đặt đường dẫn riêng, cung cấp biến cho môi trường của cả hai tiến trình. CLI đọc biến từ shell. Tài khoản vận hành cần quyền ghi kho và thư mục chứa nó. Bot mở kho ở chế độ chỉ đọc. Khởi động lại bot nếu kho mới được tạo sau khi bot đã chạy.
+### Lưu trữ skill
+
+Thư mục skill là nguồn sự thật, giống `~/.hermes/skills` của Hermes. Mặc định là `data/skills`, đổi bằng `ALYA_SKILLS_DIR`. Mỗi skill là một thư mục `<thư mục skill>/<nhóm>/<tên>/` chứa `SKILL.md` theo đặc tả Agent Skills, có thể kèm `references/`, `templates/`, `scripts/` và `assets/`. Skill đặt thẳng ở `<thư mục skill>/<tên>/` thuộc nhóm `general`. Tên trong frontmatter phải trùng tên thư mục. Bot đọc lại thư mục ở mỗi lượt chat nên skill mới thêm, sửa hoặc xóa có hiệu lực ngay, không cần khởi động lại. [Đặc tả Agent Skills](https://agentskills.io/specification)
+
+`ALYA_SKILLS_EXTERNAL_DIRS` thêm các thư mục skill chỉ đọc, phân tách bằng `;` trên Windows và `:` trên Linux. Nếu hai thư mục có skill cùng tên, bản trong thư mục chính được dùng. SQLite không còn chứa nội dung skill.
+
+Thư mục `skills/` của repo chứa skill đi kèm. Khi bot khởi động, Alya chép skill đi kèm vào thư mục skill và ghi digest vào `.bundled_manifest`. Lần cập nhật sau chỉ thay bản chưa bị sửa. Skill đã bị xóa không được chép lại, bản đã sửa được giữ nguyên. Tạo tệp `.no-bundled-skills` trong thư mục skill để tắt việc chép. Thư mục `optional-skills/` chứa skill chính thức chỉ cài khi cần, ví dụ `pnpm run skills install official/communication/one-three-one-rule`. Mỗi cây có `.sources.json` ghi nguồn upstream, pin, giấy phép và digest của bản đi kèm.
+
+Skill cài từ hub được ghi vào `<thư mục skill>/.hub/lock.json`, giống `.hub/lock.json` của Hermes. Mỗi mục ghi nguồn, ID, pin, đường dẫn, `content_hash`, kết quả quét, giấy phép, tác giả, thời điểm cài, danh sách tệp với SHA-256 và manifest upstream đã xác minh. Skill tự viết không có mục trong lock.
+
+### CLI
+
+CLI chạy độc lập với Discord và dùng cùng `ALYA_SKILLS_DIR` với bot. Chạy `pnpm run build` trước lần dùng đầu.
+
+```powershell
+pnpm run skills list --json
+pnpm run skills install clawhub:anhducna/translate-agent --version 1.0.0 --category translation
+pnpm run skills install hermes:optional/communication/one-three-one-rule --commit 6bbc299e52dc418fdf1b8387546a9b6a693bc078 --category communication
+pnpm run skills install official/creative/songwriting-and-ai-music
+pnpm run skills update clawhub:anhducna/translate-agent --version 1.0.1
+pnpm run skills uninstall translate-agent
+pnpm run skills check
+```
+
+`install` tải đúng pin, kiểm tra manifest và frontmatter, chạy quét tĩnh rồi mới ghi thư mục. Gói bị quét cách ly không được ghi, CLI in danh sách phát hiện. Thêm `--expect-sha256 <digest>` để chỉ cài khi digest tải về khớp giá trị đã duyệt. CLI ghi vào thư mục tạm trong `.hub/staging`, đọc lại để so digest rồi mới đổi tên vào chỗ. `update` cài pin mới cho skill đã có trong lock. `uninstall` chỉ gỡ skill cài từ hub; skill tự viết thì xóa thư mục. `check` so từng skill trong lock với `content_hash` và báo `ok`, `modified` hoặc `missing`. Alya không chạy script trong skill vì không có terminal.
 
 | Nguồn | ID | Cách pin |
 | --- | --- | --- |
@@ -135,7 +159,7 @@ CLI chạy độc lập với Discord. Cả CLI và bot dùng `ALYA_SKILLS_STORE
 | skills.sh | `skills-sh:<owner>/<repo>/<slug>` | `--commit <40-hex>` |
 | Hermes | `hermes:<category>/<slug>` hoặc `hermes:optional/<category>/<slug>` | `--commit <40-hex>` |
 
-Các profile dùng được trong Discord nằm cùng pin trong repo. Có thể yêu cầu bằng lời tự nhiên như trong bảng hoặc gọi tên skill.
+Các skill đi kèm và skill chính thức dưới đây có trong repo. Có thể yêu cầu bằng lời tự nhiên như trong bảng, gọi tên skill hoặc dùng `/skill`.
 
 | Thư mục | Cách gọi trong kênh đã bật |
 | --- | --- |
@@ -148,55 +172,25 @@ Các profile dùng được trong Discord nằm cùng pin trong repo. Có thể 
 | [skills/productivity/meeting-action-items](../skills/productivity/meeting-action-items/) | “@Alya rút quyết định và đầu việc từ ghi chú cuộc họp sau …”. Dán ghi chú hoặc transcript. Alya trả biên bản và bản nháp đầu việc trong chat. |
 | [skills/productivity/weekly-review-planning](../skills/productivity/weekly-review-planning/) | “@Alya tổng kết tuần và lên kế hoạch với các cam kết sau …”. Dán thông tin lịch, việc và ghi chú. Alya trả đề xuất cho tuần tới và nêu phần dữ liệu còn thiếu. |
 
-Sáu pin Hermes trong bảng dùng cùng [commit `6bbc299e52dc418fdf1b8387546a9b6a693bc078`](https://github.com/NousResearch/hermes-agent/commit/6bbc299e52dc418fdf1b8387546a9b6a693bc078). Các gói dùng giấy phép MIT. CLI giữ metadata tác giả và byte của giấy phép cùng gói. Năm profile mới chỉ dùng chat, với `allowedCapabilities: []`. Các bước đọc tệp hoặc connector, OCR, tạo tài sản, đăng bài, ghi tracker và cập nhật lịch nằm ngoài phạm vi của các profile này.
+Sáu pin Hermes trong bảng dùng cùng [commit `6bbc299e52dc418fdf1b8387546a9b6a693bc078`](https://github.com/NousResearch/hermes-agent/commit/6bbc299e52dc418fdf1b8387546a9b6a693bc078). Các gói dùng giấy phép MIT hoặc MIT-0, tệp `LICENSE` của upstream nằm cùng skill.
 
-Chạy từ thư mục gốc để cài và kích hoạt mọi pin trong `skills/` và `optional-skills/`.
+### Chuyển kho SQLite cũ
 
-```powershell
-pnpm run build
-.\scripts\install-skills.ps1
-pnpm run skills list --json
-```
+Bản trước lưu skill trong `data/skills-store.sqlite` (hoặc `ALYA_SKILLS_STORE`). Lần khởi động đầu sau khi nâng cấp, Alya tự chuyển mọi skill đang hoạt động sang thư mục skill một lần:
 
-Script bỏ qua gói đã active đúng pin và profile, dùng `update` nếu gói đang active với cấu hình khác, và dừng khi staging lệch pin hoặc bị chặn. CLI kiểm tra frontmatter `name`, `description` và tên thư mục theo chuẩn Agent Skills trước khi duyệt gói. Toàn văn `SKILL.md` được giữ nguyên byte. [Đặc tả Agent Skills](https://agentskills.io/specification)
+1. Mở kho SQLite ở chế độ chỉ đọc và kiểm lại byte của từng skill với manifest đã duyệt.
+2. Ghi skill vào `<thư mục skill>/<nhóm>/<tên>/`, đọc lại và so digest với `rawManifestSha256` cũ.
+3. Ghi nguồn, pin và digest vào `.hub/lock.json`, rồi ghi `.hub/migrated-from-sqlite.json` khi mọi skill đã chuyển xong.
 
-Sau khi triển khai bản dùng `translate-agent`, `toby-translate` vẫn có trạng thái `active` trong những kho đã kích hoạt gói này. Runtime Discord bỏ qua gói cũ. Chạy lệnh sau trên kho đang dùng để gỡ gói.
+File SQLite được giữ nguyên làm bản sao lưu. Nếu thư mục skill đã có skill cùng tên nhưng nội dung khác, Alya giữ bản trên đĩa, báo `conflict` trong log và thử lại ở lần khởi động sau. Có thể chạy tay và xem kết quả từng skill:
 
 ```powershell
-pnpm run skills remove clawhub:tobeyrebecca/toby-translate
+pnpm run skills migrate
+pnpm run skills migrate --store D:/backup/skills-store.sqlite
+pnpm run skills check
 ```
 
-Để cài riêng một gói, đặt `$skillDir` thành thư mục tương ứng trong bảng. Mẫu PowerShell tự chọn cờ theo loại pin.
-
-```powershell
-$skillDir = 'skills/translation/translate-agent'
-$pin = Get-Content -Raw "$skillDir/pin.json" | ConvertFrom-Json
-$revision = if ($pin.commit) { @('--commit', $pin.commit) } else { @('--version', $pin.version) }
-$installArgs = @('install', $pin.canonicalId) + $revision + @('--profile', "$skillDir/profile.json")
-pnpm run skills @installArgs
-```
-
-Kiểm tra trạng thái `staged`, verdict `clean`, danh sách file, capability và trường `sha256` khớp `rawManifestSha256` trong pin trước khi kích hoạt. Lần kích hoạt dùng lại chính bytes đã staging và cùng profile.
-
-```powershell
-pnpm run skills @installArgs --activate --expect-sha256 $pin.rawManifestSha256
-pnpm run skills list --json
-```
-
-Khi cập nhật, dùng `update` thay `install` ở cả hai bước, với pin và profile mới. Khi gỡ, có thể thêm `--revoke` để chặn digest đó trên mọi ID dùng chung bundle. Kho giữ các bản đã tải để audit và rollback.
-
-```powershell
-pnpm run skills remove $pin.canonicalId
-```
-
-Để rollback, lấy SHA-256 của một generation đã từng được duyệt. Thay giá trị mẫu trước khi chạy. Triển khai lại pin và profile runtime tương ứng với generation đó để Discord nhận bản cũ.
-
-```powershell
-$previousSha256 = '<sha256-của-generation-đã-duyệt>'
-pnpm run skills rollback $pin.canonicalId --expect-sha256 $previousSha256
-```
-
-Profile CLI có thể đặt `alias`, `category`, `intentProfile` và `allowedCapabilities`. Mặc định gói chưa có alias và chưa được cấp công cụ. Runtime còn đối chiếu profile, digest và quyền tại từng lượt. Skill ngoài chạy như hướng dẫn văn bản trong chat. Quét tĩnh hỗ trợ cách ly gói có vấn đề. Khi tài liệu upstream của summarize nhắc `fetch-content`, chỉ cài gói summarize. Bản tóm tắt qua reply vào tin có URL cũng có luồng Discord sẵn có.
+Sau khi `check` báo mọi skill `ok`, có thể chuyển file SQLite cũ vào nơi lưu bản sao lưu. Bot không còn đọc file này.
 
 ### Thay thế các skill bundled cũ
 
@@ -283,9 +277,10 @@ Xem `/alya trace` trong kênh pilot. Ghép `discord_action_audit.action_id` vớ
 | --- | --- | --- |
 | DB chính | `data/alya.sqlite` | Kênh được phép, bản lưu và chỉ mục FTS, tùy chọn bộ nhớ, cache ảnh, lịch, ledger, trace và audit Discord |
 | Mem0 | `data/alya.sqlite.mem0` | Ký ức và vector. Đường dẫn là `SQLITE_PATH` thêm hậu tố `.mem0`. |
-| Kho skill ngoài | `data/skills-store.sqlite` | Bundle, pin, staging, phiên bản đang dùng và audit |
+| Thư mục skill | `data/skills` | `SKILL.md` và tệp đi kèm, `.hub/lock.json` ghi nguồn, pin và digest của skill cài từ hub, `.bundled_manifest` |
+| Kho skill cũ | `data/skills-store.sqlite` | Chỉ còn là bản sao lưu sau khi chuyển sang thư mục skill |
 
-DB chính dùng WAL và tự áp dụng migration theo `user_version` khi mở. Trước khi nâng cấp, dừng bot và CLI đang ghi, rồi sao lưu đồng bộ các DB nói trên cùng cấu hình triển khai trong nơi có kiểm soát truy cập. Giữ file `-wal` và `-shm` đi kèm nếu còn tồn tại khi sao lưu nguội. Với bot đang chạy, dùng chức năng backup của SQLite cho từng DB và chọn thời điểm có dữ liệu nhất quán. Khi khôi phục, dừng các tiến trình trước khi thay file, khôi phục cả cấu hình đường dẫn và pin/profile tương ứng, rồi kiểm tra danh sách kênh, lịch và kho skill.
+DB chính dùng WAL và tự áp dụng migration theo `user_version` khi mở. Trước khi nâng cấp, dừng bot và CLI đang ghi, rồi sao lưu đồng bộ các DB nói trên cùng cấu hình triển khai trong nơi có kiểm soát truy cập. Giữ file `-wal` và `-shm` đi kèm nếu còn tồn tại khi sao lưu nguội. Với bot đang chạy, dùng chức năng backup của SQLite cho từng DB và chọn thời điểm có dữ liệu nhất quán. Khi khôi phục, dừng các tiến trình trước khi thay file, khôi phục cả cấu hình đường dẫn và thư mục skill, rồi kiểm tra danh sách kênh, lịch và chạy `pnpm run skills check`.
 
 Mem0 tắt telemetry. Alya có thể rút ký ức từ lời dặn rõ ràng hoặc sau khoảng 10 phút kênh im lặng kể từ đoạn trò chuyện có bot tham gia. Dùng `/memory view`, `/memory off` và `/memory forget` để kiểm soát dữ liệu trực tiếp trong máy chủ. Phạm vi xóa là dữ liệu Alya lưu trong máy chủ đó. Khi phục hồi bản sao lưu cũ, đối chiếu các yêu cầu xóa phát sinh sau thời điểm sao lưu trước khi bật lại bot.
 
