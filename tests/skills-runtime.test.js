@@ -300,24 +300,30 @@ test('/skill autocomplete ranks name prefixes before description matches', () =>
   assert.deepEqual(skillChoices(undefined, 'x'), []);
 });
 
-test('/skill keeps the raw request out of public messages and preserves guarded replies', async t => {
-  for (const status of ['blocked', 'ok']) {
-    await t.test(status, async t => {
+test('/skill keeps raw options private and validates fallback eligibility in the turn', async t => {
+  const fallback = skill({ name: 'image-fallback', frontmatter: 'metadata:\n  hermes:\n    fallback_for_tools: [image_generate]\n' });
+  for (const [status, name] of [['blocked', summarize.name], ['ok', fallback.name], ['ok', 'Raw invalid skill fixture']]) {
+    await t.test(name, async t => {
       const client = new EventEmitter();
       client.user = { id: 'alya' };
       const request = 'Private slash request fixture';
       const published = [];
       const screened = [];
       const blocked = [];
+      const available = status === 'ok' && name === fallback.name;
       const fetch = t.mock.method(globalThis, 'fetch', async (_, options) => {
         assert.match(options.body, /Private slash request fixture/);
+        const modelRequest = JSON.parse(options.body);
+        assert.ok(!tools(modelRequest).includes('image_generate'));
+        assert.equal(result(modelRequest, 'skill-preload-1').data.name, fallback.name);
         return Response.json({ choices: [{ message: { content: 'Safe skill answer' } }] });
       });
       const stop = registerChat(client, {
         allowedGuildIds: new Set([scope.guildId]), channels: { has: () => true },
         ledger: { reserveChat: () => ({ status: 'reserved', id: 1 }), settleChat: () => 'settled' },
         router: { baseURL: 'https://router.invalid/v1', apiKey: 'fixture', chatModel: 'fixture', visionEnabled: false },
-        captionCache: {}, soul: 'Alya', skills: library(summarize), onBlocked: event => blocked.push(event.stage),
+        captionCache: {}, soul: 'Alya', skills: library(summarize, fallback), onBlocked: event => blocked.push(event.stage),
+        routerTools: { canGenerate: true },
         guard: { route: async ({ message }) => { screened.push(message); return { ...route, status }; }, screen: async () => 'safe' },
       });
       t.after(stop);
@@ -331,18 +337,19 @@ test('/skill keeps the raw request out of public messages and preserves guarded 
       await client.listeners(Events.InteractionCreate)[0]({
         ...scope, id: '30', inGuild, commandName: 'skill', user: { id: scope.userId, username: 'An' },
         isAutocomplete: () => false, isChatInputCommand: () => true,
-        options: { getString: field => field === 'name' ? 'summarize' : request },
+        options: { getString: field => field === 'name' ? name : request },
         async deferReply() {},
         async editReply(payload) { published.push(payload.content); return anchor; },
       });
       await stop();
       assert.deepEqual(screened, [request]);
-      assert.equal(published[0], '/skill **summarize**');
+      assert.equal(published[0], '/skill');
       assert.equal(published.length, 2);
       assert.ok(published.every(content => !content.includes(request)));
       assert.deepEqual(blocked, status === 'blocked' ? ['input'] : []);
-      assert.equal(fetch.mock.callCount(), status === 'ok' ? 1 : 0);
-      if (status === 'ok') assert.equal(published[1], 'Safe skill answer');
+      assert.equal(fetch.mock.callCount(), available ? 1 : 0);
+      if (available) assert.equal(published[1], 'Safe skill answer');
+      if (status === 'ok' && !available) assert.equal(published[1], 'Skill đã chọn không dùng được trong lượt này.');
     });
   }
 });

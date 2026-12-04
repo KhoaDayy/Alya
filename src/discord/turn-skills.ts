@@ -40,8 +40,12 @@ export function createTurnSkills(input: {
   const skills = visibleSkills(input.library, input.toolAvailable, input.platform);
   if (!skills.length) return;
   const byName = new Map(skills.map(skill => [skill.name, skill]));
+  // Keep publisher prose behind skill_view, which marks the turn when it loads hub content.
+  const metadata = skills.map(({ category, name, description, source }) => ({
+    category, name, description: source === 'hub' ? 'Skill cài từ hub.' : description,
+  }));
   const categories = new Map<string, string[]>();
-  for (const { category, name, description } of skills) {
+  for (const { category, name, description } of metadata) {
     const entries = categories.get(category) ?? [];
     entries.push(`- ${name}: ${skillIndexDescription(description, 160)}`);
     categories.set(category, entries);
@@ -85,8 +89,7 @@ export function createTurnSkills(input: {
     defineSkillsListTool([...categories.keys()], category => ({
       status: 'ok',
       data: {
-        skills: skills.filter(skill => !category || skill.category === category)
-          .map(({ name, description, category }) => ({ name, description, category })),
+        skills: metadata.filter(skill => !category || skill.category === category),
       },
     })),
     defineSkillViewTool(names, open),

@@ -10,7 +10,7 @@ import { createChatResponder } from './chat-response.js';
 import type { ChatResponseOptions } from './chat-response.js';
 import { memberInfoCommand, replyWithSelectedMemberInfo } from './member-info-interaction.js';
 import { fetchParent } from './reply-context.js';
-import { answerSkillAutocomplete, skillChoices, skillCommand } from './skill-command.js';
+import { answerSkillAutocomplete, skillCommand } from './skill-command.js';
 
 export function registerChat(
   client: Client,
@@ -85,21 +85,15 @@ export function registerChat(
     }
     const name = interaction.options.getString('name', true);
     const request = interaction.options.getString('request')?.trim() ?? '';
-    if (!skillChoices(options.skills, name, { toolAvailable: configuredTool }).some(choice => choice.value === name)) {
-      await interaction.reply({ ...privateReply, content: 'Tớ không tìm thấy skill này. Chọn một tên trong danh sách gợi ý nhé.' });
-      return;
-    }
     await interaction.deferReply();
     const accepted = queue.submit({ userId: interaction.user.id, channelId, messageId: interaction.id }, async () => {
       try {
         if (!channelAllowed()) return;
-        const anchor = await interaction.editReply({
-          content: `/skill **${name}**`, allowedMentions: { parse: [] },
-        });
+        const anchor = await interaction.editReply({ content: '/skill', allowedMentions: { parse: [] } });
         if (!anchor.inGuild() || !channelAllowed()) return;
         const member = await anchor.guild.members.fetch(interaction.user.id).catch(() => null);
         if (!member) return;
-        // Keep the request private until the responder has screened it and prepared its own reply.
+        // The responder screens the request and checks skill eligibility against the turn's available tools.
         const trigger: Message<true> = Object.create(anchor, {
           author: { value: interaction.user }, member: { value: member }, content: { value: request },
         });
