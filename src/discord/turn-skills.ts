@@ -16,6 +16,7 @@ export function visibleSkills(
   library: SkillLibrary,
   toolAvailable: (name: string) => boolean = () => true,
   platform = currentSkillPlatform(),
+  fallbackToolAvailable = toolAvailable,
 ): LibrarySkill[] {
   let skills: readonly LibrarySkill[];
   try {
@@ -26,7 +27,7 @@ export function visibleSkills(
   }
   return skills.filter(skill => {
     const entry = skill.read('SKILL.md');
-    return entry !== undefined && isSkillVisible(skillConditions(entry), toolAvailable, platform);
+    return entry !== undefined && isSkillVisible(skillConditions(entry), toolAvailable, platform, fallbackToolAvailable);
   }).sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
 }
 

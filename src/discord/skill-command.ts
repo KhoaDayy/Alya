@@ -18,12 +18,14 @@ type ChoiceOptions = {
 
 const snapshotTtlMs = 30_000;
 const snapshots = new WeakMap<SkillLibrary, { at: number; skills: ReturnType<typeof visibleSkills> }>();
+const alwaysOffered = new Set(['get_calendar_date', 'skills_list', 'skill_view']);
 
 /** Reuse one snapshot across keystrokes so autocomplete does not reread every skill bundle per key. */
 function cachedSkills(library: SkillLibrary, toolAvailable: (name: string) => boolean, now: number) {
   const cached = snapshots.get(library);
   if (cached && now - cached.at < snapshotTtlMs) return cached.skills;
-  const skills = visibleSkills(library, toolAvailable);
+  // Turn routing has not run yet. Only guaranteed tools can rule out a fallback here.
+  const skills = visibleSkills(library, toolAvailable, undefined, name => alwaysOffered.has(name));
   snapshots.set(library, { at: now, skills });
   return skills;
 }

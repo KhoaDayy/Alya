@@ -33,11 +33,15 @@ function parseSingleObject(content: string): JsonRecord | undefined {
   }
 }
 
-function findAnswer(value: unknown, depth = 0): string | undefined {
-  if (typeof value === 'string') return value.trim() || undefined;
+type Answer = { text: string; parent: JsonRecord; key: string };
+
+function findAnswer(value: unknown, depth = 0): Answer | undefined {
   if (!isRecord(value) || depth > 4) return;
   for (const key of answerKeys) {
-    const found = Object.hasOwn(value, key) ? findAnswer(value[key], depth + 1) : undefined;
+    if (!Object.hasOwn(value, key)) continue;
+    const item = value[key];
+    if (typeof item === 'string' && item.trim()) return { text: item.trim(), parent: value, key };
+    const found = findAnswer(item, depth + 1);
     if (found) return found;
   }
   for (const [key, nested] of Object.entries(value)) {
@@ -50,17 +54,18 @@ function findAnswer(value: unknown, depth = 0): string | undefined {
 const label = (key: string) => key.replace(/[_-]+/g, ' ').trim();
 const scalar = (value: unknown) => typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean';
 
-function renderLines(value: JsonRecord, indent = ''): string[] {
+function renderLines(value: JsonRecord, indent = '', answer?: Answer): string[] {
   return Object.entries(value).flatMap(([key, item]) => {
+    if (answer?.parent === value && answer.key === key) return [];
     if (metaKeys.has(key) || item === null || item === undefined || item === '') return [];
     if (scalar(item)) return [`${indent}- ${label(key)}: ${String(item)}`];
     if (Array.isArray(item)) {
       const rows = item.flatMap(entry => scalar(entry) ? [`${indent}  - ${String(entry)}`]
-        : isRecord(entry) ? renderLines(entry, `${indent}  `) : []);
+        : isRecord(entry) ? renderLines(entry, `${indent}  `, answer) : []);
       return rows.length ? [`${indent}- ${label(key)}:`, ...rows] : [];
     }
     if (isRecord(item)) {
-      const rows = renderLines(item, `${indent}  `);
+      const rows = renderLines(item, `${indent}  `, answer);
       return rows.length ? [`${indent}- ${label(key)}:`, ...rows] : [];
     }
     return [];
@@ -72,7 +77,7 @@ export function renderStructuredReply(content: string): string {
   const object = parseSingleObject(content);
   if (!object) return content;
   const answer = findAnswer(object);
-  if (answer) return answer;
-  const lines = renderLines(object);
+  const lines = renderLines(object, '', answer);
+  if (answer) return lines.length ? `${answer.text}\n\n${lines.join('\n')}` : answer.text;
   return lines.length ? lines.join('\n') : content;
 }

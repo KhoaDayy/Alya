@@ -192,6 +192,20 @@ test('a translate-agent JSON contract reaches Discord as the translated text', a
     'Xin chào cả nhà!\nHôm nay trời đẹp.\n\n- Mục một\n- Mục hai');
 });
 
+test('a structured translation keeps requested fields beside the answer', async t => {
+  const session = chat(t, library(translate), [
+    { tool_calls: [call('open', 'skill_view', { name: 'translate-agent' })] },
+    { content: JSON.stringify({ status: 'ok', result: {
+      translated_text: 'Xin chào!', alternatives: ['Chào bạn!'], debug: 'internal detail',
+    }, explanation: 'Lời chào thân mật.', meta: { usage: 42 } }) },
+  ]);
+  const reply = await session.send('Dịch “Hello!” kèm một cách nói khác và giải thích.');
+  assert.match(reply, /^Xin chào!\n/);
+  assert.match(reply, /alternatives:[\s\S]*Chào bạn!/);
+  assert.match(reply, /explanation: Lời chào thân mật\./);
+  assert.doesNotMatch(reply, /translated text|internal detail|status|usage/);
+});
+
 test('a user who asks for JSON keeps the raw reply', async t => {
   const session = chat(t, library(translate), [
     { tool_calls: [call('open', 'skill_view', { name: 'translate-agent' })] },
@@ -328,6 +342,15 @@ test('/skill keeps raw options private and validates fallback eligibility in the
       });
       t.after(stop);
       const inGuild = () => true;
+      if (available) {
+        const choices = [];
+        await client.listeners(Events.InteractionCreate)[0]({
+          ...scope, inGuild, commandName: 'skill', isAutocomplete: () => true,
+          options: { getFocused: () => fallback.name },
+          async respond(entries) { choices.push(...entries); },
+        });
+        assert.deepEqual(choices.map(choice => choice.value), [fallback.name]);
+      }
       const anchor = {
         ...scope, id: '31', inGuild, createdTimestamp: Date.now(), attachments: new Map(),
         guild: { members: { fetch: async () => ({ displayName: 'An' }) } },
@@ -428,7 +451,9 @@ test('only loaded hub skill bodies and linked files taint a turn', async () => {
   const turn = () => createTurnSkills({ library: library(hub, bundled, { ...summarize, source: 'hub' }), toolAvailable: () => true });
   const current = turn();
   const tool = name => current.tools.find(entry => entry.definition.function.name === name);
-  await tool('skills_list').execute('{}');
+  const listed = JSON.parse(await tool('skills_list').execute('{}')).data.skills;
+  assert.equal(listed.find(skill => skill.name === bundled.name).description, bundled.description);
+  assert.match(current.index, /bundled-skill: Skill bundled-skill\./);
   await tool('skill_view').execute(JSON.stringify({ name: 'bundled-skill' }));
   assert.equal(current.tainted(), false);
   await tool('skill_view').execute(JSON.stringify({ name: 'summarize', file_path: 'references/style.md' }));
@@ -438,13 +463,14 @@ test('only loaded hub skill bodies and linked files taint a turn', async () => {
   assert.equal(preloaded.tainted(), true);
 });
 
-test('/skill choices apply Hermes conditions with the configured tools and reuse one snapshot', () => {
+test('/skill choices keep conditional fallbacks while filtering unmet requirements and guaranteed fallbacks', () => {
   const fallback = skill({ name: 'curl-search', frontmatter: 'metadata:\n  hermes:\n    fallback_for_tools: [web_search]\n' });
   const needsImages = skill({ name: 'draw', frontmatter: 'metadata:\n  hermes:\n    requires_tools: [image_generate]\n' });
+  const alwaysHidden = skill({ name: 'calendar-fallback', frontmatter: 'metadata:\n  hermes:\n    fallback_for_tools: [get_calendar_date]\n' });
   let reads = 0;
-  const counted = { list: () => { reads++; return [summarize, fallback, needsImages]; } };
+  const counted = { list: () => { reads++; return [summarize, fallback, needsImages, alwaysHidden]; } };
   const withWeb = name => name === 'web_search';
-  assert.deepEqual(skillChoices(counted, '', { toolAvailable: withWeb, now: () => 0 }).map(choice => choice.value), ['summarize']);
+  assert.deepEqual(skillChoices(counted, '', { toolAvailable: withWeb, now: () => 0 }).map(choice => choice.value), ['curl-search', 'summarize']);
   skillChoices(counted, 'su', { toolAvailable: withWeb, now: () => 1_000 });
   assert.equal(reads, 1, 'keystrokes within 30 s reuse the snapshot');
   const later = skillChoices(counted, '', { toolAvailable: () => false, now: () => 31_000 }).map(choice => choice.value);

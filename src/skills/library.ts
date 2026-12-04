@@ -101,14 +101,16 @@ export function isSkillVisible(
   conditions: SkillConditions,
   toolAvailable: (name: string) => boolean,
   platform = currentSkillPlatform(),
+  fallbackToolAvailable = toolAvailable,
 ): boolean {
-  const toolsetAvailable = (name: string) => Object.hasOwn(skillToolsets, name) && skillToolsets[name]!.some(toolAvailable);
+  const toolsetAvailable = (name: string, available: (tool: string) => boolean) =>
+    Object.hasOwn(skillToolsets, name) && skillToolsets[name]!.some(available);
   const host = normalizeSkillPlatform(platform);
   if (conditions.platforms.length && !conditions.platforms.some(name => normalizeSkillPlatform(name) === host)) return false;
   if (!conditions.requiresTools.every(toolAvailable)) return false;
-  if (!conditions.requiresToolsets.every(toolsetAvailable)) return false;
-  if (conditions.fallbackForTools.some(toolAvailable)) return false;
-  return !conditions.fallbackForToolsets.some(toolsetAvailable);
+  if (!conditions.requiresToolsets.every(name => toolsetAvailable(name, toolAvailable))) return false;
+  if (conditions.fallbackForTools.some(fallbackToolAvailable)) return false;
+  return !conditions.fallbackForToolsets.some(name => toolsetAvailable(name, fallbackToolAvailable));
 }
 
 /** Files a skill may expose through skill_view, grouped like the Hermes linked_files result. */
