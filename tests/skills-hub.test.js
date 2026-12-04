@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { skillChoices } from '../dist/discord/skill-command.js';
+import { createTurnSkills } from '../dist/discord/turn-skills.js';
 import { optionalSkillsRoot, syncBundledSkills } from '../dist/skills/bundled.js';
 import { runSkillsCli } from '../dist/skills/cli.js';
 import { openFileSkills } from '../dist/skills/fs-library.js';
@@ -36,10 +38,10 @@ function writeSkill(root, path, name, body = `Body ${name}.`, extra = {}) {
   return directory;
 }
 
-function bundle({ version = '1.0.0', body = entrypoint, extra = [] } = {}) {
+function bundle({ identifier = id, version = '1.0.0', body = entrypoint, extra = [] } = {}) {
   const files = [{ path: 'SKILL.md', bytes: Buffer.from(body) }, ...extra];
   const manifest = buildPackageManifest({
-    source: 'clawhub', canonicalId: id, resolvedVersion: version, repo: null, commit: null, subdir: null,
+    source: 'clawhub', canonicalId: identifier, resolvedVersion: version, repo: null, commit: null, subdir: null,
     artifactSha256: '1'.repeat(64), author: 'Fixture', checkedLicense: 'MIT-0', noticePaths: [], registryVerdict: 'clean',
   }, files);
   return { manifest, files };
@@ -105,7 +107,11 @@ test('hub install writes the directory, records source, pin and digest in .hub/l
   assert.equal(check.code, 1);
   assert.deepEqual(check.json().map(item => item.status), ['modified']);
 
-  const updated = await session.run('update', id, '--version', '1.1.0');
+  const kept = await session.run('update', id, '--version', '1.1.0');
+  assert.equal(kept.code, 1);
+  assert.match(kept.stderr, /edited after install/);
+  assert.match(readFileSync(join(target, 'SKILL.md'), 'utf8'), /Edited/);
+  const updated = await session.run('update', id, '--version', '1.1.0', '--force');
   assert.equal(updated.code, 0, updated.stderr);
   assert.equal(readHubLock(session.dir).installed.translate.pin, '1.1.0');
   assert.equal(readFileSync(join(target, 'SKILL.md'), 'utf8'), entrypoint);
@@ -186,12 +192,9 @@ function legacyStore(t, skills) {
   const directory = temp(t, 'alya-legacy-store-');
   const path = join(directory, 'skills-store.sqlite');
   const store = openSkillStore(path);
-  for (const { name, category, body, extra = [] } of skills) {
-    const files = [{ path: 'SKILL.md', bytes: Buffer.from(`---\nname: ${name}\ndescription: Mô tả ${name}\n---\n${body}\n`) }, ...extra];
-    const manifest = buildPackageManifest({
-      source: 'clawhub', canonicalId: `clawhub:fixture/${name}`, resolvedVersion: '1.0.0', repo: null, commit: null, subdir: null,
-      artifactSha256: '1'.repeat(64), author: 'Fixture', checkedLicense: 'MIT-0', noticePaths: [], registryVerdict: 'clean',
-    }, files);
+  for (const { name, upstreamName = name, identifier = `clawhub:fixture/${name}`, category, body, extra = [] } of skills) {
+    const { manifest, files } = bundle({ identifier, extra,
+      body: `---\nname: ${upstreamName}\ndescription: Mô tả ${name}\n---\n${body}\n` });
     const operator = { alias: name, category, intentProfile: name, allowedCapabilities: [] };
     const change = store.beginChange('install', manifest.canonicalId);
     assert.equal(store.stage(change, { manifest, files }, operator).status, 'staged');
@@ -220,6 +223,32 @@ test('migration exports every active SQLite skill with digest verification and k
   assert.equal(fileHash(storePath), before, 'the SQLite store stays as an untouched backup');
   assert.equal((await migrateSkillStore({ dir, storePath })).status, 'already-migrated');
   assert.equal((await migrateSkillStore({ dir, storePath: join(dir, 'missing.sqlite') })).status, 'no-store');
+});
+
+test('migration preserves distinct aliases for skills with a shared upstream name, including after update', async t => {
+  const alphaId = 'clawhub:first/shared';
+  const storePath = legacyStore(t, [
+    { name: 'alpha', upstreamName: 'shared', identifier: alphaId, category: 'research', body: 'Alpha body' },
+    { name: 'beta', upstreamName: 'shared', identifier: 'clawhub:second/shared', category: 'research', body: 'Beta body' },
+  ]);
+  const dir = join(temp(t), 'skills');
+  assert.equal((await migrateSkillStore({ dir, storePath })).status, 'migrated');
+  const library = openFileSkills({ dir, external: [] });
+  assert.deepEqual(skillChoices(library, '').map(choice => choice.value), ['alpha', 'beta']);
+  const turn = createTurnSkills({ library, toolAvailable: () => true });
+  const view = turn.tools.find(tool => tool.definition.function.name === 'skill_view');
+  for (const [name, body] of [['alpha', 'Alpha body'], ['beta', 'Beta body']]) {
+    const response = JSON.parse(await view.execute(JSON.stringify({ name })));
+    assert.match(response.data.content, /name: shared/);
+    assert.ok(response.data.content.includes(body));
+  }
+  const update = bundle({ identifier: alphaId, version: '1.1.0', body: '---\nname: shared\ndescription: Shared skill\n---\nUpdated body\n' });
+  const code = await runSkillsCli(['update', alphaId, '--version', '1.1.0'], {
+    dir, resolveSkillPackage: async () => update, stdout() {}, stderr: error => assert.fail(error),
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(Object.keys(readHubLock(dir).installed), ['alpha', 'beta']);
+  assert.match(library.list().find(skill => skill.name === 'alpha').read('SKILL.md'), /Updated body/);
 });
 
 test('migration never overwrites a different local skill and retries until complete', async t => {
@@ -259,4 +288,53 @@ test('CLI help runs without creating a skills directory and rejects malformed ar
     assert.equal((await session.run(...args)).code, 2, args.join(' '));
   }
   assert.deepEqual(session.requests, []);
+});
+
+test('uninstalling a hub skill that is also bundled stays uninstalled after the next sync', async t => {
+  const root = temp(t);
+  writeSkill(root, 'translation/translate', 'translate', 'Bundled copy.');
+  const session = cli(t);
+  assert.equal((await session.run('install', id, '--version', '1.0.0', '--category', 'translation')).code, 0);
+  syncBundledSkills(session.dir, root);
+  assert.match(readFileSync(join(session.dir, 'translation', 'translate', 'SKILL.md'), 'utf8'), /Preserve formatting/);
+  assert.equal((await session.run('uninstall', 'translate')).code, 0);
+  const again = syncBundledSkills(session.dir, root);
+  assert.deepEqual(again.copied, []);
+  assert.equal(existsSync(join(session.dir, 'translation', 'translate')), false);
+});
+
+test('a package with a dotfile installs and checks clean, and a local folder with the same frontmatter name blocks it', async t => {
+  const withDotfile = cli(t, async request => bundle({ version: request.version, extra: [{ path: '.editorconfig', bytes: Buffer.from('root = true') }] }));
+  const installed = await withDotfile.run('install', id, '--version', '1.0.0');
+  assert.equal(installed.code, 0, installed.stderr);
+  assert.deepEqual((await withDotfile.run('check', '--json')).json().map(item => item.status), ['ok']);
+  assert.ok(!openFileSkills({ dir: withDotfile.dir, external: [] }).list()[0].files.includes('.editorconfig'));
+
+  const session = cli(t);
+  writeSkill(session.dir, 'mine/other-folder', 'translate', 'Mine.');
+  const blocked = await session.run('install', id, '--version', '1.0.0');
+  assert.equal(blocked.code, 1);
+  assert.match(blocked.stderr, /local skill named translate/);
+});
+
+test('skills report where they came from: hub, bundled or local', async t => {
+  const root = temp(t);
+  writeSkill(root, 'research/alpha', 'alpha');
+  const session = cli(t);
+  assert.equal((await session.run('install', id, '--version', '1.0.0')).code, 0);
+  syncBundledSkills(session.dir, root);
+  writeSkill(session.dir, 'mine/own', 'own');
+  const sources = Object.fromEntries(openFileSkills({ dir: session.dir, external: [] }).list().map(skill => [skill.name, skill.source]));
+  assert.deepEqual(sources, { alpha: 'bundled', own: 'local', translate: 'hub' });
+});
+
+test('a rerun of an incomplete migration keeps edits to skills it already migrated', async t => {
+  const storePath = legacyStore(t, [{ name: 'alpha', category: 'research', body: 'Stored' }]);
+  const dir = join(temp(t), 'skills');
+  assert.equal((await migrateSkillStore({ dir, storePath })).status, 'migrated');
+  writeSkill(dir, 'research/alpha', 'alpha', 'Operator edit');
+  const rerun = await migrateSkillStore({ dir, storePath, force: true });
+  assert.deepEqual(rerun.skills.map(skill => skill.status), ['kept-edited']);
+  assert.equal(rerun.status, 'migrated');
+  assert.match(readFileSync(join(dir, 'research', 'alpha', 'SKILL.md'), 'utf8'), /Operator edit/);
 });

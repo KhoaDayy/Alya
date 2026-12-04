@@ -41,8 +41,13 @@ export function syncBundledSkills(dir: string, root = bundledSkillsRoot): Bundle
   }));
   for (const { directory, category } of findSkillDirectories(root)) {
     const skill = loadSkillDirectory(directory, category);
-    if (!skill || Object.hasOwn(hubInstalled, skill.name)) continue;
+    if (!skill) continue;
     const bundledHash = directoryDigest(directory);
+    if (Object.hasOwn(hubInstalled, skill.name)) {
+      // Hub-managed, but remember the name so an uninstall counts as a deletion and is not re-seeded.
+      if (!manifest.has(skill.name)) manifest.set(skill.name, bundledHash);
+      continue;
+    }
     const current = present.get(skill.name);
     if (!current) {
       if (manifest.has(skill.name)) continue;

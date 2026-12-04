@@ -1,9 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
 import { z } from 'zod';
 import { describeSkill } from './library.js';
-import { findSkillDirectories } from './fs-library.js';
-import { directoryDigest, installSkillFiles, readHubLock, SkillHubError } from './hub.js';
+import { findSkillByName } from './fs-library.js';
+import { directoryDigest, installSkillFiles, readHubLock, SkillHubError, SkillModifiedError } from './hub.js';
 import { decodePackageText, parsePackageManifest, verifyPackageManifest } from './package-manifest.js';
 import type { PackageFile } from './package-manifest.js';
 
@@ -15,7 +15,7 @@ export type MigratedSkill = {
   name: string;
   identifier: string;
   contentHash: string;
-  status: 'written' | 'already-present' | 'conflict' | 'invalid';
+  status: 'written' | 'already-present' | 'kept-edited' | 'conflict' | 'invalid';
 };
 
 const markerSchema = z.object({ from: z.string(), migratedAt: z.string(), skills: z.array(z.unknown()) });
@@ -53,7 +53,7 @@ export async function migrateSkillStore(options: {
   try {
     for (const { lock, files } of store.listActive()) {
       if (lock.verdict !== 'clean') continue;
-      const { alias: _alias, category, scannerVersion: _scanner, verdict: _verdict, allowedCapabilities: _capabilities,
+      const { alias, category, scannerVersion: _scanner, verdict: _verdict, allowedCapabilities: _capabilities,
         intentProfile: _profile, ...fields } = lock;
       const packageFiles: PackageFile[] = [...files].map(([path, bytes]) => ({ path, bytes }));
       let identifier = String(fields.canonicalId ?? 'unknown');
@@ -61,22 +61,27 @@ export async function migrateSkillStore(options: {
       try {
         const manifest = verifyPackageManifest(parsePackageManifest(fields), packageFiles);
         identifier = manifest.canonicalId;
-        skillName = describeSkill(decodePackageText(files.get('SKILL.md')!)).name;
+        const upstreamName = describeSkill(decodePackageText(files.get('SKILL.md')!)).name;
+        skillName = typeof alias === 'string' ? alias : upstreamName;
         const existing = readHubLock(options.dir).installed[skillName];
-        const local = findSkillDirectories(options.dir).find(found => found.directory.endsWith(`${sep}${skillName}`));
+        const local = findSkillByName(options.dir, skillName);
         if (!existing && local) {
-          const same = directoryDigest(local.directory) === manifest.rawManifestSha256;
+          const same = directoryDigest(local) === manifest.rawManifestSha256;
           skills.push({ name: skillName, identifier, contentHash: manifest.rawManifestSha256, status: same ? 'already-present' : 'conflict' });
           continue;
         }
         const result = installSkillFiles({
           dir: options.dir, source: manifest.source, identifier, pin: manifest.commit ?? manifest.resolvedVersion,
-          files: packageFiles, category: typeof category === 'string' ? category : undefined, license: manifest.checkedLicense,
+          files: packageFiles, installedName: skillName, category: typeof category === 'string' ? category : undefined,
+          license: manifest.checkedLicense,
           author: manifest.author, manifest, expectSha256: manifest.rawManifestSha256, migratedFrom: storePath, now: options.now,
         });
         skills.push({ name: skillName, identifier, contentHash: result.entry.content_hash, status: result.changed ? 'written' : 'already-present' });
       } catch (error) {
-        if (error instanceof SkillHubError && /already installed from/.test(error.message)) {
+        if (error instanceof SkillModifiedError) {
+          // Already migrated and edited since: keep the edit.
+          skills.push({ name: skillName, identifier, contentHash: String(fields.rawManifestSha256 ?? ''), status: 'kept-edited' });
+        } else if (error instanceof SkillHubError && /already installed from/.test(error.message)) {
           skills.push({ name: skillName, identifier, contentHash: '', status: 'conflict' });
         } else {
           skills.push({ name: skillName, identifier, contentHash: '', status: 'invalid' });
@@ -86,7 +91,7 @@ export async function migrateSkillStore(options: {
   } finally {
     store.close();
   }
-  const complete = skills.every(skill => skill.status === 'written' || skill.status === 'already-present');
+  const complete = skills.every(skill => ['written', 'already-present', 'kept-edited'].includes(skill.status));
   if (complete) {
     mkdirSync(join(options.dir, '.hub'), { recursive: true });
     writeFileSync(migrationMarkerPath(options.dir), `${JSON.stringify({

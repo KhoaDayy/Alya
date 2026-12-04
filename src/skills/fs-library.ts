@@ -32,7 +32,11 @@ export function readSkillText(path: string): string | undefined {
 }
 
 /** Relative POSIX paths of the regular files inside a skill directory, skipping hidden entries and links. */
-export function listSkillFiles(directory: string): string[] {
+/**
+ * Relative POSIX paths of the regular files inside a skill directory, skipping links. The runtime hides dotfiles; digests
+ * include them so an installed package that ships one still matches its manifest.
+ */
+export function listSkillFiles(directory: string, options: { includeHidden?: boolean } = {}): string[] {
   const files: string[] = [];
   const walk = (current: string, depth: number) => {
     let entries;
@@ -42,7 +46,7 @@ export function listSkillFiles(directory: string): string[] {
       return;
     }
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      if (hidden(entry.name) || files.length >= skillFileLimits.files) continue;
+      if ((hidden(entry.name) && !(options.includeHidden && entry.name !== '.git')) || files.length >= skillFileLimits.files) continue;
       const path = join(current, entry.name);
       if (entry.isDirectory() && depth < skillFileLimits.depth) walk(path, depth + 1);
       else if (entry.isFile()) files.push(relative(directory, path).split(sep).join('/'));
@@ -88,7 +92,9 @@ function isDirectory(path: string) {
 const categoryName = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/u;
 
 /** Load one skill directory. Returns undefined when SKILL.md is missing or its frontmatter is invalid. */
-export function loadSkillDirectory(directory: string, category: string): LibrarySkill | undefined {
+export function loadSkillDirectory(
+  directory: string, category: string, source: LibrarySkill['source'] = 'local',
+): LibrarySkill | undefined {
   const entry = readSkillText(join(directory, 'SKILL.md'));
   if (entry === undefined) return;
   let described: { name: string; description: string };
@@ -101,6 +107,7 @@ export function loadSkillDirectory(directory: string, category: string): Library
   return {
     ...described,
     category: categoryName.test(category) ? category : 'general',
+    source,
     digest: createHash('sha256').update(entry).digest('hex'),
     files,
     read(path: string) {
@@ -126,12 +133,53 @@ export function openFileSkills(options: { dir?: string; external?: readonly stri
     list() {
       const byName = new Map<string, LibrarySkill>();
       for (const root of dirs) {
+        const hubNames = installedNames(root);
+        const bundledNames = bundledNamesIn(join(root, '.bundled_manifest'));
         for (const { directory, category } of findSkillDirectories(root)) {
-          const skill = loadSkillDirectory(directory, category);
-          if (skill && !byName.has(skill.name)) byName.set(skill.name, skill);
+          const name = directory.split(sep).at(-1)!;
+          const installedName = hubNames.get(relative(root, directory).split(sep).join('/'));
+          const source = installedName ? 'hub' : bundledNames.has(name) ? 'bundled' : 'local';
+          const skill = loadSkillDirectory(directory, category, source);
+          if (!skill) continue;
+          const visibleName = installedName ?? skill.name;
+          if (!byName.has(visibleName)) byName.set(visibleName, { ...skill, name: visibleName });
         }
       }
       return [...byName.values()];
     },
   };
+}
+
+/** Map installed paths to hub names. Read leniently: a missing or unreadable lock lists nothing. */
+function installedNames(root: string): Map<string, string> {
+  try {
+    const value: unknown = JSON.parse(readFileSync(join(root, '.hub', 'lock.json'), 'utf8'));
+    const installed = value && typeof value === 'object' && 'installed' in value ? (value as { installed: unknown }).installed : undefined;
+    const names = new Map<string, string>();
+    if (installed && typeof installed === 'object') {
+      for (const [name, entry] of Object.entries(installed)) {
+        if (entry && typeof entry.install_path === 'string') names.set(entry.install_path, name);
+      }
+    }
+    return names;
+  } catch {
+    return new Map();
+  }
+}
+
+function bundledNamesIn(path: string): Set<string> {
+  try {
+    return new Set(readFileSync(path, 'utf8').split(/\r?\n/).map(line => line.split(':')[0]!).filter(Boolean));
+  } catch {
+    return new Set();
+  }
+}
+
+/** The directory of a skill with this installed name or, for unmanaged skills, its frontmatter name. */
+export function findSkillByName(root: string, name: string): string | undefined {
+  const hubNames = installedNames(root);
+  return findSkillDirectories(root).find(({ directory, category }) => {
+    const installedName = hubNames.get(relative(root, directory).split(sep).join('/'));
+    return (installedName ?? loadSkillDirectory(directory, category)?.name) === name;
+  })?.directory;
 }

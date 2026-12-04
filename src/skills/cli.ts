@@ -19,14 +19,14 @@ const sha1 = /^[a-f\d]{40}(?![\s\S])/;
 const sha256 = /^[a-f\d]{64}(?![\s\S])/;
 const options = {
   version: { type: 'string' }, commit: { type: 'string' }, category: { type: 'string' },
-  'expect-sha256': { type: 'string' }, store: { type: 'string' }, json: { type: 'boolean' },
+  'expect-sha256': { type: 'string' }, store: { type: 'string' }, json: { type: 'boolean' }, force: { type: 'boolean' },
   help: { type: 'boolean', short: 'h' },
 } as const;
 const usage = `Usage: pnpm run skills <command>
   list [--json]
   install <id> (--version <semver> | --commit <40-hex>) [--category <name>] [--expect-sha256 <digest>]
   install official/<category>/<name>
-  update  <id> (--version <semver> | --commit <40-hex>) [--expect-sha256 <digest>]
+  update  <id> (--version <semver> | --commit <40-hex>) [--expect-sha256 <digest>] [--force]
   uninstall <name>
   check [--json]
   migrate [--store <path>]
@@ -74,7 +74,7 @@ function safeJson(value: unknown, indent?: number): string {
 }
 
 const commandFlags: Record<string, readonly string[]> = {
-  list: ['json'], install: ['version', 'commit', 'category', 'expect-sha256'], update: ['version', 'commit', 'expect-sha256'],
+  list: ['json'], install: ['version', 'commit', 'category', 'expect-sha256', 'force'], update: ['version', 'commit', 'expect-sha256', 'force'],
   uninstall: [], check: ['json'], migrate: ['store'], 'sync-bundled': [],
 };
 const positionalCount: Record<string, number> = { list: 1, install: 2, update: 2, uninstall: 2, check: 1, migrate: 1, 'sync-bundled': 1 };
@@ -164,7 +164,7 @@ export async function runSkillsCli(args: readonly string[], dependencies: CliDep
       throw new SkillHubError('Resolved skill source or pin does not match the request.');
     }
     const { name, entry, changed } = installSkillPackage(dir, pkg, {
-      category: values.category ?? installed?.[1].category, expectSha256: expected,
+      installedName: installed?.[0], category: values.category ?? installed?.[1].category, expectSha256: expected, force: values.force,
     });
     const { manifest: _manifest, ...summary } = entry;
     out(`${safeJson({ name, ...summary, changed }, 2)}\n`);

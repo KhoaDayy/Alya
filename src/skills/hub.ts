@@ -4,7 +4,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { validateExternalSkillFrontmatter } from './catalog.js';
 import { describeSkill } from './library.js';
-import { findSkillDirectories, listSkillFiles } from './fs-library.js';
+import { findSkillByName, listSkillFiles } from './fs-library.js';
 import { decodePackageText, packageContentDigest, sha256, verifyPackageManifest } from './package-manifest.js';
 import type { PackageFile, PackageManifest, SkillPackage } from './package-manifest.js';
 import { scanSkillPackage, scannerVersion, skillCapabilities } from './static-scan.js';
@@ -69,7 +69,7 @@ export function writeHubLock(dir: string, lock: HubLock): void {
 
 /** Read the files of a skill directory as package files. */
 export function readSkillDirectory(directory: string): PackageFile[] {
-  return listSkillFiles(directory).map(path => ({ path, bytes: readFileSync(join(directory, ...path.split('/'))) }));
+  return listSkillFiles(directory, { includeHidden: true }).map(path => ({ path, bytes: readFileSync(join(directory, ...path.split('/'))) }));
 }
 
 export function directoryDigest(directory: string): string {
@@ -132,6 +132,7 @@ type InstallInput = {
   pin: string | null;
   files: readonly PackageFile[];
   directoryName?: string;
+  installedName?: string;
   category?: string;
   license?: string | null;
   author?: string | null;
@@ -139,13 +140,20 @@ type InstallInput = {
   registryVerdict?: string | null;
   expectSha256?: string;
   migratedFrom?: string;
+  /** Replace a hub skill whose files were edited since install. Without it the edit is kept and the install fails. */
+  force?: boolean;
   now?: () => Date;
 };
+
+export class SkillModifiedError extends SkillHubError {}
 
 /** Install verified files into <dir>/<category>/<name> and record them in .hub/lock.json. */
 export function installSkillFiles(input: InstallInput): { name: string; entry: HubLockEntry; changed: boolean } {
   const { dir, files } = input;
-  const skillName = packageName(files, input.directoryName);
+  const upstreamName = packageName(files, input.directoryName);
+  const installedName = name.safeParse(input.installedName ?? upstreamName);
+  if (!installedName.success) throw new SkillHubError('Invalid installed skill name.');
+  const skillName = installedName.data;
   const contentHash = packageContentDigest(files);
   if (input.expectSha256 && input.expectSha256 !== contentHash) {
     throw new SkillHubError(`The fetched skill digest ${contentHash} does not match --expect-sha256.`);
@@ -158,13 +166,20 @@ export function installSkillFiles(input: InstallInput): { name: string; entry: H
   if (current && current.identifier !== input.identifier) {
     throw new SkillHubError(`Skill ${skillName} is already installed from ${current.identifier}.`);
   }
-  const existing = findSkillDirectories(dir).find(found => found.directory.endsWith(`${sep}${skillName}`));
+  const existing = findSkillByName(dir, skillName);
   const installPath = current?.install_path ?? `${skillCategory.data}/${skillName}`;
   if (!current && existing) {
     throw new SkillHubError(`A local skill named ${skillName} already exists. Remove or rename it before installing.`);
   }
   const target = join(dir, ...installPath.split('/'));
-  const changed = !existsSync(target) || directoryDigest(target) !== contentHash;
+  const onDisk = existsSync(target) ? directoryDigest(target) : undefined;
+  if (!current && onDisk !== undefined && onDisk !== contentHash) {
+    throw new SkillHubError(`Skill ${skillName} is already installed from another directory entry.`);
+  }
+  const changed = onDisk !== contentHash;
+  if (changed && current && onDisk !== undefined && onDisk !== current.content_hash && !input.force) {
+    throw new SkillModifiedError(`Skill ${skillName} was edited after install. Keep the edit, or pass --force to replace it.`);
+  }
   if (changed) writeSkillDirectory(dir, target, files, contentHash);
   const now = (input.now ?? (() => new Date()))().toISOString();
   const entry: HubLockEntry = {
@@ -190,13 +205,17 @@ export function installSkillFiles(input: InstallInput): { name: string; entry: H
 }
 
 /** Install a package fetched by a pinned source adapter. */
-export function installSkillPackage(dir: string, pkg: SkillPackage, options: { category?: string; expectSha256?: string; now?: () => Date } = {}) {
+export function installSkillPackage(
+  dir: string, pkg: SkillPackage,
+  options: { installedName?: string; category?: string; expectSha256?: string; force?: boolean; now?: () => Date } = {},
+) {
   const manifest = verifyPackageManifest(pkg.manifest, pkg.files);
   const directoryName = (manifest.subdir && manifest.subdir !== '.' ? manifest.subdir : manifest.canonicalId).split(/[/:]/).at(-1);
   return installSkillFiles({
     dir, source: manifest.source, identifier: manifest.canonicalId, pin: manifest.commit ?? manifest.resolvedVersion,
-    files: pkg.files, directoryName, category: options.category, license: manifest.checkedLicense, author: manifest.author,
-    manifest, registryVerdict: manifest.registryVerdict, expectSha256: options.expectSha256 ?? manifest.rawManifestSha256, now: options.now,
+    files: pkg.files, directoryName, installedName: options.installedName, category: options.category,
+    license: manifest.checkedLicense, author: manifest.author,
+    manifest, registryVerdict: manifest.registryVerdict, expectSha256: options.expectSha256 ?? manifest.rawManifestSha256, force: options.force, now: options.now,
   });
 }
 
