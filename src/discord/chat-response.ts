@@ -119,15 +119,6 @@ export type ChatTurnRequest = {
 };
 
 type RouteFlags = { needsWeb: boolean; wantsImage: boolean; uncertain: boolean; canSearchHistory: boolean };
-const sameRoute = (a: RouteFlags, b: RouteFlags) =>
-  a.needsWeb === b.needsWeb && a.wantsImage === b.wantsImage && a.uncertain === b.uncertain && a.canSearchHistory === b.canSearchHistory;
-/** The route of ordinary chat, used to start the first model call while a slow input check is still running. */
-const predictedRoute: RouteFlags = { needsWeb: false, wantsImage: false, uncertain: false, canSearchHistory: false };
-/**
- * How long a ready turn waits for the input check before speculating. A healthy check (about 0.3 s) finishes first, so only a
- * slow check, such as the model fallback when Jev is down, pays for a possibly discarded model call.
- */
-const speculateAfterMs = 750;
 
 export function createChatResponder(options: ChatResponseOptions) {
   const { ledger, soul, guard, heartbeat, onError, chatGuidance = loadChatGuidance().guidance } = options;
@@ -253,9 +244,7 @@ export function createChatResponder(options: ChatResponseOptions) {
         .map(entry => describeMessage(entry, alyaId).content.slice(0, 2_000)),
       imageDescriptions: preparedImages?.images.flatMap(image => image.caption ? [image.caption] : []) ?? [],
     };
-    let routeSettled = false;
-    const routePromise = guard && timed('guard_route', () => guard.route(routeInput, turn))
-      .finally(() => { routeSettled = true; });
+    const routePromise = guard && timed('guard_route', () => guard.route(routeInput, turn));
     routePromise?.catch(() => {});
     let recalled: Awaited<ReturnType<MemoryService['search']>> | undefined;
     const discordReads = await discordReadsPromise;
@@ -345,7 +334,7 @@ export function createChatResponder(options: ChatResponseOptions) {
     }
     type Prepared = ReturnType<typeof prepare>;
 
-    const run = (prepared: Prepared, control: { signal?: AbortSignal; gate?: Promise<boolean> } = {}) => {
+    const run = (prepared: Prepared) => {
       const { research, registry, skills } = prepared;
       return runChatTurn(router, ledger, {
         model: useVision ? options.router.visionModel : options.router.chatModel,
@@ -354,7 +343,6 @@ export function createChatResponder(options: ChatResponseOptions) {
         messages: prepared.messages,
         guildId: message.guildId,
         userId: message.author.id,
-        signal: control.signal,
       }, registry, () => canContinue() && !blockedTool, async (tool, output, execution) => {
         const recheckMetadata = discordReads?.rechecks.get(tool);
         if (blockedTool || (!recheckMetadata && !['search_history', 'search_recent_messages', 'recent_history', 'inspect_message_images'].includes(tool))) return output;
@@ -406,32 +394,10 @@ export function createChatResponder(options: ChatResponseOptions) {
           timer?.mark(`tool:${event.toolName ?? 'unregistered'}`, performance.now() - event.durationMs, performance.now(),
             event.status === 'error' ? event.code : event.status);
         },
-        gate: control.gate,
       });
     };
 
-    // When the input check is still running once the turn is ready, start the first model call with the route of ordinary
-    // chat. The gate holds every tool call and the answer until the verdict, and a different verdict discards the call.
-    let speculative: { prepared: Prepared; result: ReturnType<typeof run>; abort: AbortController } | undefined;
-    const canSpeculate = !needsRecall && !request.skills?.length;
-    if (routePromise && !routeSettled && canSpeculate) {
-      await Promise.race([routePromise.catch(() => {}), new Promise(resolve => setTimeout(resolve, speculateAfterMs).unref())]);
-    }
-    if (routePromise && !routeSettled && canSpeculate && channelAllowed()) {
-      const abort = new AbortController();
-      const prepared = prepare(predictedRoute);
-      const gate = routePromise.then(value => value.status === 'ok' && sameRoute(value, predictedRoute), () => false);
-      const result = run(prepared, { signal: abort.signal, gate });
-      // The provider can fail before the guard returns. Keep the original promise for the selected route.
-      result.catch(() => {});
-      speculative = { prepared, abort, result };
-      timer?.mark('speculative_model', performance.now(), performance.now());
-    }
     const route = routePromise && await routePromise;
-    if (speculative && (route?.status !== 'ok' || !sameRoute(route, predictedRoute))) {
-      speculative.abort.abort();
-      speculative = undefined;
-    }
     if (route?.status === 'blocked') return refuse('input');
     if (route?.status === 'limit') return send(limitReply, false);
     if (route && route.status !== 'ok') {
@@ -449,7 +415,7 @@ export function createChatResponder(options: ChatResponseOptions) {
       });
       if (recalled?.personal.length || recalled?.shared.length) hasUntrustedInput = true;
     }
-    const prepared = speculative?.prepared ?? prepare(route);
+    const prepared = prepare(route);
     const { research, skills, messages } = prepared;
     if (request.skills?.length) {
       const preload = skills?.preload(request.skills);
@@ -457,7 +423,7 @@ export function createChatResponder(options: ChatResponseOptions) {
       messages.push(...preload);
       if (skills?.tainted()) hasUntrustedInput = true;
     }
-    const result = await (speculative?.result ?? run(prepared));
+    const result = await run(prepared);
     if (!canContinue()) return;
     if (blockedTool) return refuse('tool');
     if (result?.status === 'limit' || result?.status === 'timeout') return send(limitReply, false);

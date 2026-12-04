@@ -142,47 +142,39 @@ test('typing starts on receipt and every stage of the turn is recorded', async t
   assert.equal('isAlya' in transcript.message, false, 'isAlya is sent only for Alya\'s own messages');
 });
 
-test('a slow input check runs alongside the first model call, and tools wait for the verdict', async t => {
+test('the first model call and tools wait for a slow input verdict', async t => {
   const session = await harness(t, { routeMs: 1200, model: count => count === 1 ? searchCall : { content: 'Sơn Tùng vẫn nổi [S1].' } });
   await session.send('Sơn Tùng dạo này thế nào?');
-  const [route] = session.requests.filter(request => request.kind === 'route');
   const [firstModel] = session.requests.filter(request => request.kind === 'model');
-  assert.ok(firstModel.at < session.routeAnsweredAt(), 'the first model call starts before the verdict');
-  assert.ok(firstModel.at - route.at < 1000);
+  assert.ok(firstModel.at >= session.routeAnsweredAt());
   assert.equal(session.searches.length, 1);
   assert.ok(session.searches[0].at >= session.routeAnsweredAt(), 'no tool runs before the verdict');
-  assert.equal(session.requests.filter(request => request.kind === 'model').length, 2, 'the speculative call is reused');
-  assert.ok(session.turnTimings.recent()[0].stages.some(stage => stage.stage === 'speculative_model'));
+  assert.equal(session.requests.filter(request => request.kind === 'model').length, 2);
 });
 
-test('a speculative provider failure before the verdict reaches the turn error handler', async t => {
-  const session = await harness(t, { routeMs: 1500, model: () => ({}), modelStatus: 503 });
+test('a provider failure after the verdict reaches the turn error handler', async t => {
+  const session = await harness(t, { model: () => ({}), modelStatus: 503 });
   const { reply } = await session.send('chào Alya');
   const [model] = session.requests.filter(request => request.kind === 'model');
   const [error] = session.events.filter(event => event.kind === 'error');
-  assert.ok(model.at < session.routeAnsweredAt());
+  assert.ok(model.at >= session.routeAnsweredAt());
   assert.ok(error.at >= session.routeAnsweredAt());
   assert.equal(session.turnTimings.recent()[0].outcome, 'error');
   assert.equal(reply, undefined);
 });
 
-test('a blocking verdict discards the speculative call before any tool runs', async t => {
+test('a slow blocking verdict sends no prompt to the reply model', async t => {
   const session = await harness(t, { routeMs: 1200, routeScores: { nsfw: 0.95 }, model: () => searchCall });
   const { reply } = await session.send('nội dung bị chặn');
   assert.equal(reply, 'Mấy nội dung 18+ thì tớ xin kiếu nhé.');
-  await delay(100);
   assert.deepEqual(session.searches, []);
-  assert.ok(session.requests.filter(request => request.kind === 'model').length <= 1);
+  assert.equal(session.requests.filter(request => request.kind === 'model').length, 0);
 });
 
-test('a different verdict aborts the speculative call and answers with the routed tools', async t => {
+test('a slow web verdict makes one model call with the routed tools', async t => {
   const session = await harness(t, {
     routeMs: 1200, routeScores: { needs_search: 0.95 },
-    model: async (count, body) => {
-      if (count === 1) {
-        await delay(600);
-        return { content: 'Câu trả lời đoán trước.' };
-      }
+    model: (_count, body) => {
       assert.ok(body.tools.some(tool => tool.function.name === 'weather_forecast'), 'the routed call offers the web route tools');
       return { content: 'Câu trả lời theo route.' };
     },
@@ -190,8 +182,8 @@ test('a different verdict aborts the speculative call and answers with the route
   const { reply } = await session.send('thời tiết Hà Nội mai thế nào?');
   assert.equal(reply, 'Câu trả lời theo route.');
   const models = session.requests.filter(request => request.kind === 'model');
-  assert.equal(models.length, 2);
-  assert.ok(models[1].at >= session.routeAnsweredAt());
+  assert.equal(models.length, 1);
+  assert.ok(models[0].at >= session.routeAnsweredAt());
 });
 
 test('model-facing schemas omit long regex patterns while validation still applies', async () => {
