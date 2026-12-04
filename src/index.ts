@@ -27,7 +27,7 @@ import { createRouterTools } from './providers/9router/tools.js';
 import { createJev } from './providers/jev.js';
 import { openStoredSkills } from './skills/external-store.js';
 import { createCaptionCache } from './vision/caption-cache.js';
-import { Client, Events, GatewayIntentBits, Partials } from 'discord.js';
+import { Client, Events, GatewayIntentBits, Partials, RESTEvents } from 'discord.js';
 import { readFileSync } from 'node:fs';
 import { createTurnTimings } from './db/turn-timings.js';
 import { startLoopLagSampler } from './llm/turn-timing.js';
@@ -83,6 +83,12 @@ async function main(): Promise<void> {
     const trace = createToolTrace(db);
     const turnTimings = createTurnTimings(db);
     startLoopLagSampler();
+    // discord.js waits out REST 429s silently. Log them so a slow turn's reply_context or send stage can be explained.
+    client.rest.on(RESTEvents.RateLimited, info => {
+      console.warn('Discord REST bị giới hạn tốc độ', {
+        route: info.route, method: info.method, global: info.global, retryAfterMs: info.retryAfter, limit: info.limit,
+      });
+    });
     const ai = router && createRouterClient(router);
     const jevConfig = ai && readJevConfig();
     const guard = ai && router && createGuard(ai, ledger, router.chatModel, jevConfig && createJev(jevConfig, ledger));
