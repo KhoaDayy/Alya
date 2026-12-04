@@ -57,6 +57,7 @@ export function defineWebExtractTool(router: RouterTools, context: ResearchConte
     if (!issues.length) return { status: 'ok', data: { pages } };
     if (issues.length < pages.length) return { status: 'partial', data: { pages }, issues };
     const code = issues.every(issue => issue.code === issues[0]?.code) ? issues[0]?.code : 'unavailable';
-    return { ...researchError({ code: code ?? 'unavailable', message: issues.map(issue => issue.message).join(' ') }), pages };
+    const nextStep = results.some(item => !item.ok && item.fetchFailed) ? ' Có thể nhờ người dùng dán nội dung trang.' : '';
+    return { ...researchError({ code: code ?? 'unavailable', message: issues.map(issue => issue.message).join(' ') + nextStep }), pages };
   });
 }

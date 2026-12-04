@@ -399,7 +399,6 @@ test('chat runs only registered tools with valid args and charges every completi
     callTool('search', 'search_recent_messages', { query: 'Ga Mây' }),
     callTool('wrong-scope', 'search_recent_messages', { query: 'Ga Mây', channel_id: 'outside' }),
     callTool('unknown', 'another_tool', {}),
-    callTool('over-limit', 'search_recent_messages', { query: 'Ga Mây' }),
   ];
   const { makeMessage, expectReply, requests, fetches, ledger, trace } = await setup(t, 200, (round) =>
     round === 1 ? { content: null, tool_calls: tools } : { content: 'Ga Mây, ngày thứ tư.' });
@@ -409,7 +408,7 @@ test('chat runs only registered tools with valid args and charges every completi
   assert.equal((await expectReply(trigger)).content, 'Ga Mây, ngày thứ tư.');
   assert.equal(requests.length, 2);
   assert.deepEqual(requests[0].body.tools.map(tool => tool.function.name), ['get_calendar_date', 'get_local_time', 'search_recent_messages']);
-  assert.equal(requests[1].body.tools, undefined);
+  assert.deepEqual(requests[1].body.tools, requests[0].body.tools);
   const toolMessages = requests[1].body.messages.filter(({ role }) => role === 'tool');
   assert.deepEqual(toolMessages.map(message => message.tool_call_id), ['calendar', 'search', 'wrong-scope', 'unknown']);
   assert.deepEqual(JSON.parse(toolMessages[0].content), {

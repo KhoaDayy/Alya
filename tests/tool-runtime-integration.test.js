@@ -1360,7 +1360,7 @@ test('a failed X link extraction keeps the explanation and next step in the Disc
     const [result] = results(request);
     if (!result) return completion({ tool_calls: [call('x-post', 'web_extract', { urls: [url] })] });
     assert.equal(parsedResult(result).code, 'denied');
-    assert.match(result.content, /từ chối quyền truy cập/);
+    assert.match(result.content, /từ chối quyền truy cập.*dán nội dung trang/);
     return completion({ content: `${explanation} [S999] https://unverified.example.org/` });
   });
   const respond = createChatResponder({ ledger, trace, router, guard: safeGuard, captionCache: {}, soul: 'Alya',
