@@ -3,8 +3,9 @@ import { mkdtempSync, rmSync, rmdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { createUsageLedger } from '../dist/budget/ledger.js';
-import { geminiVisionRoute, monthlyLimitPicos, reservationPicos } from '../dist/budget/pricing.js';
+import Database from 'better-sqlite3';
+import { createHarnessUsageLedger, createUsageLedger } from '../dist/budget/ledger.js';
+import { deepInfraChatRoute, geminiVisionRoute, monthlyLimitPicos, reservationPicos } from '../dist/budget/pricing.js';
 import { openDatabase } from '../dist/db/database.js';
 
 test('SQLite reserves across connections, charges actual cache usage and resets at local month start', () => {
@@ -73,4 +74,46 @@ test('vision reserves at the Gemini rate and accepts the documented successor un
   }), 'settled');
   assert.equal(ledger.summary().spent, 211_000_000);
   assert.equal(ledger.summary().reserved, 0);
+});
+
+test('harness reservations survive reopening and rollover under the original run cap', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'alya-harness-budget-'));
+  const path = join(dir, 'run.sqlite');
+  const first = new Database(path);
+  const second = new Database(path);
+  t.after(() => {
+    second.close();
+    if (first.open) first.close();
+    rmSync(dir, { recursive: true });
+  });
+  const limit = reservationPicos;
+  const january = createHarnessUsageLedger(first, limit, () => new Date('2027-01-31T16:59:59.999Z'));
+  const february = createHarnessUsageLedger(second, limit, () => new Date('2027-01-31T17:00:00.000Z'));
+  const held = january.reserveChat(deepInfraChatRoute);
+  assert.equal(held.status, 'reserved');
+  first.close();
+  assert.equal(february.reserveChat(deepInfraChatRoute).status, 'limit');
+  assert.throws(() => createHarnessUsageLedger(second, limit * 2), /differs from the saved run/);
+  assert.equal(february.settleChat(held.id, 'tencent/Hy4-flash', { prompt_tokens: 1, completion_tokens: 0 }), 'settled');
+  assert.equal(february.summary().spent, 70_000);
+  assert.equal(february.summary().reserved, 0);
+  assert.equal(february.reserveChat(deepInfraChatRoute).status, 'limit');
+});
+
+test('harness usage failures keep their reservation and stop subsequent calls', () => {
+  for (const [model, status] of [['tencent/Hy4-flash', 'missing-usage'], ['wrong/model', 'unpriced']]) {
+    const db = new Database(':memory:');
+    try {
+      const ledger = createHarnessUsageLedger(db, reservationPicos * 2);
+      assert.equal(ledger.reserveChat('unknown/route').status, 'unpriced');
+      const held = ledger.reserveChat(deepInfraChatRoute);
+      assert.equal(held.status, 'reserved');
+      assert.equal(ledger.settleChat(held.id, model, undefined), status);
+      assert.equal(ledger.reserveChat(deepInfraChatRoute).status, status);
+      assert.equal(ledger.summary().reserved, reservationPicos);
+      assert.equal(ledger.summary().requests, 1);
+    } finally {
+      db.close();
+    }
+  }
 });
