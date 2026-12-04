@@ -1,14 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import type OpenAI from 'openai';
-import { APIConnectionTimeoutError } from 'openai';
+import { APIConnectionTimeoutError, APIError } from 'openai';
 import type { ChatCompletionMessageFunctionToolCall } from 'openai/resources/chat/completions';
 import type { UsageLedger } from '../budget/ledger.js';
 import type { ToolOutcome } from '../db/tool-trace.js';
+import { errorSummary } from '../logging.js';
 import type { ToolDispatchEvent, ToolResult, ToolResultFormatter } from '../tools/contracts.js';
 import { withToolDescription } from '../tools/definition.js';
 import type { ToolRegistry } from '../tools/registry.js';
 import { formatToolResult as formatBudgetedResult, TOOL_RESULT_RESERVE_BYTES } from '../tools/result-budget.js';
-import { completeChat } from './completion.js';
+import { completeChat, userReplyTimeoutMs } from './completion.js';
 import type { ChatRequest } from './completion.js';
 import { dispatchTool, safeToolResult, toolError } from './tool-dispatch.js';
 import type { ToolScreener } from './tool-dispatch.js';
@@ -24,6 +25,46 @@ const defaults = {
   resultLimitBytes: 64 * 1024,
 };
 
+const continueReply = 'Viết tiếp đúng chỗ câu trả lời trước bị dừng. Chỉ trả về phần tiếp theo, giữ khoảng trắng hoặc xuống dòng cần thiết ở điểm nối, không nhắc lại phần đã viết.';
+const sentenceEnd = /[.!?…]+["”’»*_)\]]*(?:[ \t]*\[S\d+\])*(?=\s|$)/gi;
+
+export function completeReplyPrefix(content: string, maxLength = Infinity): string {
+  let end = 0;
+  let offset = 0;
+  let fence = 0;
+  let codeEnd = 0;
+  let closingTicks = 0;
+  for (const line of content.split('\n')) {
+    if (offset >= maxLength) break;
+    const lineEnd = offset + line.length;
+    const ticks = /^\s*(`{3,})/.exec(line)?.[1]?.length;
+    if (ticks && !fence) fence = ticks;
+    else if (fence && ticks && ticks >= fence && /^\s*`+\s*$/.test(line)) {
+      fence = 0;
+      if (lineEnd <= maxLength) end = lineEnd;
+    } else if (fence) {
+      if (lineEnd < content.length && lineEnd + 1 + fence <= maxLength && line.trim()) {
+        codeEnd = lineEnd + 1;
+        closingTicks = fence;
+      }
+    } else {
+      const listMarkerLength = /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])(?:\s+|$)/.exec(line)?.[0].length ?? 0;
+      if (listMarkerLength && lineEnd < content.length && lineEnd <= maxLength && line.slice(listMarkerLength).trim()) {
+        end = lineEnd;
+      } else {
+        for (const match of line.matchAll(sentenceEnd)) {
+          const boundary = offset + match.index + match[0].length;
+          if (boundary > maxLength) break;
+          if (match.index >= listMarkerLength) end = boundary;
+        }
+      }
+    }
+    offset += line.length + 1;
+  }
+  if (codeEnd > end) return content.slice(0, codeEnd).trimStart() + '`'.repeat(closingTicks);
+  return content.slice(0, end).trim();
+}
+
 type TurnOptions = {
   limits?: Partial<typeof defaults>;
   now?: () => number;
@@ -31,6 +72,7 @@ type TurnOptions = {
   isToolAllowed?: (name: string) => boolean;
   describeTool?: (name: string) => string | undefined;
   hasClarification?: () => boolean;
+  shouldStopContinuing?: (content: string) => boolean;
   onDispatch?: (event: ToolDispatchEvent) => void;
 };
 
@@ -71,7 +113,8 @@ export async function runChatTurn(
     now = () => performance.now(), formatToolResult = formatBudgetedResult,
     isToolAllowed, describeTool, hasClarification, onDispatch,
   } = options;
-  const limits = { ...defaults, ...options.limits };
+  const modelTimeoutMs = request.userReply ? userReplyTimeoutMs : defaults.modelTimeoutMs;
+  const limits = { ...defaults, modelTimeoutMs, ...options.limits };
   const turnId = randomUUID();
   const messages = [...request.messages];
   const usedIds = new Set<string>();
@@ -84,6 +127,39 @@ export async function runChatTurn(
     active &&= !signal?.aborted && channelAllowed();
     return active;
   };
+  async function complete(input: ChatRequest['messages'], tools?: ChatRequest['tools']) {
+    try {
+      return await withinDeadline(signal, Math.min(limits.modelTimeoutMs, remainingTime()), modelSignal =>
+        completeChat(router, ledger, { ...request, messages: input, tools, isAllowed, signal: modelSignal }));
+    } catch (error) {
+      if (error instanceof TurnInterrupted) return { status: error.code };
+      if (error instanceof APIConnectionTimeoutError) return { status: 'timeout' as const };
+      throw error;
+    }
+  }
+
+  async function finishReply(first: string) {
+    let content = first;
+    while (remainingTime() > 0 && !options.shouldStopContinuing?.(content)) {
+      if (!isAllowed()) return { status: 'cancelled' as const };
+      const next = await complete([
+        ...messages,
+        ...(content ? [{ role: 'assistant' as const, content }] : []),
+        { role: 'user', content: continueReply },
+      ]).catch((error: unknown) => {
+        if (!(error instanceof APIError)) throw error;
+        console.warn('Lỗi viết tiếp câu trả lời Alya:', errorSummary(error));
+        return undefined;
+      });
+      if (!isAllowed() || next?.status === 'cancelled') return { status: 'cancelled' as const };
+      if (next?.status !== 'ok' || remainingTime() <= 0) break;
+      if (next.finishReason !== 'length' && next.finishReason !== 'stop' && next.finishReason !== undefined) break;
+      if (!next.content?.trim()) break;
+      content += next.content;
+      if (next.finishReason !== 'length') return { ...next, content: content.trim() };
+    }
+    return { status: 'ok' as const, content: completeReplyPrefix(content), incomplete: true };
+  }
   let remainingModelRequests = limits.modelRequests;
   let remainingTurnBytes = limits.resultLimitBytes;
   let callIndex = 0;
@@ -102,24 +178,13 @@ export async function runChatTurn(
     const modelTools = describeTool
       ? definitions.map(tool => withToolDescription(tool, describeTool(tool.function.name)))
       : definitions;
-    let model;
-    try {
-      model = await withinDeadline(signal, Math.min(limits.modelTimeoutMs, remainingTime()), modelSignal =>
-        completeChat(router, ledger, {
-          ...request,
-          messages: [...messages],
-          tools: modelTools.length ? modelTools : undefined,
-          isAllowed,
-          signal: modelSignal,
-        }));
-    } catch (error) {
-      if (error instanceof TurnInterrupted) return { status: error.code };
-      if (error instanceof APIConnectionTimeoutError) return { status: 'timeout' as const };
-      throw error;
-    }
+    const model = await complete([...messages], modelTools.length ? modelTools : undefined);
     if (!isAllowed()) return { status: 'cancelled' as const };
     if (remainingTime() <= 0) return { status: 'timeout' as const };
-    if (model.status !== 'ok' || !canDispatch || !Array.isArray(model.toolCalls) || model.toolCalls.length === 0) return model;
+    if (model.status !== 'ok') return model;
+    if (request.userReply && model.finishReason === 'length') return finishReply(model.content ?? '');
+    model.content = model.content?.trim();
+    if (!canDispatch || !Array.isArray(model.toolCalls) || model.toolCalls.length === 0) return model;
     const calls = takeCalls(model.toolCalls, usedIds, remainingCalls);
     if (calls.length === 0) return model;
 

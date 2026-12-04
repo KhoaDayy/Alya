@@ -6,7 +6,7 @@ import { loadChatGuidance } from '../harness/chat-guidance.js';
 import type { ChatGuidance } from '../harness/chat-guidance.js';
 import { heartbeatRequest } from '../heartbeat/manage.js';
 import type { HeartbeatManager } from '../heartbeat/manage.js';
-import { runChatTurn } from '../llm/agent-turn.js';
+import { completeReplyPrefix, runChatTurn } from '../llm/agent-turn.js';
 import type { Guard } from '../llm/guard.js';
 import { toolError } from '../llm/tool-dispatch.js';
 import { errorSummary } from '../logging.js';
@@ -33,13 +33,16 @@ import { buildChatPrompt } from './chat-prompt.js';
 import { createChatTools, createDiscordReadTools } from './chat-tools.js';
 import { memoryText } from './memory-events.js';
 import { describeMessage, readReplyContext } from './reply-context.js';
-import { buildDiscordReply, compactSourceLinks, splitDiscordReply } from './reply-presentation.js';
+import { buildDiscordReply, compactSourceLinks, discordMessageLimit, isSourceList, splitDiscordReply } from './reply-presentation.js';
 import { createResearchTools } from './research-tools.js';
 import { asksForChannelRecap, createTurnSkills } from './turn-skills.js';
 import { ChannelType, PermissionFlagsBits } from 'discord.js';
-import type { Message } from 'discord.js';
+import type { Message, MessageReplyOptions } from 'discord.js';
 
 const limitReply = 'Tớ chưa trả lời được lúc này.';
+const incompleteReply = '(còn tiếp, hỏi thêm nếu cần)';
+const maxReplyMessages = 10;
+const lastReplyContentLimit = discordMessageLimit - incompleteReply.length - 2;
 const blockedReply = 'Mấy nội dung 18+ thì tớ xin kiếu nhé.';
 const isSnowflake = (id: string) => /^[1-9]\d{16,19}$/.test(id) && BigInt(id) <= 0xffff_ffff_ffff_ffffn;
 const historyPreview = (content: string) => content.slice(0, 360);
@@ -159,13 +162,15 @@ export function createChatResponder(options: ChatResponseOptions) {
     const memory = options.memory && canReadArchive() ? options.memory : undefined;
     const archiveHistory = memory && createArchiveHistory(memory.archive, scope, message.createdTimestamp, canReadArchiveHistory);
     const text = memoryText(message, alyaId);
-    const send = async (chunk: string, participated = true, image?: GeneratedImage) => {
+    const send = async (chunk: string, participated = true, image?: GeneratedImage, followup = false) => {
       if (!channelAllowed()) return;
-      const reply = await message.reply({
+      const payload = {
         ...buildDiscordReply(chunk, image),
         allowedMentions: { parse: [], repliedUser: false },
-        failIfNotExists: true,
-      });
+      } satisfies MessageReplyOptions;
+      const reply = followup
+        ? await message.channel.send(payload)
+        : await message.reply({ ...payload, failIfNotExists: true });
       if (participated) memory?.archive.participated(scope, message.createdTimestamp, reply.createdTimestamp);
     };
     const refuse = async (stage: ModerationEvent['stage']) => {
@@ -315,6 +320,7 @@ export function createChatResponder(options: ChatResponseOptions) {
     const useVision = Boolean(preparedImages?.primaryUrl);
     const result = await runChatTurn(router, ledger, {
       model: useVision ? options.router.visionModel : options.router.chatModel,
+      userReply: true,
       reasoningEffort: !useVision && route?.needsWeb ? 'low' : 'none',
       messages,
       guildId: message.guildId,
@@ -351,6 +357,14 @@ export function createChatResponder(options: ChatResponseOptions) {
       isToolAllowed: skills?.isToolAllowed,
       describeTool,
       hasClarification: () => Boolean(research?.question()),
+      shouldStopContinuing: text => {
+        const rendered = research?.renderAnswer(text) ?? text;
+        if (research && isSourceList(rendered)) return true;
+        const chunks = splitDiscordReply(compactSourceLinks(rendered.trim(), research?.citations() ?? []))
+          .filter(chunk => chunk.trim());
+        return chunks.length > maxReplyMessages ||
+          (chunks.length === maxReplyMessages && chunks[maxReplyMessages - 1]!.length >= lastReplyContentLimit);
+      },
       onDispatch: event => {
         skills?.onDispatch(event);
         if (event.toolName === 'remember' && event.status === 'error' && event.code === 'execution_unknown') {
@@ -362,29 +376,39 @@ export function createChatResponder(options: ChatResponseOptions) {
     });
     if (!canContinue()) return;
     if (blockedTool) return refuse('tool');
-    if (result?.status === 'limit') return send(limitReply, false);
+    if (result?.status === 'limit' || result?.status === 'timeout') return send(limitReply, false);
+    let incomplete = result?.status === 'ok' && 'incomplete' in result && result.incomplete;
     content = result?.status === 'ok' ? result.content : undefined;
     if (research) {
       const question = research.question();
+      if (question) incomplete = false;
       generated = question ? undefined : research.image();
       content = question ?? content ?? (generated ? 'Ảnh của cậu đây.' : undefined);
-      if (content) content = research.renderAnswer(content);
+      if (content || incomplete) {
+        content = research.renderAnswer(content ?? '');
+        if (isSourceList(content)) incomplete = false;
+      }
       sources = research.citations();
     }
     if (explicit && (result?.status === 'ok' || result?.status === 'clarified')) {
       if (!attempt && !skills?.selectedDigest) {
         await remember().catch(error => console.warn('Lỗi ghi ký ức:', errorSummary(error)));
-        if (saved && result.status === 'ok') content = 'Ừ, tớ nhớ rồi.';
+        if (saved && result.status === 'ok') {
+          content = 'Ừ, tớ nhớ rồi.';
+          incomplete = false;
+        }
       }
       if (rememberInterrupted || !saved) {
         const notice = rememberInterrupted
           ? 'Tớ chưa xác định được điều này đã được ghi vào bộ nhớ hay chưa.'
           : 'Tớ chưa ghi được điều này vào bộ nhớ.';
         content = result.status === 'clarified' && content ? `${content}\n\n${notice}` : notice;
+        incomplete = false;
       }
     }
     if (skills && (result?.status === 'ok' || generated) && !research?.question() && !skills.canAnswer()) {
       content = 'Tớ chưa mở được skill hoặc chưa xác minh được kết quả công cụ cho yêu cầu này.';
+      incomplete = false;
       generated = undefined;
       sources = [];
     }
@@ -401,11 +425,18 @@ export function createChatResponder(options: ChatResponseOptions) {
         return;
       }
     }
+    if (incomplete) content = content ? `${content}\n\n${incompleteReply}` : incompleteReply;
     if (!content) return;
-    for (const [index, chunk] of splitDiscordReply(compactSourceLinks(content, sources)).entries()) {
+    const chunks = splitDiscordReply(compactSourceLinks(content, sources)).filter(chunk => chunk.trim());
+    if (chunks.length > maxReplyMessages) {
+      chunks.length = maxReplyMessages;
+      const last = completeReplyPrefix(chunks[maxReplyMessages - 1]!, lastReplyContentLimit);
+      chunks[maxReplyMessages - 1] = last ? `${last}\n\n${incompleteReply}` : incompleteReply;
+    }
+    for (const [index, chunk] of chunks.entries()) {
       if (disclosedMetadata.size && !(await Promise.all([...disclosedMetadata].map(check => check()))).every(Boolean)) return;
       if (!canContinue()) return;
-      await send(chunk, true, index === 0 ? generated : undefined);
+      await send(chunk, true, index === 0 ? generated : undefined, index > 0);
     }
   };
 }

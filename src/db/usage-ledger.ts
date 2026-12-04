@@ -42,6 +42,7 @@ export function createUsageRepository(db: Database.Database) {
     ON CONFLICT (day, user_id, kind) DO UPDATE SET used=used+1
   `);
   const settleToolCost = db.prepare("UPDATE usage_ledger SET cost_picos=?, status='settled' WHERE id=? AND status='reserved'");
+  const settleEstimate = db.prepare("UPDATE usage_ledger SET status='settled' WHERE id=? AND status='reserved'");
 
   return {
     totals: (month: string) => sumMonth.get(month),
@@ -54,6 +55,7 @@ export function createUsageRepository(db: Database.Database) {
       settle.run(model, bill.input, bill.cached, bill.output, bill.cost, id);
     },
     settleTool: (id: RowId, cost: number) => { settleToolCost.run(cost, id); },
+    settleEstimate: (id: RowId) => { settleEstimate.run(id); },
     toolUses: (day: string, userId: string, bucket: QuotaBucket) => toolUsage.get(day, userId, bucket)?.used ?? 0,
     useTool: (day: string, userId: string, bucket: QuotaBucket) => { takeUse.run(day, userId, bucket); },
     immediate<Args extends unknown[], Result>(work: (...args: Args) => Result) {

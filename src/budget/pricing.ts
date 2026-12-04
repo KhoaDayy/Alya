@@ -2,7 +2,7 @@ import type { CompletionUsage } from 'openai/resources/completions';
 
 export const picosPerUsd = 1_000_000_000_000;
 export const monthlyLimitPicos = 5 * picosPerUsd;
-export const maxChatOutputTokens = 512;
+export const internalChatOutputTokens = 512;
 export const deepInfraChatRoute = 'deepinfra/tencent/Hy4-flash';
 export const geminiVisionRoute = 'gemini/gemini-2.5-flash';
 export const bgeEmbeddingRoute = 'deepinfra/BAAI/bge-m3';
@@ -12,6 +12,7 @@ export const jevModel = 'jev-1.14.0';
 const jev = {
   responses: [jevModel],
   maxInputTokens: 65_536,
+  maxOutputTokens: 0,
   inputPicos: 42_000,
   cachedPicos: 42_000,
   outputPicos: 0,
@@ -21,6 +22,7 @@ const jev = {
 const bge = {
   responses: ['baai/bge-m3', bgeEmbeddingRoute.toLowerCase()],
   maxInputTokens: 8192,
+  maxOutputTokens: 0,
   inputPicos: 10_000,
   cachedPicos: 10_000,
   outputPicos: 0,
@@ -30,6 +32,8 @@ const bge = {
 const hy4 = {
   responses: ['tencent/hy4-flash', deepInfraChatRoute.toLowerCase()],
   maxInputTokens: 1_048_576,
+  // DeepInfra endpoint metadata: https://openrouter.ai/api/v1/models/tencent/hy4-flash/endpoints
+  maxOutputTokens: 131_072,
   inputPicos: 70_000,
   cachedPicos: 3_000,
   outputPicos: 281_000,
@@ -39,6 +43,8 @@ const hy4 = {
 const geminiFlash = {
   responses: ['gemini-2.5-flash', geminiVisionRoute, 'gemini-3.5-flash-lite', 'gemini/gemini-3.5-flash-lite'],
   maxInputTokens: 1_048_576,
+  // https://ai.google.dev/gemini-api/docs/models/gemini-2.5-flash
+  maxOutputTokens: 65_536,
   inputPicos: 300_000,
   cachedPicos: 30_000,
   outputPicos: 2_500_000,
@@ -52,8 +58,8 @@ export function rateForRoute(route: string) {
 }
 
 // Reserve the full documented input window at uncached pricing before dispatch.
-export function reserveAtRate(rate: typeof hy4): number {
-  return rate.maxInputTokens * rate.inputPicos + maxChatOutputTokens * rate.outputPicos;
+export function reserveAtRate(rate: typeof hy4, outputTokens = rate.maxOutputTokens): number {
+  return rate.maxInputTokens * rate.inputPicos + outputTokens * rate.outputPicos;
 }
 
 export const reservationPicos = reserveAtRate(hy4);
@@ -70,7 +76,7 @@ export function priceChatUsage(usage: CompletionUsage | undefined, rate: typeof 
   ) {
     return null;
   }
-  if (input > rate.maxInputTokens || output > maxChatOutputTokens) return 'unpriced';
+  if (input > rate.maxInputTokens || output > rate.maxOutputTokens) return 'unpriced';
   return {
     input,
     cached,

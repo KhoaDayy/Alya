@@ -13,7 +13,7 @@ export type ReplayWorkerData = ReplayInput & { chatGuidance?: ChatGuidance };
 
 export type ReplayResult = {
   fixtureId: string;
-  replies: { targetId: string; content: string }[];
+  replies: { targetId: string | null; content: string }[];
   toolTrace: (StoredRun & { call: Call | undefined })[];
   modelRequests: { messages: ChatCompletionMessageParam[]; offered: string[]; tools: ChatCompletionTool[] }[];
   blocked: string[];
@@ -63,7 +63,8 @@ export function checkReplay(fixture: HarnessFixture, result: ReplayResult): stri
     for (const value of excludes) if (actual.includes(value)) issues.push(`${label}: unexpected ${JSON.stringify(value)}`);
   };
   check(result.fixtureId, fixture.id, 'fixture ID');
-  check(result.replies.map(reply => reply.targetId), Array(expect.replyCount).fill(fixture.input.id), 'reply targets');
+  check(result.replies.length, expect.replyCount, 'reply count');
+  if (result.replies.length) check(result.replies[0]?.targetId, fixture.input.id, 'first reply target');
   check(result.modelRequests.length, fixture.adapters.model.length, 'model requests');
   check(result.blocked, expect.blocked ? [expect.blocked] : [], 'moderation events');
   check(result.fallbackRequests, expect.fallbackRequests, 'guard fallback requests');

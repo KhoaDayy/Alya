@@ -5,15 +5,18 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ComponentType, Events, MessageFlags, MessageType } from 'discord.js';
 import { createUsageLedger } from '../dist/budget/ledger.js';
-import { deepInfraChatRoute, geminiVisionRoute, monthlyLimitPicos, reservationPicos } from '../dist/budget/pricing.js';
+import { deepInfraChatRoute, geminiVisionRoute, monthlyLimitPicos, rateForRoute, reserveAtRate } from '../dist/budget/pricing.js';
 import { createChannelWhitelist } from '../dist/db/channel-whitelist.js';
 import { openDatabase } from '../dist/db/database.js';
 import { createToolTrace } from '../dist/db/tool-trace.js';
 import { registerChat } from '../dist/discord/chat.js';
 import { splitDiscordReply } from '../dist/discord/reply-presentation.js';
+import { userReplyRequestTokens } from '../dist/llm/completion.js';
 import { createGuard } from '../dist/llm/guard.js';
 import { createRouterClient } from '../dist/providers/9router/client.js';
 import { createCaptionCache } from '../dist/vision/caption-cache.js';
+
+const userReplyReservation = reserveAtRate(rateForRoute(deepInfraChatRoute), userReplyRequestTokens);
 
 async function setup(t, status = 200, modelMessage = () => ({ content: 'Tớ nhớ rồi, cậu hỏi đúng người đấy.' }), visionEnabled = true, useGuard = false, routerTools) {
   const requests = [];
@@ -28,11 +31,13 @@ async function setup(t, status = 200, modelMessage = () => ({ content: 'Tớ nh�
     const parsed = JSON.parse(body);
     requests.push({ path: request.url, headers: request.headers, body: parsed });
     if (Array.isArray(parsed.messages[1]?.content)) await delay(15);
-    response.writeHead(status, { 'Content-Type': 'application/json' });
+    const { finishReason = 'stop', statusCode = status, usage = { prompt_tokens: 100, completion_tokens: 20 }, ...message } =
+      modelMessage(requests.length, parsed);
+    response.writeHead(statusCode, { 'Content-Type': 'application/json' });
     response.end(JSON.stringify({
       model: parsed.model === geminiVisionRoute ? 'gemini-2.5-flash' : 'tencent/Hy4-flash',
-      usage: { prompt_tokens: 100, completion_tokens: 20 },
-      choices: [{ message: modelMessage(requests.length, parsed) }],
+      usage,
+      choices: [{ message, finish_reason: finishReason }],
     }));
   });
   server.listen(0, '127.0.0.1');
@@ -63,9 +68,14 @@ async function setup(t, status = 200, modelMessage = () => ({ content: 'Tớ nh�
   });
 
   const replies = new EventEmitter();
+  const followups = [];
   const history = new Map();
   const fetches = [];
   const channel = {
+    async send(data) {
+      followups.push(data);
+      return { createdTimestamp: Date.now() };
+    },
     messages: {
       fetch: async (options) => {
         fetches.push(options);
@@ -105,7 +115,7 @@ async function setup(t, status = 200, modelMessage = () => ({ content: 'Tớ nh�
     await handle(message);
     return (await next)[0];
   }
-  return { requests, fetches, makeMessage, handle, expectReply, ledger, trace, stop, blocked, peakRequests: () => peakRequests };
+  return { requests, fetches, makeMessage, handle, expectReply, followups, db, ledger, trace, stop, blocked, peakRequests: () => peakRequests };
 }
 
 test('M4 refuses blocked input before generation and checks the reply before Discord delivery', async t => {
@@ -213,7 +223,7 @@ test('chat gates calls, follows an older reply chain, and includes display names
   assert.equal(headers['x-9router-token-saver'], 'off');
   assert.equal(body.model, 'deepinfra/tencent/Hy4-flash');
   assert.equal(body.reasoning_effort, 'none');
-  assert.equal(body.max_tokens, 512);
+  assert.equal(body.max_tokens, 4_096);
   assert.match(body.messages[0].content, /Cậu là Alya/);
   assert.match(body.messages[0].content, /"date":"2026-12-01","weekday":"Thứ Ba".*"time":"00:05:00"/);
   const transcript = JSON.parse(body.messages[1].content);
@@ -234,16 +244,123 @@ test('chat gates calls, follows an older reply chain, and includes display names
   assert.equal(ledger.summary().spent, 2 * 12_620_000);
   assert.equal(ledger.summary().reserved, 0);
 
-  const slots = Math.floor(monthlyLimitPicos / reservationPicos);
+  const slots = Math.floor(monthlyLimitPicos / userReplyReservation);
   for (let slot = 0; slot < slots; slot++) {
-    ledger.reserveChat('server', 'extra');
+    ledger.reserveChat('server', 'extra', deepInfraChatRoute, userReplyRequestTokens);
   }
   const overBudget = await expectReply(makeMessage('32', 'linh', 'Linh', '<@alya> ơi', { mentioned: true }));
   assert.equal(overBudget.content, 'Tớ chưa trả lời được lúc này.');
   assert.equal(requests.length, 2);
 });
 
-test('chat stays silent when the router fails and retains the reservation', { timeout: 8_000 }, async (t) => {
+test('chat continues a length-limited reply at the exact break and settles both calls', async t => {
+  const { requests, makeMessage, expectReply, ledger } = await setup(t, 200, index => index === 1
+    ? { content: 'Tin hiện tại: cậu', finishReason: 'length' }
+    : { content: ' có thể đọc bản đầy đủ.' });
+  const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tin hiện tại là gì?', { mentioned: true }));
+  assert.equal(reply.content, 'Tin hiện tại: cậu có thể đọc bản đầy đủ.');
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].body.max_tokens, requests[0].body.max_tokens);
+  assert.equal(requests[1].body.tools, undefined);
+  assert.deepEqual(requests[1].body.messages.at(-2), { role: 'assistant', content: 'Tin hiện tại: cậu' });
+  assert.equal(ledger.summary().spent, 2 * 12_620_000);
+  assert.equal(ledger.summary().reserved, 0);
+});
+
+test('chat keeps the completed reply prefix when the router rejects a continuation', async t => {
+  const warning = t.mock.method(console, 'warn', () => {});
+  const { requests, makeMessage, expectReply, ledger } = await setup(t, 200, index => index === 1
+    ? { content: 'Bản tin đã cập nhật. Câu này chưa', finishReason: 'length' }
+    : { statusCode: 503 });
+  const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tin hiện tại là gì?', { mentioned: true }));
+  assert.equal(reply.content, 'Bản tin đã cập nhật.\n\n(còn tiếp, hỏi thêm nếu cần)');
+  assert.equal(requests.length, 2);
+  assert.equal(ledger.summary().spent, 12_620_000 + userReplyReservation);
+  assert.equal(ledger.summary().reserved, 0);
+  assert.equal(warning.mock.callCount(), 1);
+  assert.match(warning.mock.calls[0].arguments.join(' '), /HTTP 503/);
+});
+
+test('chat keeps a closed code block when the router rejects a continuation', async t => {
+  t.mock.method(console, 'warn', () => {});
+  const block = 'Đây là script:\n```js\nconsole.log(1);\n```';
+  const { requests, makeMessage, expectReply } = await setup(t, 200, index => index === 1
+    ? { content: `${block}\n\nGiải thích: hàm này`, finishReason: 'length' }
+    : { statusCode: 503 });
+  const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Viết script.', { mentioned: true }));
+  assert.equal(requests.length, 2);
+  assert.equal(reply.content, `${block}\n\n(còn tiếp, hỏi thêm nếu cần)`);
+});
+
+test('chat closes an interrupted code block when the router rejects a continuation', async t => {
+  t.mock.method(console, 'warn', () => {});
+  const code = 'Đây là script:\n````py\nif True:\n    print(1)\n';
+  const { requests, makeMessage, expectReply } = await setup(t, 200, index => index === 1
+    ? { content: `${code}p`, finishReason: 'length' }
+    : { statusCode: 503 });
+  const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Viết script.', { mentioned: true }));
+  assert.equal(requests.length, 2);
+  assert.equal(reply.content, code + '````\n\n(còn tiếp, hỏi thêm nếu cần)');
+});
+
+test('chat sends complete sentences and a notice when the continuation cannot reserve budget', async t => {
+  const { db, ledger, requests, makeMessage, expectReply } = await setup(t, 200, (_index, request) => {
+    if (!request.response_format) return { content: 'Bản tin đã cập nhật.\n\n1. Đường đã thông\n2. Tin hiện tại: cậu', finishReason: 'length' };
+    const { questions } = JSON.parse(request.messages[1].content);
+    return { content: JSON.stringify(Object.fromEntries(Object.keys(questions).map(key => [key, 0]))) };
+  }, true, true);
+  db.prepare("INSERT INTO usage_ledger (month, created_at, status, cost_picos) VALUES (?, 0, 'settled', ?)")
+    .run(ledger.summary().month, monthlyLimitPicos - userReplyReservation - 12_620_000);
+  const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tin hiện tại là gì?', { mentioned: true }));
+  assert.equal(reply.content, 'Bản tin đã cập nhật.\n\n1. Đường đã thông\n\n(còn tiếp, hỏi thêm nếu cần)');
+  assert.equal(requests.filter(({ body }) => !body.response_format).length, 1);
+  assert.equal(JSON.parse(requests.at(-1).body.messages[1].content).state.text, 'Bản tin đã cập nhật.\n\n1. Đường đã thông');
+  assert.equal(ledger.summary().spent, monthlyLimitPicos - userReplyReservation + 2 * 12_620_000);
+  assert.equal(ledger.summary().reserved, 0);
+});
+
+test('chat drops the unfinished sentence when a continuation makes no progress', async t => {
+  const { requests, makeMessage, expectReply } = await setup(t, 200, index =>
+    ({ content: index === 1 ? 'Bản tin đã cập nhật. Tin hiện tại: cậu' : null, finishReason: 'length' }));
+  const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tin hiện tại là gì?', { mentioned: true }));
+  assert.equal(requests.length, 2);
+  assert.equal(reply.content, 'Bản tin đã cập nhật.\n\n(còn tiếp, hỏi thêm nếu cần)');
+});
+
+test('chat sends the limit reply when budget prevents screening an incomplete reply', async t => {
+  const { db, ledger, requests, makeMessage, expectReply, followups } = await setup(t, 200, (_index, request) => {
+    if (!request.response_format) {
+      return {
+        content: 'Bản tin đã cập nhật. Câu này chưa', finishReason: 'length',
+        usage: { prompt_tokens: 1_048_576, completion_tokens: 4_096 },
+      };
+    }
+    const { questions } = JSON.parse(request.messages[1].content);
+    return { content: JSON.stringify(Object.fromEntries(Object.keys(questions).map(key => [key, 0]))) };
+  }, true, true);
+  db.prepare("INSERT INTO usage_ledger (month, created_at, status, cost_picos) VALUES (?, 0, 'settled', ?)")
+    .run(ledger.summary().month, monthlyLimitPicos - userReplyReservation - 12_620_000);
+  const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tin hiện tại là gì?', { mentioned: true }));
+  assert.equal(reply.content, 'Tớ chưa trả lời được lúc này.');
+  assert.deepEqual(followups, []);
+  assert.equal(requests.length, 2);
+  assert.equal(ledger.summary().spent, monthlyLimitPicos);
+});
+
+test('chat continues until all seven Vietnamese summary bullets are complete', async t => {
+  const bullets = ['Mưa đã ngớt.', 'Đường đã thông.', 'Chợ đã mở.', 'Điện đã có lại.',
+    'Trường sẽ mở cửa vào thứ Hai.', 'Xe buýt đã chạy trở lại.', 'Bản tin tiếp theo sẽ lên vào buổi tối.'];
+  const summary = bullets.map(line => `- ${line}`).join('\n');
+  const pieces = summary.match(/[\s\S]{1,31}/g);
+  const { requests, makeMessage, expectReply } = await setup(t, 200, index =>
+    ({ content: pieces[index - 1], finishReason: index < pieces.length ? 'length' : 'stop' }));
+  const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tóm tắt 7 gạch đầu dòng.', { mentioned: true }));
+  assert.equal(reply.content, summary);
+  assert.ok(pieces.length > 4);
+  assert.equal(requests.length, pieces.length);
+});
+
+test('chat settles the estimated cost when the router fails', { timeout: 8_000 }, async (t) => {
   const log = t.mock.method(console, 'error', () => {});
   const { makeMessage, handle, requests, ledger, stop } = await setup(t, 503);
   const message = makeMessage('30', 'nam', 'Nam', '<@alya> ơi', { mentioned: true });
@@ -253,7 +370,8 @@ test('chat stays silent when the router fails and retains the reservation', { ti
   assert.equal(requests.length, 1);
   assert.equal(message.reply.mock.callCount(), 0);
   assert.equal(log.mock.callCount(), 1);
-  assert.equal(ledger.summary().reserved, reservationPicos);
+  assert.equal(ledger.summary().spent, userReplyReservation);
+  assert.equal(ledger.summary().reserved, 0);
 });
 
 test('Alya phrases the weekday using current Discord clock data across local midnight', { timeout: 8_000 }, async (t) => {
@@ -388,6 +506,25 @@ test('the model looks up an unfamiliar term without a web intent flag and cites 
     [['web_extract', 'error'], ['web_search', 'ok']]);
 });
 
+test('chat stops an uncited research continuation and sends the verified source list', async t => {
+  const routerTools = {
+    canSearch: true, canFetch: false, canGenerate: false,
+    search: async () => ({ status: 'ok', value: [{ title: 'Tài liệu mẫu', url: 'https://example.com/tin' }] }),
+  };
+  const { makeMessage, expectReply, requests } = await setup(t, 200, (_index, body) => {
+    if (body.response_format) {
+      const { questions } = JSON.parse(body.messages[1].content);
+      return { content: JSON.stringify(Object.fromEntries(Object.keys(questions).map(key => [key, 0.01]))) };
+    }
+    if (body.messages.at(-1).role === 'tool') return { content: 'Đoạn chưa dẫn nguồn', finishReason: 'length' };
+    if (body.messages.at(-2)?.role === 'assistant') return { content: ' không cần yêu cầu tiếp.' };
+    return { tool_calls: [{ id: 'search', type: 'function', function: { name: 'web_search', arguments: '{"query":"tin hôm nay"}' } }] };
+  }, true, true, routerTools);
+  const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tìm tin hôm nay.', { mentioned: true }));
+  assert.equal(requests.filter(({ body }) => !body.response_format).length, 2);
+  assert.equal(reply.content, 'Tớ tìm được các nguồn sau để cậu đối chiếu.\n- [Tài liệu mẫu](https://example.com/tin)');
+});
+
 test('a greeting uses zero tools when both web providers are ready', async t => {
   const routerTools = { canSearch: true, canFetch: true, search: t.mock.fn(), fetch: t.mock.fn() };
   const { makeMessage, expectReply, requests, trace } = await setup(t, 200, (_index, request) => {
@@ -442,6 +579,7 @@ test('chat sends one direct image and describes every secondary image once', { t
   assert.equal(requests.length, 5);
   for (const request of requests) {
     assert.equal(request.body.model, geminiVisionRoute);
+    assert.equal(request.body.max_tokens, request.body.messages[1].content[0].text === 'Mô tả ảnh đính kèm.' ? 512 : 4_096);
     assert.equal(request.body.messages[1].content.filter(({ type }) => type === 'image_url').length, 1);
   }
   const multi = requests.at(-1).body.messages[1].content;
@@ -503,4 +641,109 @@ test('reply splitting respects the Discord limit and preserves Unicode character
   assert.equal(chunks[0].length, 1_999);
   assert.ok(chunks[1].startsWith('🌸'));
   assert.equal(chunks.join(''), content);
+});
+
+test('chat sends only the first chunk as a reply and preserves links without showing previews', async t => {
+  const first = 'Bản tin đã cập nhật. '.repeat(90).trimEnd() + '\n\n';
+  const link = '[Nguồn tham khảo](' + 'https://example.org/' + 'a'.repeat(230) + ')';
+  const second = `- ${link}\n- Đọc thêm tại https://example.org/ban-tin.`;
+  const { expectReply, makeMessage, followups } = await setup(t, 200, () => ({ content: first + second }));
+  const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Cho tớ bản tin.', { mentioned: true }));
+  assert.equal(reply.content, first);
+  assert.equal(reply.failIfNotExists, true);
+  assert.equal(reply.flags, undefined);
+  assert.equal(followups.length, 1);
+  assert.equal(followups[0].content, second);
+  assert.equal(followups[0].failIfNotExists, undefined);
+  assert.equal(followups[0].flags, MessageFlags.SuppressEmbeds);
+  assert.ok([reply, ...followups].every(message => message.content.length <= 2_000));
+});
+
+test('reply splitting closes and reopens long fenced code blocks', () => {
+  const code = 'console.log("Xin chào");\n'.repeat(155);
+  const content = '```js\n' + code + '```';
+  const chunks = splitDiscordReply(content);
+  assert.ok(chunks.length > 1);
+  assert.ok(chunks.every(chunk => chunk.length <= 2_000 && chunk.startsWith('```js\n') && chunk.endsWith('\n```')));
+  assert.equal(chunks.map(chunk => chunk.slice(6, -3)).join(''), code);
+});
+
+test('reply splitting avoids empty code blocks at opening and closing fence boundaries', () => {
+  const prose = 'a'.repeat(1989) + '\n';
+  const shortBlock = '```js\n' + 'x'.repeat(20) + '\n```';
+  assert.deepEqual(splitDiscordReply(prose + shortBlock), [prose, shortBlock]);
+
+  const longCode = 'x'.repeat(1990);
+  const chunks = splitDiscordReply('```js\n' + longCode + '\n````');
+  assert.ok(chunks.length > 1);
+  assert.ok(chunks.every(chunk => chunk.includes('x') && chunk.length <= 2_000));
+  assert.equal(chunks.join('').match(/x/g)?.length, longCode.length);
+});
+
+test('chat stops continuing once ten messages are full and ends delivery after a complete bullet', async t => {
+  const firstNine = Array.from({ length: 9 }, (_, index) => `Mục ${index + 1}. ${'a'.repeat(1900)}.\n\n`);
+  const lastBullet = `- ${'a'.repeat(1945)}`;
+  const tenth = `${lastBullet}\n- ${'b'.repeat(45)}`;
+  const pieces = [firstNine.join(''), tenth + '\n\nMục này chưa được gửi.'];
+  const { expectReply, makeMessage, followups, requests, stop } = await setup(t, 200, index =>
+    index <= pieces.length ? { content: pieces[index - 1], finishReason: 'length' } : { content: 'Không cần gọi nữa.' });
+  const first = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Viết bản tin dài.', { mentioned: true }));
+  await stop();
+  const sent = [first, ...followups].map(message => message.content);
+  assert.deepEqual(requests.map(({ body }) => body.max_tokens), [4_096, 4_096]);
+  assert.equal(sent.length, 10);
+  assert.ok(sent.every(chunk => chunk.length <= 2_000));
+  assert.deepEqual(sent.slice(0, 9), firstNine);
+  assert.equal(sent[9], `${lastBullet}\n\n(còn tiếp, hỏi thêm nếu cần)`);
+});
+
+test('chat keeps a closed code block when delivery reaches ten messages', async t => {
+  const firstNine = `Mục ${'a'.repeat(1900)}.\n\n`.repeat(9);
+  const block = 'Đây là script:\n```js\n' + 'x'.repeat(1920) + '\n```';
+  const content = `${firstNine}${block}\n\nGiải thích: ${'b '.repeat(1000)}`;
+  const { expectReply, makeMessage, followups, stop } = await setup(t, 200, () => ({ content }));
+  const first = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Viết script.', { mentioned: true }));
+  await stop();
+  const sent = [first, ...followups].map(message => message.content);
+  assert.equal(sent.length, 10);
+  assert.ok(sent.every(chunk => chunk.length <= 2_000));
+  assert.equal(sent[9], `${block}\n\n(còn tiếp, hỏi thêm nếu cần)`);
+});
+
+test('chat closes an interrupted code block when delivery reaches ten messages', async t => {
+  const firstNine = `Mục ${'a'.repeat(1900)}.\n\n`.repeat(9);
+  const code = 'Đây là script:\n````py\n' + 'x'.repeat(1920) + '\n';
+  const content = `${firstNine}${code}${'y'.repeat(45)}\n${'z '.repeat(1000)}`;
+  const { expectReply, makeMessage, followups, stop } = await setup(t, 200, () => ({ content }));
+  const first = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Viết script.', { mentioned: true }));
+  await stop();
+  const sent = [first, ...followups].map(message => message.content);
+  assert.equal(sent.length, 10);
+  assert.ok(sent.every(chunk => chunk.length <= 2_000));
+  assert.equal(sent[9], code + '````\n\n(còn tiếp, hỏi thêm nếu cần)');
+});
+
+test('reply splitting keeps a short leading line with the start of a long next line', () => {
+  const first = 'Ghi chú\n';
+  const content = first + 'Bản tin đã được cập nhật. '.repeat(100);
+  const chunks = splitDiscordReply(content);
+  assert.ok(chunks[0].startsWith(first) && chunks[0].length > first.length);
+  assert.equal(chunks.join(''), content);
+});
+
+test('reply splitting keeps a bullet and its source together when they fit in the next message', () => {
+  const first = '- Bản tin ngắn đã cập nhật.\n';
+  const second = '- ' + 'word '.repeat(392) + '[Nguồn](https://example.org/ban-tin)';
+  assert.ok(first.length + second.length > 2_000 && second.length <= 2_000);
+  assert.deepEqual(splitDiscordReply(first + second), [first, second]);
+});
+
+test('reply splitting stays within the Discord limit around a padded closing fence', () => {
+  const ticks = '`'.repeat(600);
+  const code = 'x'.repeat(1500);
+  const chunks = splitDiscordReply(`${ticks}\n${code}\n${ticks}${' '.repeat(1100)}\nSau đoạn mã.`);
+  assert.ok(chunks.length > 1);
+  assert.ok(chunks.every(chunk => chunk.length <= 2_000));
+  assert.equal(chunks.join('').match(/x/g)?.length, code.length);
+  assert.ok(chunks.at(-1).endsWith('Sau đoạn mã.'));
 });
