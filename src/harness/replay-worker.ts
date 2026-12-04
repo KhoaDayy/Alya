@@ -151,7 +151,7 @@ export async function runReplay(fixture: ReplayWorkerData): Promise<ReplayResult
       routerTools: createRouterTools({ ...routerConfig, searchModel: 'exa', fetchModel: 'exa' }, ledger, fakeFetch),
       onBlocked: event => { result.blocked.push(event.stage); },
       // Cards only where a fixture presses buttons; other replays score the same text as before cards existed.
-      interactiveReplies: Boolean(input.picks),
+      interactiveReplies: Boolean(input.picks || input.cards),
       onError: () => { adapterFailure ??= new Error(`Replay ${id}: chat runtime reported an error`); },
     });
     try {

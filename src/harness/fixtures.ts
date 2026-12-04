@@ -45,6 +45,8 @@ const fixtureSchema = z.strictObject({
     ...row, guildId: snowflake, channelId: snowflake, addressed: z.enum(['mention', 'reply', 'none']).default('mention'),
     replyChannelId: snowflake.optional(), replyGuildId: snowflake.optional(),
     /** Button presses on the first reply's card, in order. `userId` defaults to the input author. Turns on reply cards. */
+    /** Turns on reply cards without pressing buttons. */
+    cards: z.literal(true).optional(),
     picks: z.array(z.strictObject({ index: z.number().int().min(0).max(3), userId: snowflake.optional() })).min(1).max(3).optional(),
   }),
   state: z.strictObject({
@@ -75,6 +77,10 @@ const fixtureSchema = z.strictObject({
     choices: z.array(text).min(2).max(4).optional(),
     /** The turn started by the accepted pick: its message content, and tools it must not be offered. */
     pickedTurn: z.strictObject({ content: text, notOffered: z.array(toolName).min(1).max(20).optional() }).optional(),
+    /** Dividers in the card sent as the first reply, which shows the layout its kind produced. */
+    dividers: z.number().int().min(0).max(10).optional(),
+    /** Every reply is plain text: no card was sent. */
+    plainReply: z.literal(true).optional(),
     /** Picks refused with an ephemeral notice (replays, other users, expired cards). */
     refusedPicks: z.number().int().min(0).max(3).optional(),
     replyIncludes: words,
