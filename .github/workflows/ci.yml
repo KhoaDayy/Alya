@@ -26,4 +26,4 @@ jobs:
           node-version: '22'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test --test-concurrency=1
+      - run: pnpm test --test-concurrency=4
