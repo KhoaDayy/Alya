@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -63,13 +63,13 @@ function chat(t, skills, steps, fetchPage = () => assert.fail('unexpected web fe
   const channel = { isThread: () => false, messages: { fetch: async () => new Map() } };
   return {
     requests, events, fetched,
-    async send(text, request) {
+    async send(text, request, parentText) {
       const replies = [];
+      const base = id => ({ ...scope, id, author, channel, attachments: new Map(), createdTimestamp: Date.parse('2026-12-01T16:00:00Z') });
       await respond({
-        ...scope, id: '30', author, channel, content: `<@alya> ${text}`, attachments: new Map(),
-        createdTimestamp: Date.parse('2026-12-01T16:00:00Z'),
+        ...base('30'), content: `<@alya> ${text}`,
         async reply(reply) { replies.push(reply); return {}; },
-      }, 'alya', undefined, () => true, request);
+      }, 'alya', parentText ? { ...base('29'), content: parentText } : undefined, () => true, request);
       assert.equal(replies.length, 1);
       return replies[0].content;
     },
@@ -191,8 +191,46 @@ test('a translate-agent JSON contract reaches Discord as the translated text', a
 });
 
 test('a user who asks for JSON keeps the raw reply', async t => {
-  const session = chat(t, library(translate), [{ content: translatePayload }]);
+  const session = chat(t, library(translate), [
+    { tool_calls: [call('open', 'skill_view', { name: 'translate-agent' })] },
+    { content: translatePayload },
+  ]);
   assert.equal(await session.send('Dịch câu này và trả về JSON: Hello'), translatePayload);
+});
+
+test('a turn without a loaded skill keeps a JSON-only reply as written', async t => {
+  const example = ['```json', '{"content":"Xin chào","embeds":[{"title":"Ví dụ"}]}', '```'].join(String.fromCharCode(10));
+  const session = chat(t, library(translate), [{ content: example }]);
+  assert.equal(await session.send('cho tớ ví dụ body webhook Discord'), example);
+});
+
+test('a link in the replied message can be read in a skill turn', async t => {
+  const link = 'https://example.org/article';
+  const parent = `Bài viết về thời gian tải: ${link}`;
+  const session = chat(t, library(summarize), [
+    request => {
+      assert.deepEqual(JSON.parse(request.messages[1].content).replyChain, ['29']);
+      return { tool_calls: [call('open', 'skill_view', { name: 'summarize' })] };
+    },
+    { tool_calls: [call('read', 'web_extract', { urls: [link, 'https://example.net/unverified'] })] },
+    request => {
+      const read = result(request, 'read');
+      assert.equal(read.status, 'partial');
+      assert.equal(read.issues[0].code, 'denied');
+      return { content: 'Bản thử nghiệm giảm thời gian tải [S1].' };
+    },
+  ], url => ({ status: 'ok', value: { url, title: 'Đo thời gian tải', content: 'Thời gian tải giảm.' } }));
+  assert.equal(await session.send('Tóm tắt', undefined, parent), `Bản thử nghiệm giảm thời gian tải [Đo thời gian tải](${link}).`);
+  assert.deepEqual(session.fetched, [link]);
+});
+
+test('a linked file that cannot be read as text returns unavailable', async () => {
+  const base = skill({ name: 'binary-files' });
+  const binary = { ...base, files: ['assets/logo.png'], read: path => path === 'SKILL.md' ? base.read('SKILL.md') : undefined };
+  const turn = createTurnSkills({ library: library(binary), toolAvailable: () => true, platform: 'linux' });
+  const view = turn.tools.find(tool => tool.definition.function.name === 'skill_view');
+  assert.equal(JSON.parse(await view.execute(JSON.stringify({ name: 'binary-files', file_path: 'assets/logo.png' }))).code, 'unavailable');
+  assert.deepEqual(turn.loaded(), new Set());
 });
 
 test('structured replies render as chat text and other replies stay unchanged', () => {
@@ -283,4 +321,15 @@ test('the stored library lists every active skill without operator profiles', as
   assert.equal(listed[0].read('references/notes.md'), 'Ghi chú');
   assert.match(listed[1].read('SKILL.md'), /Body beta/);
   assert.equal(await openStoredSkills({ path: join(directory, 'missing.sqlite') }), undefined);
+});
+
+test('a corrupt skill store warns and leaves skills off', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'alya-skill-corrupt-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, 'skills.sqlite');
+  writeFileSync(path, 'not a database');
+  const warnings = [];
+  t.mock.method(console, 'warn', message => warnings.push(message));
+  assert.equal(await openStoredSkills({ path }), undefined);
+  assert.deepEqual(warnings, ['Không mở được kho skill ở chế độ chỉ đọc.']);
 });

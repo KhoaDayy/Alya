@@ -385,7 +385,8 @@ export function createChatResponder(options: ChatResponseOptions) {
     if (result?.status === 'limit' || result?.status === 'timeout') return send(limitReply, false);
     let incomplete = result?.status === 'ok' && 'incomplete' in result && result.incomplete;
     content = result?.status === 'ok' ? result.content : undefined;
-    if (content && !asksForRawOutput(text)) content = renderStructuredReply(content);
+    // A skill's output contract is working structure. Turns without a loaded skill keep the model's reply as written.
+    if (content && skills?.loaded().size && !asksForRawOutput(text)) content = renderStructuredReply(content);
     if (research) {
       const question = research.question();
       if (question) incomplete = false;
