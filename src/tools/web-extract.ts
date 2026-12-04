@@ -34,21 +34,23 @@ export function defineWebExtractTool(router: RouterTools, context: ResearchConte
       return [{ url, position: index + 1 }];
     });
     const results = await Promise.all(requests.map(async ({ url, position }) => {
-      const fail = (issue: ToolFailure, allowedUrl?: string) => ({ ok: false as const, position, url: allowedUrl, issue });
+      const fail = (issue: ToolFailure, allowedUrl?: string, fetchFailed = false) =>
+        ({ ok: false as const, position, url: allowedUrl, issue, fetchFailed });
       if (!url || (!inputUrls.has(url) && !evidence.hasSearchUrl(url))) return fail(outsideTurn);
       try {
         const result = await router.fetch(url, scope);
-        if (result.status !== 'ok') return fail(webFailure(result), url);
+        if (result.status !== 'ok') return fail(webFailure(result), url, true);
         const failure = await screenResearch(result.value, { ...context, scope });
         return failure ? fail(failure, url) : { ok: true as const, value: result.value };
       } catch {
-        return fail({ code: 'execution_failed', message: 'Trang chưa trả kết quả.' }, url);
+        return fail({ code: 'execution_failed', message: 'Trang chưa trả kết quả.' }, url, true);
       }
     }));
     if (!scope.isAllowed()) return researchError(cancelledResearch);
     const issues: ToolFailure[] = [];
     const pages = results.map(item => {
       if (item.ok) return evidence.add(item.value);
+      if (item.fetchFailed && item.url) evidence.markLinkReadFailed(item.url, item.issue.message);
       issues.push({ ...item.issue, message: `URL ${item.position}. ${item.issue.message}` });
       return { position: item.position, url: item.url, code: item.issue.code, error: item.issue.message };
     });

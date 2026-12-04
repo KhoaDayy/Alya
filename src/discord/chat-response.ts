@@ -407,7 +407,7 @@ export function createChatResponder(options: ChatResponseOptions) {
       }
     }
     if (skills && (result?.status === 'ok' || generated) && !research?.question() && !skills.canAnswer()) {
-      content = 'Tớ chưa mở được skill hoặc chưa xác minh được kết quả công cụ cho yêu cầu này.';
+      content = research?.failedLinkReply() ?? 'Tớ chưa mở được skill hoặc chưa xác minh được kết quả công cụ cho yêu cầu này.';
       incomplete = false;
       generated = undefined;
       sources = [];

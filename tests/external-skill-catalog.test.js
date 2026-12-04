@@ -475,6 +475,6 @@ test('an unsuccessful required tool cannot be replaced with a model claim of suc
   await session.send(`Dùng skill dich-thu ${url}`);
   assert.equal(fetches, 1);
   assert.equal(results(session.requests[2]).read.code, 'unavailable');
-  assert.match(session.replies[0].content, /chưa xác minh/);
+  assert.match(session.replies[0].content, /chưa đọc được link trên example\.org.*dán nội dung/);
   assert.doesNotMatch(session.replies[0].content, /Đã đọc|\[S1\]/);
 });

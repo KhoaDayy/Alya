@@ -1343,6 +1343,35 @@ test('Discord classifies a local web budget refusal and keeps ledger details out
   assert.deepEqual(traceCodes(trace), [['web_search', 'rate_limited', 1, false]]);
 });
 
+test('a failed X link extraction keeps the explanation and next step in the Discord reply', async t => {
+  const { ledger, trace } = setup(t);
+  const url = 'https://x.com/example/status/123';
+  const explanation = 'Tớ không đọc được bài trên X vì nguồn từ chối truy cập. Cậu dán nội dung vào đây để tớ tóm tắt nhé.';
+  let fetches = 0;
+  t.mock.method(globalThis, 'fetch', async (input, options) => {
+    const { pathname } = new URL(input);
+    const request = JSON.parse(options.body);
+    if (pathname === '/v1/web/fetch') {
+      fetches++;
+      assert.equal(request.url, url);
+      return new Response(null, { status: 403 });
+    }
+    assert.equal(pathname, '/v1/chat/completions');
+    const [result] = results(request);
+    if (!result) return completion({ tool_calls: [call('x-post', 'web_extract', { urls: [url] })] });
+    assert.equal(parsedResult(result).code, 'denied');
+    assert.match(result.content, /từ chối quyền truy cập/);
+    return completion({ content: `${explanation} [S999] https://unverified.example.org/` });
+  });
+  const respond = createChatResponder({ ledger, trace, router, guard: safeGuard, captionCache: {}, soul: 'Alya',
+    routerTools: createRouterTools({ ...router, fetchModel: 'exa' }, ledger) });
+  const { input, replies } = message(`Đọc bài này giúp tớ ${url}`);
+  await respond(input, 'alya', undefined, allowed);
+  assert.equal(fetches, 1);
+  assert.equal(replies[0].content, explanation);
+  assert.deepEqual(traceCodes(trace), [['web_extract', 'denied', 1, false]]);
+});
+
 test('heartbeat screens permitted history and denies a forged Discord write at dispatch', async t => {
   const { db, ledger, trace } = setup(t);
   const archive = {
