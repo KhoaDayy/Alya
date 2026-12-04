@@ -93,7 +93,7 @@ export function createJev(
       if (!values.success) return { status: 'unavailable' };
       const scores = readScores(Object.keys(questions) as Key[], id => values.data[id]?.noul);
       return scores ? { status: 'ok', scores } : { status: 'unavailable' };
-    });
+    }, 'jev');
   };
 }
 

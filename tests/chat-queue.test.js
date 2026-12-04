@@ -36,6 +36,20 @@ test('chat queue runs two jobs at a time and applies a five second cooldown per 
   assert.equal(submit('a', 'closed'), false);
 });
 
+test('closing the queue cleans up accepted turns that never start', async () => {
+  const queue = createChatQueue();
+  const active = Promise.withResolvers();
+  const submit = (userId, task, onCancel) => queue.submit({ userId, channelId: 'channel', messageId: '1' }, task, onCancel);
+  submit('first', () => active.promise);
+  submit('second', () => active.promise);
+  let cancelled = 0;
+  assert.equal(submit('queued', async () => assert.fail('queued turn started after shutdown'), () => { cancelled++; }), true);
+  const closed = queue.close();
+  active.resolve();
+  await closed;
+  assert.equal(cancelled, 1);
+});
+
 test('a fresh Alya reference advances the turn once within the same channel', async () => {
   let now = 0;
   const queue = createChatQueue(() => now);

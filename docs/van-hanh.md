@@ -55,9 +55,21 @@ Các mức dưới đây là mức Alya dùng để tính ledger. Đối chiếu
 
 Ledger tính 0,005 USD mỗi lượt tìm Brave, 0,007 USD mỗi lượt tìm Exa và 0,001 USD mỗi lượt đọc Exa. Với Gemini Flash Image, Alya giữ theo mức input 0,30 USD và output ảnh 30 USD trên một triệu token, rồi ước tính theo số ảnh trả về vì adapter thiếu usage. Bảng giá vision chấp nhận cả ID phản hồi Gemini 2.5 Flash và 3.5 Flash-Lite theo cấu hình hiện tại.
 
-Chat có cooldown 5 giây mỗi người. Trong thời gian đó, người dùng vẫn có thể reply một tin Alya gửi sau lượt chat vừa được nhận trong cùng kênh. Chat xử lý tối đa hai lượt cùng lúc và giữ tối đa 20 lượt chờ. Alya lấy tối đa 20 tin trước lượt gọi và chuỗi reply cùng kênh. Hạn mức theo ngày dùng chung cho tìm và đọc web, còn tạo ảnh có hạn mức riêng. Ảnh Discord hỗ trợ PNG, JPEG, WebP và GIF. Mô tả ảnh có thời hạn cache 90 ngày.
+Chat có cooldown 5 giây mỗi người. Trong thời gian đó, người dùng vẫn có thể reply một tin Alya gửi sau lượt chat vừa được nhận trong cùng kênh. Chat xử lý tối đa hai lượt cùng lúc và giữ tối đa 20 lượt chờ. Alya lấy tối đa 20 tin trước lượt gọi và chuỗi reply cùng kênh. Hạn mức theo ngày dùng chung cho tìm và đọc web, còn tạo ảnh có hạn mức riêng. Ảnh Discord hỗ trợ PNG, JPEG, WebP và GIF. Mô tả ảnh có thời hạn cache 90 ngày. Alya hiện trạng thái đang gõ ngay khi nhận lượt và giữ trạng thái này đến khi trả lời xong.
 
 Trace giữ metadata lời gọi trong bảy ngày, gồm mã lượt, thứ tự, kết quả, mã lỗi, số lần thử, thời lượng và dấu rút gọn. Dispatcher chỉ thử lại tool thuần đọc khi adapter báo có thể thử lại. Nếu thao tác ghi hoặc tính phí bị ngắt sau khi bắt đầu, `execution_unknown` báo cần kiểm tra trạng thái thực tế.
+
+Cả tiến trình gửi tối đa `AI_MAX_CONCURRENT_REQUESTS` request AI cùng lúc, mặc định 4, gồm model, guard, embedding và công cụ web. Lượt chat luôn được ưu tiên. Việc nền như rà soát ký ức khi kênh im lặng và báo cáo heartbeat chỉ chiếm tối đa một slot và nhường chỗ khi có lượt chat đang chờ.
+
+Công cụ đọc Discord được chuẩn bị song song với bước đọc ngữ cảnh và kiểm tra đầu vào. Ký ức chỉ được tìm sau khi tin qua kiểm tra, để nội dung bị chặn không đến dịch vụ embedding. Nếu lượt không cần tìm ký ức và kiểm tra đầu vào vẫn chưa xong 0,75 giây sau khi lượt đã sẵn sàng, ví dụ khi Jev lỗi và guard chuyển sang model dự phòng, Alya gọi model trước theo route chat thông thường. Model chưa được chạy công cụ hay trả lời cho đến khi có kết quả kiểm tra. Nếu tin bị chặn hoặc route khác, lần gọi đó bị hủy và Alya gọi lại theo route đúng.
+
+Mỗi lượt chat ghi thời gian từng chặng vào bảng `turn_timings` của DB chính, giữ bảy ngày. Bảng gồm thời điểm Discord ghi nhận tin (`message_at`) và lúc bot nhận (`received_at`), tổng thời gian, mốc chuyển yêu cầu trả lời đầu tiên cho HTTP client (`model_dispatch`) và mốc gửi trả lời, lần nghẽn event loop dài nhất (`loop_lag_ms`) và danh sách chặng như `fetch_parent`, `queue_wait`, `reply_context`, `vision`, `guard_route`, `memory_search`, `discord_reads`, `model`, `slot_wait:*`, `tool:*`, `reply_guard`, `send`. Mỗi chặng có mốc bắt đầu tính từ lúc nhận tin và thời lượng, đơn vị mili giây. Lượt chậm hơn 10 giây được ghi thêm vào log với nhãn `Lượt chat chậm`.
+
+```sql
+SELECT datetime(received_at / 1000, 'unixepoch', '+7 hours') AS luc, received_at - message_at AS tre_giao_tin_ms,
+  total_ms, first_model_ms, reply_ms, loop_lag_ms, outcome, stages
+FROM turn_timings ORDER BY received_at DESC LIMIT 20;
+```
 
 <a name="pilot-harness"></a>
 

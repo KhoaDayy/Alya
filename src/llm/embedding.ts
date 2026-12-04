@@ -31,5 +31,5 @@ export async function embedText(router: OpenAI, ledger: UsageLedger, input: stri
       throw new Error('Invalid embedding');
     }
     return vector;
-  });
+  }, 'embedding');
 }

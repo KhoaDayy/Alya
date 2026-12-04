@@ -29,6 +29,8 @@ export function defineTool<Schema extends z.ZodType>(
 ): ChatTool {
   const parameters = z.toJSONSchema(schema, { target: 'draft-7', io: 'input' });
   delete parameters.$schema;
+  // Arguments are validated with the zod schema. Long regex patterns only add prompt tokens for the model.
+  stripPatterns(parameters);
   function prepare(args: string): PreparedTool {
     let parsed: unknown;
     try {
@@ -63,4 +65,14 @@ export function defineTool<Schema extends z.ZodType>(
       }
     },
   };
+}
+
+function stripPatterns(value: unknown): void {
+  if (Array.isArray(value)) {
+    for (const item of value) stripPatterns(item);
+  } else if (value && typeof value === 'object') {
+    const node = value as Record<string, unknown>;
+    if (typeof node.pattern === 'string' && node.pattern.length > 40) delete node.pattern;
+    for (const child of Object.values(node)) stripPatterns(child);
+  }
 }
