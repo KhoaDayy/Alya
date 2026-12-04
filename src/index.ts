@@ -176,8 +176,19 @@ async function main(): Promise<void> {
     if (stagingApplicationId && process.send) {
       if (!process.connected) throw new ConfigurationError('Supervisor staging đã ngắt kết nối.');
       process.once('message', message => { if (message === 'stop') stopOnSignal(); });
-      process.once('disconnect', stopOnSignal);
-      client.once(Events.ClientReady, () => process.send?.({ ready: version.commit }));
+      process.once('disconnect', () => {
+        setTimeout(() => process.exit(1), 10_000).unref();
+        stopOnSignal();
+      });
+      client.once(Events.ClientReady, (readyClient) => {
+        if (!readyClient.guilds.cache.some(guild => config.allowedGuildIds.has(guild.id))) {
+          console.error('Bot staging chưa được mời vào server thử trong ALLOWED_GUILD_IDS.');
+          process.exitCode = 1;
+          stopOnSignal();
+          return;
+        }
+        if (process.connected) process.send?.({ ready: version.commit }, () => {});
+      });
     }
     await client.login(config.token);
   } catch (error) {

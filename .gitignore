@@ -5,6 +5,9 @@ data/
 .env
 .env.*
 !.env.example
+!.env.staging.example
+/.alya-staging/
+/logs/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
