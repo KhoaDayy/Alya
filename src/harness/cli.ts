@@ -9,7 +9,7 @@ import { createRouterClient } from '../providers/9router/client.js';
 import { loadChatGuidance } from './chat-guidance.js';
 import { loadFixtureSuite } from './fixtures.js';
 import { optimizeHarness } from './optimize.js';
-import type { OptimizeStageModel, OptimizeStageRequest } from './optimize.js';
+import type { OptimizeHarnessOptions, OptimizeStageModel, OptimizeStageRequest } from './optimize.js';
 import { harnessRunId, hashHarnessData, openHarnessRun } from './run-store.js';
 import { fakeStageModel } from './stages.js';
 
@@ -125,7 +125,7 @@ function normalizeStageEvidence(request: OptimizeStageRequest): OptimizeStageReq
 }
 
 async function executeRun(run: Run, suite: Awaited<ReturnType<typeof loadFixtureSuite>>, router: ReturnType<typeof createRouterClient> | undefined,
-  signal: AbortSignal) {
+  signal: AbortSignal, replay: OptimizeHarnessOptions['replay']) {
   let stopReason: StopReason | undefined;
   function stop(reason: StopReason): never {
     stopReason = reason;
@@ -166,7 +166,7 @@ async function executeRun(run: Run, suite: Awaited<ReturnType<typeof loadFixture
   };
 
   try {
-    const result = await optimizeHarness({ baseline: run.baseline, suite, model, signal });
+    const result = await optimizeHarness({ baseline: run.baseline, suite, model, signal, replay });
     return run.finish(result, stopReason);
   } catch (error) {
     if (!signal.aborted) throw error;
@@ -179,6 +179,7 @@ type CliDependencies = {
   signal?: AbortSignal;
   stdout?: (text: string) => void;
   stderr?: (text: string) => void;
+  replay?: OptimizeHarnessOptions['replay'];
 };
 
 export async function runHarnessCli(args: readonly string[], dependencies: CliDependencies = {}): Promise<number> {
@@ -223,7 +224,7 @@ export async function runHarnessCli(args: readonly string[], dependencies: CliDe
     err(`Harness run ${run.metadata.runId}\n`);
     const timeout = AbortSignal.timeout(5 * 60_000);
     const signal = dependencies.signal ? AbortSignal.any([timeout, dependencies.signal]) : timeout;
-    const report = await executeRun(run, suite, config && createRouterClient(config), signal);
+    const report = await executeRun(run, suite, config && createRouterClient(config), signal, dependencies.replay);
     out(`${JSON.stringify(report, null, 2)}\n`);
     return report.status === 'failed' || report.status === 'interrupted' ? 1 : 0;
   } catch (error) {

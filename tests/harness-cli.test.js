@@ -1,17 +1,23 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import Database from 'better-sqlite3';
 import { deepInfraChatRoute, internalChatOutputTokens, rateForRoute, reserveAtRate } from '../dist/budget/pricing.js';
 import { loadChatGuidance } from '../dist/harness/chat-guidance.js';
 import { runHarnessCli } from '../dist/harness/cli.js';
 import { openHarnessRun } from '../dist/harness/run-store.js';
+import { replayInTestWorker } from './support/reusable-replay.js';
 
 const bundleUrl = new URL('../harness/chat-guidance.json', import.meta.url);
+const cliEntry = fileURLToPath(new URL('../dist/harness/cli.js', import.meta.url));
+const exec = promisify(execFile);
 const stages = ['editor-inv', 'editor-dom', 'composer', 'reflector'];
 const usage = { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 };
 const harnessReservationPicos = reserveAtRate(rateForRoute(deepInfraChatRoute), internalChatOutputTokens);
@@ -27,7 +33,7 @@ async function cli(path, args, dependencies = {}) {
   let stdout = '';
   let stderr = '';
   const exit = await runHarnessCli([...args, '--store', path], {
-    env: {}, ...dependencies,
+    env: {}, replay: replayInTestWorker, ...dependencies,
     stdout: value => { stdout += value; },
     stderr: value => { stderr += value; dependencies.stderr?.(value); },
   });
@@ -116,14 +122,22 @@ test('defaults to mock mode even with router credentials and reports the complet
 test('a live run below the worst-case reservation stops before transport', async t => {
   const path = lab(t);
   const stub = await router(t, () => completion({ edits: [] }));
-  const { exit, report } = await cli(path, ['run', '--live', '--max-usd', '0.01'], stub);
-  assert.equal(exit, 1);
-  assert.equal(report.status, 'failed');
-  assert.equal(report.stopReason, 'limit');
-  assert.equal(report.budget.requests, 0);
-  assert.equal(stub.requests.length, 0);
-  assert.equal(report.digests.candidate, null);
-  assertDigests(report);
+  await assert.rejects(
+    exec(process.execPath, [cliEntry, 'run', '--live', '--max-usd', '0.01', '--store', path], {
+      env: { ...process.env, ...stub.env },
+    }),
+    error => {
+      assert.equal(error.code, 1);
+      const report = JSON.parse(error.stdout);
+      assert.equal(report.status, 'failed');
+      assert.equal(report.stopReason, 'limit');
+      assert.equal(report.budget.requests, 0);
+      assert.equal(stub.requests.length, 0);
+      assert.equal(report.digests.candidate, null);
+      assertDigests(report);
+      return true;
+    },
+  );
 });
 
 test('a live run stops with the reservation intact after missing usage or a wrong model', async t => {

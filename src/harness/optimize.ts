@@ -3,6 +3,7 @@ import { loadChatGuidance, parseChatGuidance } from './chat-guidance.js';
 import type { loadFixtureSuite } from './fixtures.js';
 import { compareReplays, evaluateReplays, totals } from './evaluate.js';
 import type { EvaluatedReplay } from './evaluate.js';
+import type { replayFixture } from './replay.js';
 import {
   applyEdits, checkEvidence, fakeStageModel, parseStageOutput, StageOutputError, stageRequest, stageSchemas, tuneEvidence,
 } from './stages.js';
@@ -21,6 +22,7 @@ export type OptimizeHarnessOptions = {
   baseline?: Bundle;
   model?: OptimizeStageModel;
   signal?: AbortSignal;
+  replay?: typeof replayFixture;
 };
 
 type RetentionReason = StageOutputError['code'] | 'invalid-suite' | 'model-failed' | 'replay-failed' |
@@ -108,7 +110,7 @@ export async function optimizeHarness(options: OptimizeHarnessOptions): Promise<
   ) {
     phase = name;
     failureCode = 'replay-failed';
-    return evaluateReplays(id, fixtures, bundle.guidance, signal);
+    return evaluateReplays(id, fixtures, bundle.guidance, signal, options.replay);
   }
 
   const ids = [...tune, ...holdout].map(fixture => fixture.id);

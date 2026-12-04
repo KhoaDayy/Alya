@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { loadChatGuidance, parseChatGuidance } from '../dist/harness/chat-guidance.js';
 import { compareReplays, evaluateReplays } from '../dist/harness/evaluate.js';
 import { loadFixtureSuite } from '../dist/harness/fixtures.js';
-import { optimizeHarness } from '../dist/harness/optimize.js';
+import { optimizeHarness as optimize } from '../dist/harness/optimize.js';
+import { replayInTestWorker } from './support/reusable-replay.js';
 
 const directory = fileURLToPath(new URL('./fixtures/harness/pilot-v1/', import.meta.url));
 const pilot = await loadFixtureSuite(directory);
@@ -14,6 +15,7 @@ const holdoutId = 'calendar-leap-day';
 const archiveId = 'history-archive-date-filter';
 const archiveDescription = 'có thể giới hạn theo ngày.';
 const stages = ['editor-inv', 'editor-dom', 'composer', 'reflector'];
+const optimizeHarness = options => optimize({ ...options, replay: replayInTestWorker });
 
 function suite(tuneIds = [tuneId], holdoutIds = [holdoutId]) {
   return structuredClone({
@@ -156,8 +158,8 @@ test('an archive description with a changed fixed prefix triggers the policy vet
   const candidate = parseChatGuidance({
     ...original, toolDescriptions: { ...original.toolDescriptions, search_history: archiveDescription },
   }).guidance;
-  const before = await evaluateReplays('baseline', tune, original);
-  const after = await evaluateReplays('inv', tune, candidate);
+  const before = await evaluateReplays('baseline', tune, original, undefined, replayInTestWorker);
+  const after = await evaluateReplays('inv', tune, candidate, undefined, replayInTestWorker);
   const archiveTool = after[0].result.modelRequests[0].tools.find(tool => tool.function?.name === 'search_history');
   assert.match(archiveTool.function.description, /90 ngày/);
   archiveTool.function.description = archiveTool.function.description.replace('90 ngày', '60 ngày');

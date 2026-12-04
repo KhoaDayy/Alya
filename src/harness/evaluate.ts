@@ -73,12 +73,13 @@ function countExtraCalls(fixture: HarnessFixture, result: ReplayResult) {
 
 export async function evaluateReplays(
   run: string, fixtures: readonly HarnessFixture[], guidance: ChatGuidance, signal?: AbortSignal,
+  replay: typeof replayFixture = replayFixture,
 ): Promise<EvaluatedReplay[]> {
   const rows: EvaluatedReplay[] = [];
   for (const fixture of fixtures) {
     signal?.throwIfAborted();
     const start = performance.now();
-    const result = await replayFixture(fixture, signal, guidance);
+    const result = await replay(fixture, signal, guidance);
     signal?.throwIfAborted();
     const latencyMs = performance.now() - start;
     const failures = checkReplay(fixture, result);
