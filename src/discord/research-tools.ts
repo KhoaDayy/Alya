@@ -20,12 +20,10 @@ export function createResearchTools(
   route: { needsWeb: boolean; wantsImage: boolean; uncertain: boolean; canSearchHistory: boolean },
   onBlocked: () => void,
   replyText?: string,
-  ordinaryChat = true,
 ) {
-  const urlSources = replyText && (ordinaryChat || route.needsWeb) ? [text, replyText] : [text];
+  const urlSources = replyText ? [text, replyText] : [text];
   const inputUrls = new Set(urlSources.flatMap(source => source.match(new RegExp(webUrlToken, 'gi')) ?? [])
     .flatMap(value => publicWebUrl(value.replace(/[.,;!?]+$/, '')) ?? []));
-  const usesWeb = ordinaryChat || route.needsWeb || route.uncertain || inputUrls.size > 0;
   const imageRequested = route.wantsImage || (route.uncertain && /vẽ|tạo (?:một )?ảnh|generate (?:an )?image|draw/iu.test(text));
   const candidates: ChatTool[] = [];
   const evidence = createResearchEvidence();
@@ -35,8 +33,7 @@ export function createResearchTools(
   const clarify = (value: string) => { question = value; };
 
   if (route.needsWeb || route.uncertain) candidates.push(defineWeatherForecastTool(context, clarify));
-  if (usesWeb) candidates.push(defineWebSearchTool(router, context));
-  if (usesWeb) candidates.push(defineWebExtractTool(router, context, inputUrls));
+  candidates.push(defineWebSearchTool(router, context), defineWebExtractTool(router, context, inputUrls));
   if (imageRequested) {
     candidates.push(defineImageGenerateTool({ router, guard, vision, scope, onBlocked, save: value => { image = value; } }));
   }

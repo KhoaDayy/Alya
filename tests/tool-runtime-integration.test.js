@@ -1012,6 +1012,51 @@ test('both 9router HTTP paths receive abort signals and Discord discards the lat
   assert.ok(ledger.summary().reserved > 0);
 });
 
+test('Discord lets an admin ask for a one-minute reminder in a compound request', async t => {
+  const { db, ledger, trace } = setup(t);
+  const { input, replies } = message('lập 1 plan bất kì và nhắc lại tôi sau 1 phút nữa');
+  input.guild = { members: { me: { id: 'alya' } }, channels: { fetch: async () => input.channel } };
+  const channels = createChannelWhitelist(db);
+  channels.add(scope.guildId, scope.channelId);
+  let now = time;
+  const store = createHeartbeatStore(db, () => now);
+  const heartbeat = createHeartbeatManager(store, channels, new Set([scope.userId]));
+  const runAt = time + 60_000;
+  const instruction = 'Nhắc lại kế hoạch đọc sách.';
+  const sent = [];
+  const scheduler = createHeartbeatScheduler({
+    store, canUse: allowed, split: content => [content],
+    report: async ({ heartbeat: job }) => ({ status: 'ready', content: job.instruction }),
+    resolve: async () => ({ send: async chunk => { sent.push(chunk); } }),
+  });
+  t.after(scheduler.close);
+  const fetch = t.mock.method(globalThis, 'fetch', async (_input, options) => {
+    const request = JSON.parse(options.body);
+    const toolResults = results(request);
+    if (!toolResults.length) {
+      assert.ok(request.tools.some(tool => tool.function.name === 'heartbeat_manage'));
+      return completion({ tool_calls: [call('reminder', 'heartbeat_manage', {
+        action: 'create', run_at: '2026-12-02T00:06', instruction, toolset: 'none',
+      })] });
+    }
+    assert.equal(parsedResult(toolResults[0]).data.schedule.kind, 'once');
+    return completion({ content: 'Tớ đã đặt lịch nhắc.' });
+  });
+  const respond = createChatResponder({ ledger, trace, router, heartbeat, captionCache: {}, soul: 'Alya' });
+  await respond(input, 'alya', undefined, allowed);
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(replies[0].content, 'Tớ đã đặt lịch nhắc.');
+  assert.deepEqual(store.list(scope.guildId).map(job => job.schedule), [{ kind: 'once', at: runAt }]);
+  now = runAt - 1;
+  await scheduler.tick();
+  assert.deepEqual(sent, []);
+  now = runAt;
+  await scheduler.tick();
+  now += 60_000;
+  await scheduler.tick();
+  assert.deepEqual(sent, [instruction]);
+});
+
 test('Discord permits repeat heartbeat reads and stops a timed-out write before late channel verification', { timeout: 5_000 }, async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { ledger, trace } = setup(t);

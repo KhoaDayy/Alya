@@ -57,7 +57,7 @@ export function defineHeartbeatManageTool(
   channels: ChannelWhitelist,
   isAdmin: (id: string) => boolean,
   message: Message<true>,
-  requested: Action,
+  requested?: Action,
 ) {
   const { guildId, channelId, guild, author } = message;
   const useOrigin = () => {
@@ -99,7 +99,7 @@ export function defineHeartbeatManageTool(
         });
         return { schedules, next_after_id: visible.length > page.length ? page.at(-1)?.id : null };
       }
-      if (action !== requested || changed) {
+      if (changed || (requested !== undefined && action !== requested)) {
         return stateToolError('denied', 'Mỗi tin chỉ thực hiện đúng một thao tác thay đổi đã được yêu cầu.');
       }
       if (destination && destination !== channelId) {

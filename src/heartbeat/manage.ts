@@ -48,7 +48,7 @@ export function createHeartbeatManager(store: HeartbeatStore, channels: ChannelW
   const isAdmin = (id: string) => adminIds.has(id);
   return {
     isAdmin,
-    tool: (message: Message<true>, requested: Action) => defineHeartbeatManageTool(store, channels, isAdmin, message, requested),
+    tool: (message: Message<true>, requested?: Action) => defineHeartbeatManageTool(store, channels, isAdmin, message, requested),
   };
 }
 

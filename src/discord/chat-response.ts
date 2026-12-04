@@ -177,7 +177,7 @@ export function createChatResponder(options: ChatResponseOptions) {
     if (heartbeatAction && !heartbeat?.isAdmin(message.author.id)) {
       return send('Lịch heartbeat chỉ admin của Alya mới quản lý được nhé.', false);
     }
-    const heartbeatTool = heartbeatAction && heartbeat?.tool(message, heartbeatAction);
+    const heartbeatTool = heartbeat?.tool(message, heartbeatAction);
     const explicit = memory && rememberRequest(text);
     const currentSource = { ...scope, messageId: message.id, createdAt: message.createdTimestamp, content: text };
     const canRemember = () => canReadArchive() && Boolean(memory?.canRemember(currentSource));
@@ -238,8 +238,7 @@ export function createChatResponder(options: ChatResponseOptions) {
     const researchRouter = options.routerTools;
     const replyText = replyChain[0]?.content;
     const research = researchRouter && guard && route
-      ? createResearchTools(researchRouter, guard, vision, turn, text, route, () => { blockedTool = true; },
-        replyText, !heartbeatAction)
+      ? createResearchTools(researchRouter, guard, vision, turn, text, route, () => { blockedTool = true; }, replyText)
       : undefined;
     const inspectImages = hasImagesToInspect ? {
       enabled: vision.enabled,
@@ -284,7 +283,7 @@ export function createChatResponder(options: ChatResponseOptions) {
     }
     const disclosedMetadata = new Set<() => Promise<boolean>>();
     const registry = createToolRegistry('discord', tools, permissions);
-    const skills = !heartbeatAction && options.externalSkills ? createTurnSkills({
+    const skills = options.externalSkills ? createTurnSkills({
       config: options.externalSkills, scope, text, replyText,
       toolAvailable(name) {
         if (registry.status(name) !== 'available') return false;
