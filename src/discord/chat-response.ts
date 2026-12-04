@@ -42,6 +42,7 @@ import type { Message, MessageReplyOptions } from 'discord.js';
 const limitReply = 'Tớ chưa trả lời được lúc này.';
 const incompleteReply = '(còn tiếp, hỏi thêm nếu cần)';
 const maxReplyMessages = 10;
+const lastReplyContentLimit = discordMessageLimit - incompleteReply.length - 2;
 const blockedReply = 'Mấy nội dung 18+ thì tớ xin kiếu nhé.';
 const isSnowflake = (id: string) => /^[1-9]\d{16,19}$/.test(id) && BigInt(id) <= 0xffff_ffff_ffff_ffffn;
 const historyPreview = (content: string) => content.slice(0, 360);
@@ -354,6 +355,13 @@ export function createChatResponder(options: ChatResponseOptions) {
       isToolAllowed: skills?.isToolAllowed,
       describeTool,
       hasClarification: () => Boolean(research?.question()),
+      isReplyFull: text => {
+        const rendered = research?.renderAnswer(text) ?? text;
+        const chunks = splitDiscordReply(compactSourceLinks(rendered.trim(), research?.citations() ?? []))
+          .filter(chunk => chunk.trim());
+        return chunks.length > maxReplyMessages ||
+          (chunks.length === maxReplyMessages && chunks[maxReplyMessages - 1]!.length >= lastReplyContentLimit);
+      },
       onDispatch: event => {
         skills?.onDispatch(event);
         if (event.toolName === 'remember' && event.status === 'error' && event.code === 'execution_unknown') {
@@ -365,7 +373,7 @@ export function createChatResponder(options: ChatResponseOptions) {
     });
     if (!canContinue()) return;
     if (blockedTool) return refuse('tool');
-    if (result?.status === 'limit') return send(limitReply, false);
+    if (result?.status === 'limit' || result?.status === 'timeout') return send(limitReply, false);
     let incomplete = result?.status === 'ok' && 'incomplete' in result && result.incomplete;
     content = result?.status === 'ok' ? result.content : undefined;
     if (research) {
@@ -416,7 +424,7 @@ export function createChatResponder(options: ChatResponseOptions) {
     const chunks = splitDiscordReply(compactSourceLinks(content, sources)).filter(chunk => chunk.trim());
     if (chunks.length > maxReplyMessages) {
       chunks.length = maxReplyMessages;
-      const last = completeReplyPrefix(chunks[maxReplyMessages - 1]!, discordMessageLimit - incompleteReply.length - 2);
+      const last = completeReplyPrefix(chunks[maxReplyMessages - 1]!, lastReplyContentLimit);
       chunks[maxReplyMessages - 1] = last ? `${last}\n\n${incompleteReply}` : incompleteReply;
     }
     for (const [index, chunk] of chunks.entries()) {

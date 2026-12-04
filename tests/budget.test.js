@@ -130,7 +130,7 @@ test('completion reserves the requested output and settles actual usage above 51
   for (const [options, maxTokens, output] of [
     [{ probe: true }, 32, 2],
     [{}, 512, 40],
-    [{ userReply: true }, 131_072, 600],
+    [{ userReply: true }, 4_096, 600],
   ]) {
     const router = { chat: { completions: { async create(body) {
       assert.equal(body.max_tokens, maxTokens);

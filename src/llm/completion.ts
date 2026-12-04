@@ -5,6 +5,7 @@ import { internalChatOutputTokens, rateForRoute } from '../budget/pricing.js';
 import { withAiSlot } from './request-slots.js';
 
 export const userReplyTimeoutMs = 120_000;
+export const userReplyRequestTokens = 4_096;
 
 export type ChatRequest = {
   model: string;
@@ -23,21 +24,34 @@ export type ChatRequest = {
 export async function completeChat(router: OpenAI, ledger: UsageLedger, request: ChatRequest) {
   return withAiSlot(async () => {
     if (request.signal?.aborted || (request.isAllowed && !request.isAllowed())) return { status: 'cancelled' as const };
+    const modelOutputLimit = rateForRoute(request.model)?.maxOutputTokens ?? userReplyRequestTokens;
     const maxTokens = request.probe ? 32
-      : request.userReply ? rateForRoute(request.model)?.maxOutputTokens : internalChatOutputTokens;
+      : request.userReply ? Math.min(modelOutputLimit, userReplyRequestTokens) : internalChatOutputTokens;
     if (maxTokens === 0) return { status: 'unpriced' as const };
     const reservation = ledger.reserveChat(request.guildId, request.userId, request.model, maxTokens);
     if (reservation.status !== 'reserved') return reservation;
 
-    const response = await router.chat.completions.create({
-      model: request.model,
-      messages: request.messages,
-      tools: request.tools,
-      reasoning_effort: request.reasoningEffort ?? 'none',
-      ...(request.json ? { response_format: { type: 'json_object' as const } } : {}),
-      max_tokens: maxTokens,
-      stream: false,
-    }, { signal: request.signal, maxRetries: 0, ...(request.userReply && { timeout: userReplyTimeoutMs }) });
+    const signal = request.signal;
+    const release = () => ledger.releaseChat(reservation.id);
+    if (request.userReply) signal?.addEventListener('abort', release, { once: true });
+    let response;
+    try {
+      response = await router.chat.completions.create({
+        model: request.model,
+        messages: request.messages,
+        tools: request.tools,
+        reasoning_effort: request.reasoningEffort ?? 'none',
+        ...(request.json ? { response_format: { type: 'json_object' as const } } : {}),
+        max_tokens: maxTokens,
+        stream: false,
+      }, { signal, maxRetries: 0, ...(request.userReply && { timeout: userReplyTimeoutMs }) });
+    } catch (error) {
+      if (request.userReply && !signal?.aborted) release();
+      throw error;
+    } finally {
+      signal?.removeEventListener('abort', release);
+    }
+    if (request.userReply && signal?.aborted) return { status: 'cancelled' as const };
     const accounting = ledger.settleChat(reservation.id, response?.model, response?.usage);
     if (accounting === 'unpriced') {
       console.error('Đã dừng chat trong tháng vì phản hồi 9router nằm ngoài bảng giá hoặc giới hạn token đã cấu hình.');

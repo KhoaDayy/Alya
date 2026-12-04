@@ -967,9 +967,9 @@ test('Discord keeps an explicit remember request when an earlier weather call as
   assert.deepEqual(writes, ['30', '31'].map(messageId => ({ messageId, fact: quote, original: text })));
 });
 
-test('both 9router HTTP paths receive abort signals and Discord discards the late result', { timeout: 5_000 }, async t => {
+test('both 9router HTTP paths receive abort signals and Discord sends a fallback after synthesis times out', { timeout: 5_000 }, async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const { ledger, trace } = setup(t);
+  const { db, ledger, trace } = setup(t);
   const webStarted = deferred();
   const synthesisStarted = deferred();
   const timeout = new AbortController();
@@ -1004,14 +1004,16 @@ test('both 9router HTTP paths receive abort signals and Discord discards the lat
   const modelSignal = await synthesisStarted.promise;
   assert.equal(webSignal.aborted, true);
   assert.equal(modelSignal.aborted, false);
+  const pendingModels = db.prepare("SELECT model FROM usage_ledger WHERE status = 'reserved' ORDER BY id").pluck();
+  assert.deepEqual(pendingModels.all(), ['search:brave', deepInfraChatRoute]);
   t.mock.timers.tick(userReplyTimeoutMs);
   await running;
   assert.equal(modelSignal.aborted, true);
   assert.equal(send.mock.callCount(), 3);
-  assert.deepEqual(replies, []);
+  assert.deepEqual(replies.map(reply => reply.content), ['Tớ chưa trả lời được lúc này.']);
   assert.deepEqual(traceCodes(trace), [['web_search', 'timeout', 1, false]]);
   assert.ok(ledger.summary().spent > 0);
-  assert.ok(ledger.summary().reserved > 0);
+  assert.deepEqual(pendingModels.all(), ['search:brave']);
 });
 
 test('Discord permits repeat heartbeat reads and stops a timed-out write before late channel verification', { timeout: 5_000 }, async t => {

@@ -61,6 +61,7 @@ type TurnOptions = {
   isToolAllowed?: (name: string) => boolean;
   describeTool?: (name: string) => string | undefined;
   hasClarification?: () => boolean;
+  isReplyFull?: (content: string) => boolean;
   onDispatch?: (event: ToolDispatchEvent) => void;
 };
 
@@ -128,7 +129,7 @@ export async function runChatTurn(
 
   async function finishReply(first: string) {
     let content = first;
-    while (remainingTime() > 0) {
+    while (remainingTime() > 0 && !options.isReplyFull?.(content)) {
       if (!isAllowed()) return { status: 'cancelled' as const };
       const next = await complete([
         ...messages,
