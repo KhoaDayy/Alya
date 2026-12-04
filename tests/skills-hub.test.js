@@ -292,6 +292,25 @@ test('migration preserves distinct aliases for skills with a shared upstream nam
   assert.match(library.list().find(skill => skill.name === 'alpha').read('SKILL.md'), /Updated body/);
 });
 
+test('migration adopts a matching copy in place and exposes it as hub content', async t => {
+  const storePath = legacyStore(t, [{ name: 'alpha', category: 'research', body: 'Stored' }]);
+  const dir = temp(t);
+  const path = join(dir, 'flat-copy', 'SKILL.md');
+  mkdirSync(join(dir, 'flat-copy'));
+  writeFileSync(path, '---\nname: alpha\ndescription: Mô tả alpha\n---\nStored\n');
+  const before = fileHash(path);
+  const result = await migrateSkillStore({ dir, storePath });
+  assert.equal(result.status, 'migrated');
+  assert.equal(result.skills[0].status, 'already-present');
+  assert.equal(readHubLock(dir).installed.alpha.install_path, 'flat-copy');
+  assert.equal(fileHash(path), before);
+  const library = openFileSkills({ dir, external: [] });
+  assert.equal(library.list()[0].source, 'hub');
+  const turn = createTurnSkills({ library, toolAvailable: () => true });
+  turn.preload(['alpha']);
+  assert.equal(turn.tainted(), true);
+});
+
 test('migration never overwrites a different local skill and retries until complete', async t => {
   const storePath = legacyStore(t, [{ name: 'alpha', category: 'research', body: 'Stored' }]);
   const dir = join(temp(t), 'skills');

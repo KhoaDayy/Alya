@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import Database from 'better-sqlite3';
 import { validateExternalSkillFrontmatter } from './catalog.js';
@@ -132,6 +132,7 @@ type InstallInput = {
   registryVerdict?: string | null;
   expectSha256?: string;
   migratedFrom?: string;
+  adoptPath?: string;
   operation?: 'install' | 'update';
   /** Replace a hub skill whose files were edited since install. Without it the edit is kept and the install fails. */
   force?: boolean;
@@ -181,17 +182,21 @@ function installLocked(input: InstallInput): { name: string; entry: HubLockEntry
   if (current && current.identifier !== input.identifier) {
     throw new SkillHubError(`Skill ${skillName} is already installed from ${current.identifier}.`);
   }
-  const installPath = current?.install_path ?? `${skillCategory.data}/${skillName}`;
+  const installPath = current?.install_path ?? input.adoptPath ?? `${skillCategory.data}/${skillName}`;
   const target = join(dir, ...installPath.split('/'));
+  if (!inside(dir, target)) throw new SkillHubError('The skill path leaves the skills directory.');
   const pending = lock.publishing[installPath];
   if (pending && pending.identifier !== input.identifier) {
     throw new SkillHubError(`Skill ${skillName} is already installed from ${pending.identifier}.`);
   }
   const existing = findSkillByName(dir, skillName);
-  if (!current && existing && (!pending || resolve(existing) !== resolve(target))) {
+  if (!current && existing && (!(pending || input.adoptPath) || resolve(existing) !== resolve(target))) {
     throw new SkillHubError(`A local skill named ${skillName} already exists. Remove or rename it before installing.`);
   }
   const onDisk = existsSync(target) ? directoryDigest(target) : undefined;
+  if (input.adoptPath && (onDisk !== contentHash || realpathSync(target) !== join(realpathSync(dir), installPath))) {
+    throw new SkillHubError(`Skill ${skillName} is already installed from another directory entry.`);
+  }
   if (!current && onDisk !== undefined && onDisk !== contentHash && onDisk !== pending?.content_hash) {
     throw new SkillHubError(`Skill ${skillName} is already installed from another directory entry.`);
   }
@@ -209,7 +214,7 @@ function installLocked(input: InstallInput): { name: string; entry: HubLockEntry
     source: input.source,
     identifier: input.identifier,
     pin: input.pin,
-    category: installPath.split('/')[0]!,
+    category: installPath.includes('/') ? installPath.split('/')[0]! : 'general',
     install_path: installPath,
     upstream_name: upstreamName,
     content_hash: contentHash,

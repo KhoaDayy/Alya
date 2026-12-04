@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { describeSkill } from './library.js';
 import { findSkillByName } from './fs-library.js';
@@ -92,19 +92,11 @@ export async function migrateSkillStore(options: {
               status: edited ? 'kept-edited' : 'already-exported' });
             continue;
           }
-          const local = findSkillByName(dir, skillName);
-          if (!existing && local) {
-            const same = directoryDigest(local) === manifest.rawManifestSha256;
-            if (same) {
-              exported.add(identifier);
-              writeHubLock(dir, { ...current, migrated: [...exported] });
-            }
-            skills.push({ name: skillName, identifier, contentHash: manifest.rawManifestSha256, status: same ? 'already-present' : 'conflict' });
-            continue;
-          }
+          const local = existing ? undefined : findSkillByName(dir, skillName);
           const result = install({
             source: manifest.source, identifier, pin: manifest.commit ?? manifest.resolvedVersion,
             files: packageFiles, installedName: skillName, category: typeof category === 'string' ? category : undefined,
+            adoptPath: local === undefined ? undefined : relative(dir, local).split(sep).join('/'),
             license: manifest.checkedLicense,
             author: manifest.author, manifest, expectSha256: manifest.rawManifestSha256, migratedFrom: storePath, now: options.now,
           });
