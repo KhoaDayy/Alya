@@ -39,6 +39,7 @@ import { createResearchTools } from './research-tools.js';
 import { asksForRawOutput, renderStructuredReply } from './structured-reply.js';
 import { asksForChannelRecap, createTurnSkills } from './turn-skills.js';
 import { sendUiCard } from './ui-interactions.js';
+import { replyUi, takeReplyDirective } from '../ui/reply-directive.js';
 import { clarifyUi } from '../ui/schema.js';
 import type { UiMessage } from '../ui/schema.js';
 import type { UiStateStore, UiTrust } from '../ui/state.js';
@@ -346,7 +347,7 @@ export function createChatResponder(options: ChatResponseOptions) {
       const messages = buildChatPrompt(message, alyaId, soul, history, imagesByMessage, sections, preparedImages, canInspectImages,
         canReadArchive() && recalled ? recalled : undefined, Boolean(memory), Boolean(explicit), route,
         promptTools,
-        skills?.index, replyChain.map(entry => entry.id));
+        skills?.index, replyChain.map(entry => entry.id), Boolean(options.uiState));
       return { route, research, registry, skills, messages };
     }
     type Prepared = ReturnType<typeof prepare>;
@@ -446,6 +447,10 @@ export function createChatResponder(options: ChatResponseOptions) {
     if (result?.status === 'limit' || result?.status === 'timeout') return send(limitReply, false);
     let incomplete = result?.status === 'ok' && 'incomplete' in result && result.incomplete;
     content = result?.status === 'ok' ? result.content : undefined;
+    // The optional [[ui …]] line only describes the reply; it never reaches the user, valid or not.
+    const taken = content ? takeReplyDirective(content) : undefined;
+    if (taken) content = taken.content;
+    let directive = options.uiState ? taken?.directive : undefined;
     // A skill's output contract is working structure. Turns without a loaded skill keep the model's reply as written.
     if (content && skills?.loaded().size && !asksForRawOutput(text)) content = renderStructuredReply(content);
     if (research) {
@@ -465,6 +470,7 @@ export function createChatResponder(options: ChatResponseOptions) {
         if (saved && result.status === 'ok') {
           content = 'Ừ, tớ nhớ rồi.';
           incomplete = false;
+          directive = undefined;
         }
       }
       if (rememberInterrupted || !saved) {
@@ -473,10 +479,13 @@ export function createChatResponder(options: ChatResponseOptions) {
           : 'Tớ chưa ghi được điều này vào bộ nhớ.';
         content = result.status === 'clarified' && content ? `${content}\n\n${notice}` : notice;
         incomplete = false;
+        directive = undefined;
       }
     }
     if (guard && content) {
-      const outcome = await timed('reply_guard', () => guard.screen(content!, 'reply', turn));
+      // Follow-up labels are model output shown on buttons, so they are screened with the reply.
+      const screened = directive?.next.length ? `${content}\n\n${directive.next.join('\n')}` : content;
+      const outcome = await timed('reply_guard', () => guard.screen(screened, 'reply', turn));
       if (!canContinue()) return;
       if (outcome === 'blocked') return refuse('reply');
       if (outcome === 'limit') return send(limitReply, false);
@@ -496,13 +505,16 @@ export function createChatResponder(options: ChatResponseOptions) {
       const last = completeReplyPrefix(chunks[maxReplyMessages - 1]!, lastReplyContentLimit);
       chunks[maxReplyMessages - 1] = last ? `${last}\n\n${incompleteReply}` : incompleteReply;
     }
-    // A clarify question with options is shown as a card the user can tap; the screened text stays as its fallback.
-    const ui = chunks.length === 1 && !generated ? clarifyUi(chunks[0]!, research?.clarifyOptions()) : undefined;
+    // A clarify question with options is shown as a card the user can tap; otherwise the reply directive may lay out the
+    // reply and add follow-ups. The screened text of the last message stays the card's fallback.
+    const ui = generated ? undefined : research?.question()
+      ? chunks.length === 1 ? clarifyUi(chunks[0]!, research.clarifyOptions()) : undefined
+      : incomplete ? undefined : replyUi(chunks, directive);
     const card = ui && { ui, trust: hasUntrustedInput ? 'untrusted' as const : 'user' as const };
     for (const [index, chunk] of chunks.entries()) {
       if (disclosedMetadata.size && !(await Promise.all([...disclosedMetadata].map(check => check()))).every(Boolean)) return;
       if (!canContinue()) return;
-      await send(chunk, true, index === 0 ? generated : undefined, index > 0, card);
+      await send(chunk, true, index === 0 ? generated : undefined, index > 0, index === chunks.length - 1 ? card : undefined);
     }
   };
 }
