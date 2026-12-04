@@ -1,6 +1,6 @@
 // Sends interactive reply cards and turns a pick into the user's next chat turn. A pick never runs a tool or an action by
 // itself: it re-enters the normal chat pipeline, so input screening, tool permissions and approvals all still apply.
-import { DiscordAPIError, MessageFlags, PermissionFlagsBits } from 'discord.js';
+import { Collection, DiscordAPIError, MessageFlags, MessageType, PermissionFlagsBits } from 'discord.js';
 import type { ButtonInteraction, Message, MessageReplyOptions } from 'discord.js';
 import { errorSummary } from '../logging.js';
 import { parseUiCustomId, renderChosen, renderUiReply, uiCustomIdPrefix } from '../ui/render.js';
@@ -13,6 +13,9 @@ const unavailable = 'Lựa chọn này không còn dùng được. Cậu trả l
 const notYours = 'Chỉ người vừa hỏi mới chọn được phương án này.';
 const busy = 'Tớ đang bận một chút, cậu thử lại sau vài giây nhé.';
 const ephemeral = { flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } } as const;
+/** Permissions needed to take part in the conversation where the card is: threads use their own send permission. */
+const postPermissions = (channel: { isThread(): boolean }) => [PermissionFlagsBits.ViewChannel,
+  channel.isThread() ? PermissionFlagsBits.SendMessagesInThreads : PermissionFlagsBits.SendMessages];
 
 /**
  * Sends `ui` as a card with buttons backed by `store`. If Discord rejects the card, the same reply is sent as `fallback`
@@ -63,7 +66,7 @@ export function createUiInteractions({ store, respond, submit, isAllowed, onErro
     // Re-check at click time: the channel may have been disabled, or the user may have lost access, since the card was sent.
     if (!parsed || !interaction.inGuild() || !card.inGuild() || card.author.id !== alyaId ||
       !isAllowed(interaction.guildId, interaction.channelId) ||
-      !interaction.memberPermissions?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages])) {
+      !interaction.memberPermissions?.has(postPermissions(card.channel))) {
       await interaction.reply({ ...ephemeral, content: unavailable });
       return;
     }
@@ -81,12 +84,20 @@ export function createUiInteractions({ store, respond, submit, isAllowed, onErro
     const accepted = submit({ userId: interaction.user.id, channelId, messageId: card.id, replyToAlyaId: card.id }, async () => {
       if (!await acknowledged) return;
       try {
-        const member = await card.guild.members.fetch(interaction.user.id).catch(() => null);
-        if (!member || !channelAllowed()) return;
-        // The pick becomes the user's message in reply to the card. It keeps the card's trust, so a label built from web or
+        // The turn may have waited in the queue: re-check access with fresh member data right before it runs.
+        const member = await card.guild.members.fetch({ user: interaction.user.id, force: true }).catch(() => null);
+        if (!member || !channelAllowed() || !card.channel.permissionsFor(member)?.has(postPermissions(card.channel))) return;
+        // The pick becomes the user's message at click time, in reply to the card: history and the current time come from
+        // the click, and the answer threads under the card. It keeps the card's trust, so a label built from web or
         // hub-skill content never turns into a trusted request, and it carries no approval or remember rights.
         const trigger: Message<true> = Object.create(card, {
+          id: { value: interaction.id },
+          createdTimestamp: { value: interaction.createdTimestamp },
           author: { value: interaction.user }, member: { value: member }, content: { value: claim.action.text },
+          type: { value: MessageType.Reply },
+          reference: { value: { messageId: card.id, channelId: card.channelId, guildId: card.guildId } },
+          attachments: { value: new Collection() },
+          reply: { value: card.reply.bind(card) },
         });
         await respond(trigger, alyaId, card, channelAllowed, { picked: { untrusted: claim.trust === 'untrusted' } });
       } catch (error) {

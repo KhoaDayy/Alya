@@ -292,8 +292,11 @@ export function createChatResponder(options: ChatResponseOptions) {
     // Everything that depends on the routing verdict: offered tools, prompt hints and reasoning effort.
     function prepare(route: RouteFlags | undefined) {
       const canSearchHistory = route?.canSearchHistory ?? true;
+      // A label picked on an untrusted card is data, not a request: it names no URL to read and asks for no image.
+      const pickedData = Boolean(request.picked?.untrusted);
       const research = researchRouter && guard && route
-        ? createResearchTools(researchRouter, guard, vision, turn, text, route, () => { blockedTool = true; }, replyText)
+        ? createResearchTools(researchRouter, guard, vision, turn, pickedData ? '' : text,
+          pickedData ? { ...route, wantsImage: false } : route, () => { blockedTool = true; }, replyText)
         : undefined;
       const tools = createChatTools(message, alyaId, inspectImages, archiveHistory && {
         search: archiveHistory.search,

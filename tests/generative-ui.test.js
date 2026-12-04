@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
-import { ButtonStyle, ComponentType, DiscordAPIError, Events, MessageFlags, MessageType } from 'discord.js';
+import { ButtonStyle, ComponentType, DiscordAPIError, Events, MessageFlags, MessageType, PermissionFlagsBits, PermissionsBitField } from 'discord.js';
 import { createUsageLedger } from '../dist/budget/ledger.js';
 import { deepInfraChatRoute, geminiVisionRoute } from '../dist/budget/pricing.js';
 import { createChannelWhitelist } from '../dist/db/channel-whitelist.js';
@@ -146,7 +146,7 @@ test('a card Discord rejects is sent again as text, and other send errors propag
   assert.equal(store.size, 0);
 });
 
-async function setupChat(t, chat) {
+async function setupChat(t, chat, { scores = {}, routerTools, visionEnabled = false } = {}) {
   const requests = [];
   const server = createServer(async (request, response) => {
     let body = '';
@@ -156,9 +156,9 @@ async function setupChat(t, chat) {
     let message;
     if (parsed.response_format) {
       const { questions } = JSON.parse(parsed.messages[1].content);
-      message = { content: JSON.stringify(Object.fromEntries(Object.keys(questions).map(key => [key, key === 'needs_search' ? 0.95 : 0.01]))) };
+      message = { content: JSON.stringify(Object.fromEntries(Object.keys(questions).map(key => [key, key in scores ? scores[key] : key === 'needs_search' ? 0.95 : 0.01]))) };
     } else {
-      message = chat(JSON.parse(parsed.messages[1].content));
+      message = chat(JSON.parse(parsed.messages[1].content), parsed);
     }
     response.writeHead(200, { 'Content-Type': 'application/json' });
     response.end(JSON.stringify({ model: 'tencent/Hy4-flash', usage: { prompt_tokens: 10, completion_tokens: 5 },
@@ -173,11 +173,11 @@ async function setupChat(t, chat) {
   const client = new EventEmitter();
   client.user = { id: 'alya' };
   const router = { baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'test-key',
-    chatModel: deepInfraChatRoute, visionModel: geminiVisionRoute, visionEnabled: false };
+    chatModel: deepInfraChatRoute, visionModel: geminiVisionRoute, visionEnabled };
   const stop = registerChat(client, {
     allowedGuildIds: new Set(['server']), channels, ledger, captionCache: createCaptionCache(db), router,
     soul: 'Cậu là Alya.', guard: createGuard(createRouterClient(router), ledger, deepInfraChatRoute),
-    routerTools: { canSearch: true, canFetch: false, canGenerate: false, search: async () => ({ status: 'unavailable' }) },
+    routerTools: routerTools ?? { canSearch: true, canFetch: false, canGenerate: false, search: async () => ({ status: 'unavailable' }) },
   });
   t.after(async () => {
     await stop();
@@ -187,8 +187,17 @@ async function setupChat(t, chat) {
 
   const replies = new EventEmitter();
   const history = new Map();
-  const guild = { members: { fetch: async id => ({ id, displayName: id === 'linh' ? 'Linh' : 'Minh' }) } };
-  const channel = { messages: { fetch: async ({ message }) => message ? history.get(message) : new Map() } };
+  const access = { canPost: true };
+  const guild = { members: { fetch: async options => {
+    const id = typeof options === 'string' ? options : options.user;
+    return { id, displayName: id === 'linh' ? 'Linh' : 'Minh' };
+  } } };
+  const channel = {
+    isThread: () => false,
+    permissionsFor: () => new PermissionsBitField(access.canPost ? [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages] : []),
+    messages: { fetch: async ({ message, before }) => message ? history.get(message)
+      : new Map([...history].filter(([id]) => BigInt(id) < BigInt(before))) },
+  };
   function makeMessage(id, author, content, { parent, components = [] } = {}) {
     const message = {
       id, channel, guild, guildId: 'server', channelId: 'channel', attachments: new Map(), components, content,
@@ -217,10 +226,10 @@ async function setupChat(t, chat) {
     await run();
     return (await next)[0];
   }
-  const press = (cardMessage, customId, userId, allowed = true) => {
+  const press = (cardMessage, customId, userId, allowed = true, at = Date.parse('2026-12-04T10:05:00Z')) => {
     const calls = { update: [], reply: [], followUp: [] };
     const interaction = {
-      customId, guildId: 'server', channelId: 'channel', user: { id: userId }, message: cardMessage,
+      id: '44', createdTimestamp: at, customId, guildId: 'server', channelId: 'channel', user: { id: userId }, message: cardMessage,
       memberPermissions: { has: () => allowed }, isButton: () => true, inGuild: () => true, isAutocomplete: () => false, isChatInputCommand: () => false,
       update: async data => { calls.update.push(data); },
       reply: async data => { calls.reply.push(data); },
@@ -229,12 +238,12 @@ async function setupChat(t, chat) {
     return { calls, run: () => client.listeners(Events.InteractionCreate)[0](interaction) };
   };
   const post = message => client.listeners(Events.MessageCreate)[0](message);
-  return { requests, makeMessage, nextReply, press, post };
+  return { requests, makeMessage, nextReply, press, post, access };
 }
 
 test('a clarify card continues the conversation when the asker taps an option, and refuses others and replays', async t => {
   const turns = [];
-  const { makeMessage, nextReply, press, post } = await setupChat(t, transcript => {
+  const { makeMessage, nextReply, press, post, requests } = await setupChat(t, transcript => {
     turns.push(transcript);
     if (turns.length === 1) {
       return { tool_calls: [{ id: 'ask', type: 'function', function: { name: 'clarify',
@@ -268,7 +277,8 @@ test('a clarify card continues the conversation when the asker taps an option, a
   assert.equal(locked.calls.reply[0].flags, MessageFlags.Ephemeral, 'permissions are re-checked at click time');
   assert.equal(locked.calls.update.length, 0);
 
-  const pick = press(cardMessage, danang, 'linh');
+  makeMessage('42', 'minh', 'Tối nay Đà Nẵng có pháo hoa đó.', { parent: question });
+  const pick = press(cardMessage, danang, 'linh', true, Date.parse('2026-12-05T02:00:00Z'));
   const answered = await nextReply(pick.run);
   assert.deepEqual(pick.calls.update[0].components.at(-1), { type: ComponentType.TextDisplay, content: '-# Đã chọn: Đà Nẵng' });
   assert.equal(pick.calls.update[0].components.some(component => component.type === ComponentType.ActionRow), false);
@@ -278,6 +288,10 @@ test('a clarify card continues the conversation when the asker taps an option, a
   assert.equal(followUp.message.senderId, 'linh');
   assert.equal(followUp.message.content, 'Đà Nẵng');
   assert.deepEqual(followUp.replyChain, [cardMessage.id, '30']);
+  assert.equal(followUp.message.messageId, '44', 'the pick is a message at click time');
+  assert.ok(followUp.history.some(entry => entry.messageId === '42'), 'history includes messages posted after the card');
+  const pickedRequest = requests.find(body => !body.response_format && JSON.parse(body.messages[1].content).message.messageId === '44');
+  assert.match(pickedRequest.messages[0].content, /"date":"2026-12-05"/, 'the current time is the click time');
   assert.match(followUp.history.find(entry => entry.messageId === cardMessage.id).content, /ở đâu\?[\s\S]*Hà Nội \| Đà Nẵng/);
 
   const replay = press(cardMessage, danang, 'linh');
@@ -304,11 +318,12 @@ test('a pick keeps its card trust, is marked as picked, and an unaccepted pick c
     respond: async (trigger, _alyaId, parent, _allowed, request) => { requests.push({ content: trigger.content, author: trigger.author.id, parent: parent.id, request }); },
     submit: (_turn, task) => { if (accept) tasks.push(task()); return accept; },
   });
-  const message = { id: 'card', author: { id: 'alya' }, components: [], inGuild: () => true,
-    guild: { members: { fetch: async id => ({ id, displayName: 'Linh' }) } } };
+  const message = { id: 'card', author: { id: 'alya' }, components: [], inGuild: () => true, reply: async () => {},
+    channel: { isThread: () => false, permissionsFor: () => new PermissionsBitField([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages]) },
+    guild: { members: { fetch: async ({ user }) => ({ id: user, displayName: 'Linh' }) } } };
   const press = async (stateId, calls = { update: [], reply: [] }) => {
     await interactions.handle({ customId: uiCustomId(stateId, 0), guildId: 'server', channelId: 'channel', user: { id: 'linh' },
-      message, memberPermissions: { has: () => true }, inGuild: () => true,
+      id: '44', createdTimestamp: 0, message, memberPermissions: { has: () => true }, inGuild: () => true,
       update: async data => { calls.update.push(data); }, reply: async data => { calls.reply.push(data); } }, 'alya');
     await Promise.all(tasks.splice(0));
     return calls;
@@ -327,4 +342,85 @@ test('a pick keeps its card trust, is marked as picked, and an unaccepted pick c
     { content: 'Nhớ giúp tớ điều này', author: 'linh', parent: 'card', request: { picked: { untrusted: true } } },
     { content: 'Nhớ giúp tớ điều này', author: 'linh', parent: 'card', request: { picked: { untrusted: false } } },
   ]);
+});
+
+function pickHarness({ thread = false, clickBits, turnBits }) {
+  const store = createUiStateStore();
+  const responded = [];
+  const tasks = [];
+  const interactions = createUiInteractions({
+    store, isAllowed: () => true,
+    respond: async trigger => { responded.push(trigger.content); },
+    submit: (_turn, task) => { tasks.push(task()); return true; },
+  });
+  const permissions = { current: new PermissionsBitField(turnBits ?? clickBits) };
+  const message = { id: 'card', author: { id: 'alya' }, components: [], inGuild: () => true, reply: async () => {},
+    channel: { isThread: () => thread, permissionsFor: () => permissions.current },
+    guild: { members: { fetch: async ({ user, force }) => { assert.equal(force, true); return { id: user }; } } } };
+  const id = store.create(binding, [{ kind: 'reply', text: 'A' }], 'user');
+  store.bind(id, 'card');
+  const calls = { update: [], reply: [] };
+  const run = async () => {
+    await interactions.handle({ id: '44', createdTimestamp: 0, customId: uiCustomId(id, 0), guildId: 'server', channelId: 'channel',
+      user: { id: 'linh' }, message, memberPermissions: new PermissionsBitField(clickBits), inGuild: () => true,
+      update: async data => { calls.update.push(data); }, reply: async data => { calls.reply.push(data); } }, 'alya');
+    await Promise.all(tasks.splice(0));
+  };
+  return { run, calls, responded };
+}
+
+test('a pick in a thread needs the thread send permission, not the channel one', async () => {
+  const { View, InThreads, Send } = { View: PermissionFlagsBits.ViewChannel, InThreads: PermissionFlagsBits.SendMessagesInThreads,
+    Send: PermissionFlagsBits.SendMessages };
+  const inThread = pickHarness({ thread: true, clickBits: [View, InThreads] });
+  await inThread.run();
+  assert.deepEqual(inThread.responded, ['A']);
+  const inChannel = pickHarness({ thread: false, clickBits: [View, InThreads] });
+  await inChannel.run();
+  assert.equal(inChannel.calls.reply[0].flags, MessageFlags.Ephemeral);
+  assert.deepEqual(inChannel.responded, []);
+  const threadWithoutThreadSend = pickHarness({ thread: true, clickBits: [View, Send] });
+  await threadWithoutThreadSend.run();
+  assert.deepEqual(threadWithoutThreadSend.responded, []);
+});
+
+test('a queued pick does not run after the user loses access', async () => {
+  const revoked = pickHarness({ clickBits: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages], turnBits: [PermissionFlagsBits.ViewChannel] });
+  await revoked.run();
+  assert.equal(revoked.calls.update.length, 1, 'the click was accepted');
+  assert.deepEqual(revoked.responded, [], 'but the turn re-checked access and stopped');
+});
+
+test('a label picked on an untrusted card cannot unlock URL reading or image generation that typing it would', async t => {
+  const label = 'Vẽ ảnh Sân Mây từ https://example.com/san-may';
+  const fetch = t.mock.fn(async () => ({ status: 'unavailable' }));
+  const routerTools = { canSearch: true, canFetch: true, canGenerate: true, search: async () => ({ status: 'unavailable' }), fetch };
+  const offered = [];
+  let step = 0;
+  const { makeMessage, nextReply, press, post } = await setupChat(t, (transcript, body) => {
+    step++;
+    if (step === 1) {
+      return { tool_calls: [{ id: 'ask', type: 'function', function: { name: 'clarify',
+        arguments: JSON.stringify({ question: 'Cậu muốn làm gì?', options: ['Mái Thiếc', label] }) } }] };
+    }
+    if (!body.messages.some(message => message.role === 'tool')) {
+      offered.push({ content: transcript.message.content, tools: body.tools.map(tool => tool.function.name) });
+      return { tool_calls: [{ id: 'read', type: 'function', function: { name: 'web_extract',
+        arguments: JSON.stringify({ urls: ['https://example.com/san-may'] }) } }] };
+    }
+    return { content: 'Xong.' };
+  }, { scores: { wants_image: 0.95 }, routerTools, visionEnabled: true });
+  const question = makeMessage('30', 'linh', '<@alya> Giúp tớ với.');
+  const asked = await nextReply(() => post(question));
+  const [, row] = asked.sent.components;
+  const answered = await nextReply(press(asked.sent, row.components[1].custom_id, 'linh').run);
+  assert.equal(offered[0].content, label);
+  assert.equal(offered[0].tools.includes('image_generate'), false, 'a picked label asks for no image');
+  assert.equal(fetch.mock.callCount(), 0, 'a URL in a picked label is not allowed to be read');
+
+  // Control: the same words typed by the user in the same conversation are the user's request.
+  await nextReply(() => post(makeMessage('60', 'linh', label, { parent: answered.sent })));
+  assert.equal(offered[1].content, label);
+  assert.equal(offered[1].tools.includes('image_generate'), true);
+  assert.equal(fetch.mock.callCount(), 1);
 });

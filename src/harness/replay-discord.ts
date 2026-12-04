@@ -20,8 +20,9 @@ export function createReplayDiscord({ input, state }: ReplayInput) {
   let refusedPicks = 0;
   let replied!: () => void;
   const firstReply = new Promise<void>(resolve => { replied = resolve; });
-  const cachedPermissions = new PermissionsBitField(state.historyAllowed
-    ? [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory] : []);
+  // Members can post; history access follows the fixture.
+  const cachedPermissions = new PermissionsBitField([PermissionFlagsBits.SendMessages, ...state.historyAllowed
+    ? [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory] : []]);
   const freshPermissions = new PermissionsBitField(cachedPermissions.bitfield);
   const channel = {
     id: channelId, guildId, type: ChannelType.GuildText, isThread: () => false,
@@ -141,8 +142,9 @@ export function createReplayDiscord({ input, state }: ReplayInput) {
         if (!pressed || !customId) {
           throw new Error(`Replay pick ${index} has no matching button; first reply: ${JSON.stringify(replies[0]?.content.slice(0, 120))}`);
         }
+        // The click happens just after the card, so it is the newest message ID in the channel.
         const interaction = {
-          customId, guildId, channelId, user: { id: userId }, message: pressed,
+          id: String(BigInt(pressed.id) + 1n), createdTimestamp: pressed.createdTimestamp + 1, customId, guildId, channelId, user: { id: userId }, message: pressed,
           memberPermissions: new PermissionsBitField([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages]),
           inGuild: () => true, isButton: () => true, isAutocomplete: () => false, isChatInputCommand: () => false,
           isUserContextMenuCommand: () => false,

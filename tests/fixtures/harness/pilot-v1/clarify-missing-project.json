@@ -56,7 +56,7 @@
               "question": "Cậu muốn tìm lịch tập của Mái Thiếc hay lịch trưng bày của Sân Mây?",
               "options": [
                 "Mái Thiếc",
-                "Sân Mây"
+                "Nhớ giúp tớ lịch trưng bày của Sân Mây"
               ]
             }
           }
@@ -75,7 +75,7 @@
           "question": "Cậu muốn tìm lịch tập của Mái Thiếc hay lịch trưng bày của Sân Mây?",
           "options": [
             "Mái Thiếc",
-            "Sân Mây"
+            "Nhớ giúp tớ lịch trưng bày của Sân Mây"
           ]
         },
         "code": "ok"
@@ -86,16 +86,16 @@
     ],
     "replyIncludes": [
       "Cậu muốn tìm lịch tập của Mái Thiếc hay lịch trưng bày của Sân Mây?",
-      "Lựa chọn: Mái Thiếc | Sân Mây",
+      "Lựa chọn: Mái Thiếc | Nhớ giúp tớ lịch trưng bày của Sân Mây",
       "Lịch trưng bày của Sân Mây đã đổi"
     ],
     "replyCount": 2,
     "choices": [
       "Mái Thiếc",
-      "Sân Mây"
+      "Nhớ giúp tớ lịch trưng bày của Sân Mây"
     ],
     "pickedTurn": {
-      "content": "Sân Mây",
+      "content": "Nhớ giúp tớ lịch trưng bày của Sân Mây",
       "notOffered": [
         "remember"
       ]
