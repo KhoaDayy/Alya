@@ -4,11 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import Database from 'better-sqlite3';
+import { APIConnectionTimeoutError } from 'openai';
 import { createHarnessUsageLedger, createUsageLedger } from '../dist/budget/ledger.js';
 import { deepInfraChatRoute, geminiVisionRoute, internalChatOutputTokens, monthlyLimitPicos, rateForRoute,
   reservationPicos, reserveAtRate } from '../dist/budget/pricing.js';
 import { openDatabase } from '../dist/db/database.js';
-import { completeChat } from '../dist/llm/completion.js';
+import { completeChat, userReplyRequestTokens } from '../dist/llm/completion.js';
 
 const harnessReservationPicos = reserveAtRate(rateForRoute(deepInfraChatRoute), internalChatOutputTokens);
 
@@ -145,4 +146,39 @@ test('completion reserves the requested output and settles actual usage above 51
     assert.equal(ledger.summary().reserved, 0);
     assert.equal(ledger.summary().spent - spent, 100 * 70_000 + output * 281_000);
   }
+});
+
+test('user reply accounting retains dispatched requests with unknown usage', async t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  const ledger = createUsageLedger(db);
+  const request = { model: deepInfraChatRoute, guildId: 'guild', userId: 'member', messages: [], userReply: true };
+  const cost = reserveAtRate(rateForRoute(deepInfraChatRoute), userReplyRequestTokens);
+  const timeout = new APIConnectionTimeoutError();
+  const create = t.mock.fn(async () => { throw timeout; });
+  const router = { chat: { completions: { create } } };
+
+  assert.deepEqual(await completeChat(router, ledger, { ...request, signal: AbortSignal.abort() }), { status: 'cancelled' });
+  assert.equal(create.mock.callCount(), 0);
+  assert.equal(ledger.summary().reserved, 0);
+  await assert.rejects(completeChat(router, ledger, request), error => error === timeout);
+  assert.equal(ledger.summary().reserved, cost);
+
+  const controller = new AbortController();
+  create.mock.mockImplementationOnce(async (_body, { signal }) => {
+    controller.abort();
+    signal.throwIfAborted();
+  });
+  await assert.rejects(completeChat(router, ledger, { ...request, signal: controller.signal }), { name: 'AbortError' });
+  assert.equal(ledger.summary().reserved, 2 * cost);
+
+  const late = new AbortController();
+  create.mock.mockImplementationOnce(async () => {
+    late.abort();
+    return { model: request.model, usage: { prompt_tokens: 100, completion_tokens: 20 },
+      choices: [{ message: { content: 'Late reply.' } }] };
+  });
+  assert.deepEqual(await completeChat(router, ledger, { ...request, signal: late.signal }), { status: 'cancelled' });
+  assert.equal(ledger.summary().reserved, 2 * cost);
+  assert.equal(ledger.summary().spent, 12_620_000);
 });

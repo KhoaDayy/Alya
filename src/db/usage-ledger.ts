@@ -25,7 +25,6 @@ export function createUsageRepository(db: Database.Database) {
   const reservation = db.prepare<[number | bigint], { model: string | null; cost: number }>(`
     SELECT model, cost_picos AS cost FROM usage_ledger WHERE id = ? AND status = 'reserved'
   `);
-  const release = db.prepare("DELETE FROM usage_ledger WHERE id = ? AND status = 'reserved'");
   const settle = db.prepare(`
     UPDATE usage_ledger
     SET model = ?, prompt_tokens = ?, cached_prompt_tokens = ?, completion_tokens = ?,
@@ -50,7 +49,6 @@ export function createUsageRepository(db: Database.Database) {
       return reserve.run(month, timestamp, guildId, userId, route, cost).lastInsertRowid;
     },
     reservation: (id: RowId) => reservation.get(id),
-    releaseReservation: (id: RowId) => { release.run(id); },
     markUnpriced: (id: RowId, model: string | null) => { setUnpriced.run(model, id); },
     settleChat(id: RowId, model: string, bill: ChatBill) {
       settle.run(model, bill.input, bill.cached, bill.output, bill.cost, id);

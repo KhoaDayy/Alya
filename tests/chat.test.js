@@ -266,7 +266,7 @@ test('chat keeps the completed reply prefix when the router rejects a continuati
   assert.equal(reply.content, 'Bản tin đã cập nhật.\n\n(còn tiếp, hỏi thêm nếu cần)');
   assert.equal(requests.length, 2);
   assert.equal(ledger.summary().spent, 12_620_000);
-  assert.equal(ledger.summary().reserved, 0);
+  assert.equal(ledger.summary().reserved, userReplyReservation);
   assert.equal(warning.mock.callCount(), 1);
   assert.match(warning.mock.calls[0].arguments.join(' '), /HTTP 503/);
 });
@@ -350,7 +350,7 @@ test('chat continues until all seven Vietnamese summary bullets are complete', a
   assert.equal(requests.length, pieces.length);
 });
 
-test('chat releases the reservation when the router fails', { timeout: 8_000 }, async (t) => {
+test('chat retains the reservation when the router fails', { timeout: 8_000 }, async (t) => {
   const log = t.mock.method(console, 'error', () => {});
   const { makeMessage, handle, requests, ledger, stop } = await setup(t, 503);
   const message = makeMessage('30', 'nam', 'Nam', '<@alya> ơi', { mentioned: true });
@@ -360,7 +360,7 @@ test('chat releases the reservation when the router fails', { timeout: 8_000 }, 
   assert.equal(requests.length, 1);
   assert.equal(message.reply.mock.callCount(), 0);
   assert.equal(log.mock.callCount(), 1);
-  assert.equal(ledger.summary().reserved, 0);
+  assert.equal(ledger.summary().reserved, userReplyReservation);
 });
 
 test('Alya phrases the weekday using current Discord clock data across local midnight', { timeout: 8_000 }, async (t) => {

@@ -1013,7 +1013,7 @@ test('both 9router HTTP paths receive abort signals and Discord sends a fallback
   assert.deepEqual(replies.map(reply => reply.content), ['Tớ chưa trả lời được lúc này.']);
   assert.deepEqual(traceCodes(trace), [['web_search', 'timeout', 1, false]]);
   assert.ok(ledger.summary().spent > 0);
-  assert.deepEqual(pendingModels.all(), ['search:brave']);
+  assert.deepEqual(pendingModels.all(), ['search:brave', deepInfraChatRoute]);
 });
 
 test('Discord permits repeat heartbeat reads and stops a timed-out write before late channel verification', { timeout: 5_000 }, async t => {
