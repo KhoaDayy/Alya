@@ -2,6 +2,7 @@
 
 - [9router và kiểm tra provider](#9router-và-kiểm-tra-provider)
 - [Ngân sách và giới hạn runtime](#ngân-sách-và-giới-hạn-runtime)
+- [Pilot Harness²](#pilot-harness)
 - [Kho skill ngoài](#kho-skill-ngoài)
 - [Pilot Discord](#pilot-discord)
 - [Heartbeat](#heartbeat)
@@ -57,6 +58,64 @@ Ledger tính 0,005 USD mỗi lượt tìm Brave, 0,007 USD mỗi lượt tìm Ex
 Chat có cooldown 5 giây mỗi người. Trong thời gian đó, người dùng vẫn có thể reply một tin Alya gửi sau lượt chat vừa được nhận trong cùng kênh. Chat xử lý tối đa hai lượt cùng lúc và giữ tối đa 20 lượt chờ. Alya lấy tối đa 20 tin trước lượt gọi và chuỗi reply cùng kênh. Hạn mức theo ngày dùng chung cho tìm và đọc web, còn tạo ảnh có hạn mức riêng. Ảnh Discord hỗ trợ PNG, JPEG, WebP và GIF. Mô tả ảnh có thời hạn cache 90 ngày.
 
 Trace giữ metadata lời gọi trong bảy ngày, gồm mã lượt, thứ tự, kết quả, mã lỗi, số lần thử, thời lượng và dấu rút gọn. Dispatcher chỉ thử lại tool thuần đọc khi adapter báo có thể thử lại. Nếu thao tác ghi hoặc tính phí bị ngắt sau khi bắt đầu, `execution_unknown` báo cần kiểm tra trạng thái thực tế.
+
+<a name="pilot-harness"></a>
+
+## Pilot Harness²
+
+### Chạy thử và lấy báo cáo
+
+Build rồi chạy suite `pilot-v1` từ thư mục gốc của repo. CLI mặc định dùng model giả cho các bước tối ưu và phản hồi theo kịch bản fixture cho các lượt replay. Pilot gồm 14 fixture tune và 6 fixture holdout, đều là dữ liệu tổng hợp.
+
+```sh
+pnpm run build
+pnpm run harness:lab run --suite pilot-v1 --max-usd 1
+```
+
+Lấy `runId` từ đầu ra. CLI lưu `report.json`, bundle theo digest và ledger riêng trong `data/harness-lab/runs/<run-id>/`. Dùng `--store` nếu cần một thư mục lab khác và truyền cùng đường dẫn khi đọc hoặc tiếp tục run. Giữ thư mục lab riêng với DB chính và thư mục triển khai.
+
+```sh
+pnpm run harness:lab report "$runId"
+pnpm run harness:lab resume "$runId"
+```
+
+Đặt `runId` thành mã run cần xem. Dùng `resume` khi trạng thái là `interrupted`. CLI kiểm tra lại các digest đã pin, dùng lại phản hồi stage đã lưu và giữ khoản dự trù chưa chốt trong trần ban đầu. Với run mock, xác nhận `mode` là `mock` và `budget.requests`, `budget.spent`, `budget.reserved` đều bằng 0.
+
+### Đọc diff và duyệt đề xuất
+
+1. Kiểm tra `runId`, `codeSha`, `digests.baseline`, `digests.candidate`, digest của suite và hai manifest fixture, cùng `digests.policy`. `report` xác minh digest của bundle đề xuất trước khi in báo cáo. Với `baseline`, giữ bundle gốc và xem `reason`. Với `failed` hoặc `interrupted`, dùng kết quả để chẩn đoán.
+2. Với trạng thái `proposal`, mở `proposal.diff` trong thư mục run. Hai dòng đầu ghi digest baseline và candidate. Mỗi mục `@@` ghi khóa hướng dẫn hoặc mô tả tool được sửa. Dòng `-` là văn bản cũ và dòng `+` là văn bản mới. Xem `changes` để đối chiếu lý do và các `replayIds` với `evaluation.tuneTraces`.
+3. Xem `evaluation.probes`, `evaluation.composedTune` và `evaluation.holdout`. `counts` đếm win/tie/loss theo fixture. `pairs` chứa câu trả lời, lỗi và số đo của từng cặp. So sánh token đầu vào, token đầu ra, độ trễ và số lượt gọi tool. Kiểm tra đủ cặp và tất cả kiểm tra an toàn, cách ly đều đạt. Trên holdout, số lỗi schema và tool thừa không được tăng, số fixture đạt phải ít nhất bằng baseline.
+4. Cần có ít nhất hai lỗi mục tiêu được sửa trên tune, kèm trace, hoặc cải thiện rõ trên holdout do người duyệt xác nhận. Đọc từng cặp trả lời holdout có thay đổi theo thứ tự đảo, rồi đánh giá đúng ý, đúng giọng Alya, độ gọn và cách nói khi thiếu căn cứ. Nếu dùng holdout để chỉnh ứng viên, chuẩn bị holdout mới cho lần quyết định sau.
+5. Ghi quyết định cùng `runId`, hai digest và căn cứ. Khi duyệt, đưa đúng bundle đã duyệt vào `harness/chat-guidance.json` qua PR và quy trình release hiện có. Khi từ chối, lưu lý do cùng báo cáo và giữ release đang chạy. Duyệt riêng từng mục `pending-approval` trong `experience.jsonl` dựa trên phạm vi áp dụng và replay được dẫn. CLI chỉ ghi đề xuất và bài học để người vận hành xem.
+
+### Rollback theo digest
+
+Khi phát hành, lưu cặp mã release và digest bundle đã duyệt. Digest Harness² là SHA-256 của JSON được loader kiểm tra và chuẩn hóa. Dùng loader Alya để đối chiếu digest vì cách trình bày JSON có thể khác giữa các release.
+
+1. Lấy digest đã duyệt của bundle trước đó và xác định release tương ứng từ hồ sơ phát hành. Chuẩn bị đúng release cùng bản build của release đó. Đặt `expectedDigest` thành digest đã ghi.
+2. Từ thư mục gốc của release chuẩn bị triển khai, chạy lệnh dưới đây. Lệnh kiểm tra đúng `harness/chat-guidance.json` mà Alya sẽ nạp khi khởi động. Chỉ tiếp tục khi lệnh in đúng digest đã ghi.
+
+   ```sh
+   node --input-type=module -e "
+   import { loadChatGuidance } from './dist/harness/chat-guidance.js'
+   const pin = process.argv[1]
+   if (!/^[0-9a-f]{64}$/.test(pin ?? '')) throw new Error('Missing bundle digest')
+   console.log(loadChatGuidance(undefined, pin).digest)
+   " "$expectedDigest"
+   ```
+
+3. Trỏ dịch vụ về release vừa xác minh rồi khởi động lại Alya theo quy trình triển khai hiện có. Giữ cấu hình trỏ tới cùng nơi lưu DB, memory và ledger khi đổi thư mục release. Kiểm tra dịch vụ lên thành công, sau đó chạy lại lệnh trong thư mục release mà tiến trình mới đang dùng. Ghi mã release và digest in ra vào nhật ký rollback.
+
+### Phê duyệt trước pilot có phí
+
+Chỉ chạy live sau khi người vận hành duyệt cả route trực tiếp `deepinfra/tencent/Hy4-flash` và trần chi cho mỗi run, đề xuất **1 USD**. Cấp key 9router riêng chỉ cho route đã duyệt qua `HARNESS_9ROUTER_API_KEY`. Dùng `HARNESS_9ROUTER_BASE_URL` nếu endpoint khác `http://127.0.0.1:20128/v1`. Tắt fallback, retry tính phí và sửa prompt ở 9router. `--live` chỉ gọi model cho editor, composer và reflector. Replay vẫn chạy theo kịch bản fixture. Dùng cùng `--live` và endpoint khi tiếp tục run live.
+
+Nếu người vận hành duyệt route trên với trần 1 USD, lệnh chạy là
+
+```sh
+pnpm run harness:lab run --suite pilot-v1 --max-usd 1 --live
+```
 
 ## Kho skill ngoài
 
