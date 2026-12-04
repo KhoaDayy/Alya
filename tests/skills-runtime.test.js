@@ -398,9 +398,12 @@ test('installed aliases keep packages with the same upstream name independently 
     store.close();
     rmSync(directory, { recursive: true, force: true });
   });
-  for (const [name, category] of [['alpha', 'research'], ['beta', 'translation']]) {
+  for (const [name, category, description] of [
+    ['alpha', 'research', 'So sánh kết quả từ nhiều bài nghiên cứu.'],
+    ['beta', 'translation', 'Dịch thư tiếng Anh sang tiếng Việt.'],
+  ]) {
     const files = [
-      { path: 'SKILL.md', bytes: Buffer.from(`---\nname: shared\ndescription: Mô tả ${name}\n---\nBody ${name}\n`) },
+      { path: 'SKILL.md', bytes: Buffer.from(`---\nname: shared\ndescription: ${description}\n---\nBody ${name}\n`) },
       { path: 'references/notes.md', bytes: Buffer.from('Ghi chú') },
     ];
     const manifest = buildPackageManifest({
@@ -415,8 +418,8 @@ test('installed aliases keep packages with the same upstream name independently 
   skills = await openStoredSkills({ path });
   const listed = skills.list();
   assert.deepEqual(listed.map(({ name, category, description, files }) => ({ name, category, description, files })), [
-    { name: 'alpha', category: 'research', description: 'Mô tả alpha', files: ['references/notes.md'] },
-    { name: 'beta', category: 'translation', description: 'Mô tả beta', files: ['references/notes.md'] },
+    { name: 'alpha', category: 'research', description: 'So sánh kết quả từ nhiều bài nghiên cứu.', files: ['references/notes.md'] },
+    { name: 'beta', category: 'translation', description: 'Dịch thư tiếng Anh sang tiếng Việt.', files: ['references/notes.md'] },
   ]);
   assert.equal(listed[0].read('references/notes.md'), 'Ghi chú');
   assert.match(listed[1].read('SKILL.md'), /Body beta/);
@@ -427,6 +430,20 @@ test('installed aliases keep packages with the same upstream name independently 
     const result = JSON.parse(await view.execute(JSON.stringify({ name })));
     assert.match(result.data.content, new RegExp(`Body ${name}`));
   }
+  const discovery = chat(t, skills, [
+    request => {
+      assert.match(request.messages[0].content, /skills_list với include_descriptions=true/);
+      assert.doesNotMatch(request.messages[0].content, /So sánh kết quả/);
+      return { tool_calls: [call('discover', 'skills_list', { category: 'research', include_descriptions: true })] };
+    },
+    request => {
+      assert.deepEqual(result(request, 'discover').data.skills, [
+        { name: 'alpha', category: 'research', description: 'So sánh kết quả từ nhiều bài nghiên cứu.' },
+      ]);
+      return { content: 'Skill alpha phù hợp.' };
+    },
+  ]);
+  assert.equal(await discovery.send('Có skill nào đối chiếu kết quả giữa nhiều bài báo khoa học không?'), 'Skill alpha phù hợp.');
   store.remove('clawhub:alpha/shared', false);
   store.remove('clawhub:beta/shared', true);
   assert.equal(listed[0].read('references/notes.md'), undefined);
@@ -445,15 +462,16 @@ test('a corrupt skill store warns and leaves skills off', async t => {
   assert.deepEqual(warnings, ['Không mở được kho skill ở chế độ chỉ đọc.']);
 });
 
-test('only loaded hub skill bodies and linked files taint a turn', async () => {
+test('only disclosed hub descriptions, bodies and linked files taint a turn', async () => {
   const hub = { ...skill({ name: 'hub-skill' }), source: 'hub' };
-  const bundled = { ...skill({ name: 'bundled-skill' }), source: 'bundled' };
+  const bundled = { ...skill({ name: 'bundled-skill', category: 'bundled' }), source: 'bundled' };
   const turn = () => createTurnSkills({ library: library(hub, bundled, { ...summarize, source: 'hub' }), toolAvailable: () => true });
   const current = turn();
   const tool = name => current.tools.find(entry => entry.definition.function.name === name);
   const listed = JSON.parse(await tool('skills_list').execute('{}')).data.skills;
   assert.equal(listed.find(skill => skill.name === bundled.name).description, bundled.description);
   assert.match(current.index, /bundled-skill: Skill bundled-skill\./);
+  await tool('skills_list').execute(JSON.stringify({ category: bundled.category, include_descriptions: true }));
   await tool('skill_view').execute(JSON.stringify({ name: 'bundled-skill' }));
   assert.equal(current.tainted(), false);
   await tool('skill_view').execute(JSON.stringify({ name: 'summarize', file_path: 'references/style.md' }));
@@ -461,6 +479,10 @@ test('only loaded hub skill bodies and linked files taint a turn', async () => {
   const preloaded = turn();
   preloaded.preload(['hub-skill']);
   assert.equal(preloaded.tainted(), true);
+  const discovery = turn();
+  await discovery.tools.find(entry => entry.definition.function.name === 'skills_list').execute('{"include_descriptions":true}');
+  assert.equal(discovery.tainted(), true);
+  assert.equal(discovery.loaded().size, 0);
 });
 
 test('/skill choices keep conditional fallbacks while filtering unmet requirements and guaranteed fallbacks', () => {

@@ -41,12 +41,14 @@ export function createTurnSkills(input: {
   const skills = visibleSkills(input.library, input.toolAvailable, input.platform);
   if (!skills.length) return;
   const byName = new Map(skills.map(skill => [skill.name, skill]));
-  // Keep publisher prose behind skill_view, which marks the turn when it loads hub content.
-  const metadata = skills.map(({ category, name, description, source }) => ({
-    category, name, description: source === 'hub' ? 'Skill cài từ hub.' : description,
-  }));
+  function metadata({ category, name, description, source }: LibrarySkill, includeDescriptions = false) {
+    return { category, name, description: source === 'hub'
+      ? includeDescriptions ? skillIndexDescription(description, 240) : 'Skill cài từ hub.'
+      : description };
+  }
   const categories = new Map<string, string[]>();
-  for (const { category, name, description } of metadata) {
+  for (const skill of skills) {
+    const { category, name, description } = metadata(skill);
     const entries = categories.get(category) ?? [];
     entries.push(`- ${name}: ${skillIndexDescription(description, 160)}`);
     categories.set(category, entries);
@@ -87,12 +89,11 @@ export function createTurnSkills(input: {
 
   const names = [...byName.keys()];
   const tools = [
-    defineSkillsListTool([...categories.keys()], category => ({
-      status: 'ok',
-      data: {
-        skills: metadata.filter(skill => !category || skill.category === category),
-      },
-    })),
+    defineSkillsListTool([...categories.keys()], (category, includeDescriptions) => {
+      const listed = skills.filter(skill => !category || skill.category === category);
+      if (includeDescriptions && listed.some(skill => skill.source === 'hub')) tainted = true;
+      return { status: 'ok', data: { skills: listed.map(skill => metadata(skill, includeDescriptions)) } };
+    }),
     defineSkillViewTool(names, open),
   ];
 

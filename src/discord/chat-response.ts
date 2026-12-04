@@ -358,7 +358,7 @@ export function createChatResponder(options: ChatResponseOptions) {
       return { code, message: 'Không thể cung cấp nội dung từ công cụ này.' };
     }, undefined, {
       formatToolResult: input => {
-        // Skill tools taint the turn only when they load hub-installed content.
+        // Skill tools mark the turn only when they expose hub descriptions or files.
         if (input.result.status !== 'error' && !['get_calendar_date', 'skills_list', 'skill_view'].includes(input.toolName)) {
           hasUntrustedInput = true;
         }

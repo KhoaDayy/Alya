@@ -1088,13 +1088,15 @@ test('Discord lets an admin create a one-minute reminder directly with a hub ski
 test('heartbeat writes with third-party content and plain deletion require the requesting admin to confirm', async t => {
   const url = 'https://example.org/news';
   for (const [action, context] of [
-    ['create', 'web'], ['delete', 'web'], ['create', 'reply'], ['create', 'hub body'], ['create', 'hub reference'], ['delete', 'plain'],
+    ['create', 'web'], ['delete', 'web'], ['create', 'reply'], ['create', 'hub body'], ['create', 'hub reference'],
+    ['create', 'hub description'], ['delete', 'plain'],
   ]) {
     await t.test(`${action} with ${context} context`, async t => {
       const { db, ledger } = setup(t);
       const fetched = context === 'web';
       const hubReference = context === 'hub reference';
       const loadHubSkill = context === 'hub body' || hubReference;
+      const discoverHubSkill = context === 'hub description';
       const { input } = message(fetched ? `Tóm tắt ${url}` : action === 'create' ? 'Nhắc tôi sau 1 phút.' : 'Xóa lịch 1 giúp tôi.');
       const parent = context === 'reply' ? message('Nội dung từ người khác.', '20').input : undefined;
       if (parent) parent.author = { id: 'other-user', displayName: 'Minh' };
@@ -1126,6 +1128,10 @@ test('heartbeat writes with third-party content and plain deletion require the r
         const request = JSON.parse(options.body);
         const toolResults = results(request);
         if (fetched && !toolResults.length) return completion({ tool_calls: [call('page', 'web_extract', { urls: [url] })] });
+        if (discoverHubSkill && !toolResults.length) {
+          assert.doesNotMatch(request.messages[0].content, /Mô tả skill mẫu/);
+          return completion({ tool_calls: [call('discover', 'skills_list', { include_descriptions: true })] });
+        }
         if (loadHubSkill && !toolResults.length) {
           const file_path = hubReference ? hubSkill.files[0] : undefined;
           return completion({ tool_calls: [call('skill', 'skill_view', { name: hubSkill.name, file_path })] });
@@ -1140,10 +1146,11 @@ test('heartbeat writes with third-party content and plain deletion require the r
         if (loadHubSkill) {
           assert.match(parsedResult(toolResults[0]).data.content, hubReference ? /Ghi chú skill mẫu/ : /Nội dung skill mẫu/);
         }
+        if (discoverHubSkill) assert.equal(parsedResult(toolResults[0]).data.skills[0].description, hubSkill.description);
         return completion({ tool_calls: [call('change', 'heartbeat_manage', args)] });
       });
       const respond = createChatResponder({ heartbeat, router, ledger, guard: safeGuard, captionCache: {}, soul: 'Alya',
-        skills: loadHubSkill ? { list: () => [hubSkill] } : undefined,
+        skills: loadHubSkill || discoverHubSkill ? { list: () => [hubSkill] } : undefined,
         routerTools: createRouterTools({ ...router, fetchModel: 'exa' }, ledger) });
       await respond(input, 'alya', parent, allowed);
       assert.equal(pageRequests, Number(fetched));
