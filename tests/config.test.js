@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readDiscordConfig, readRouterConfig } from '../dist/config.js';
+import { readDiscordConfig, readRouterConfig, readToolConfig } from '../dist/config.js';
 
 test('Discord config validates and deduplicates guild IDs', () => {
   assert.deepEqual(readDiscordConfig({
@@ -63,4 +63,44 @@ test('router config requires the Alya key and accepts the priced DeepInfra route
     () => readRouterConfig({ AI_API_KEY: 'test-key', AI_CHAT_MODEL: 'alya-chat' }),
     /AI_CHAT_MODEL/,
   );
+});
+
+test('web tool config accepts 9router combos, provider routes and optional fallback prices', () => {
+  assert.deepEqual(readToolConfig({
+    AI_WEB_SEARCH_MODEL: 'search-combo',
+    AI_WEB_FETCH_MODEL: 'fetch-combo',
+    AI_WEB_SEARCH_PRICE_USD: '0.02',
+    AI_WEB_FETCH_PRICE_USD: '0.003',
+  }), {
+    searchModel: 'search-combo',
+    fetchModel: 'fetch-combo',
+    searchRouteKind: 'auto',
+    fetchRouteKind: 'auto',
+    imageModel: undefined,
+    searchPricePicos: 20_000_000_000,
+    fetchPricePicos: 3_000_000_000,
+  });
+  assert.equal(readToolConfig({ AI_WEB_SEARCH_MODEL: 'brave' }).searchModel, 'brave');
+  assert.equal(readToolConfig({ AI_WEB_FETCH_MODEL: 'exa' }).fetchModel, 'exa');
+  assert.equal(readToolConfig({ AI_WEB_FETCH_MODEL: 'exa/fetch' }).fetchModel, 'exa/fetch');
+  assert.equal(readToolConfig({ AI_WEB_SEARCH_MODEL: 'Brave_1/search:v2.0' }).searchModel, 'Brave_1/search:v2.0');
+  assert.equal(readToolConfig({ AI_WEB_SEARCH_MODEL: '', AI_WEB_SEARCH_PRICE_USD: '' }).searchModel, undefined);
+  assert.equal(readToolConfig({ AI_WEB_SEARCH_PRICE_USD: '' }).searchPricePicos, undefined);
+  assert.equal(readToolConfig({}).fetchModel, undefined);
+});
+
+test('web tool config rejects unsafe routes and fallback prices that cannot be charged', () => {
+  for (const field of ['AI_WEB_SEARCH_ROUTE_KIND', 'AI_WEB_FETCH_ROUTE_KIND']) {
+    assert.throws(() => readToolConfig({ [field]: 'provider' }), new RegExp(field));
+  }
+  for (const field of ['AI_WEB_SEARCH_MODEL', 'AI_WEB_FETCH_MODEL']) {
+    for (const invalid of [' ', 'route name', 'route\n', '../route', 'https://host/route', 'route?key=secret']) {
+      assert.throws(() => readToolConfig({ [field]: invalid }), new RegExp(field));
+    }
+  }
+  for (const field of ['AI_WEB_SEARCH_PRICE_USD', 'AI_WEB_FETCH_PRICE_USD']) {
+    for (const invalid of [' ', '0', '-1', 'Infinity', '0x10', '0.0000000000001', '9008']) {
+      assert.throws(() => readToolConfig({ [field]: invalid }), new RegExp(field));
+    }
+  }
 });

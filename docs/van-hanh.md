@@ -13,7 +13,14 @@
 2. Kết nối DeepInfra trong dashboard. Nếu cần cấu hình thủ công, tạo provider **OpenAI Compatible** loại **Chat Completions** với prefix `deepinfra` và base URL `https://api.deepinfra.com/v1/openai`. Kiểm tra cả hai route `deepinfra/tencent/Hy4-flash` và `deepinfra/BAAI/bge-m3`. BGE-M3 tạo embedding 1.024 chiều cho bộ nhớ. [Hy4-flash](https://deepinfra.com/tencent/Hy4-flash/api) · [BGE-M3](https://deepinfra.com/BAAI/bge-m3)
 3. Bật **Require API Key**, tạo key riêng cho Alya và giới hạn key theo các route cần dùng. Giữ route chat cố định và tắt fallback sang model khác, retry tính phí và các chế độ sửa prompt cho kết nối Alya. Client gửi `X-9Router-Token-Saver: off`. [Client 9router của Alya](../src/providers/9router/client.ts)
 4. Nếu dùng vision, kết nối Gemini và cấp quyền gọi `gemini/gemini-2.5-flash`. Bật `AI_VISION_ENABLED=true` sau khi kiểm tra route. Để tạo ảnh trên `main`, cấp thêm quyền cho `gemini/gemini-2.5-flash-image` và đặt route đó trong `AI_IMAGE_MODEL`. Alya sàng lọc prompt và ảnh trả về trước khi gửi file. [Bảng giá và tên model được chấp nhận](../src/budget/pricing.ts)
-5. Nếu dùng web, kết nối Brave hoặc Exa theo `AI_WEB_SEARCH_MODEL`. Đặt `AI_WEB_FETCH_MODEL=exa` để đọc URL công khai trong tin đang hỏi, tin được reply trực tiếp hoặc kết quả tìm ở lượt đó. [Adapter web](../src/providers/9router/web.ts)
+5. Nếu dùng web, kết nối các provider hỗ trợ tìm web hoặc đọc URL và cấp quyền cho key của Alya gọi route cần dùng. Lấy tên route từ cấu hình combo hoặc danh sách `GET /v1/models/web`, rồi đặt vào `AI_WEB_SEARCH_MODEL` và `AI_WEB_FETCH_MODEL` tương ứng. Ví dụ dưới đây dùng hai combo đã được tạo trong 9router. Bỏ trống tên route để tắt công cụ tương ứng. [9router Web Search](https://github.com/decolua/9router/blob/master/skills/9router-web-search/SKILL.md) · [9router Web Fetch](https://github.com/decolua/9router/blob/master/skills/9router-web-fetch/SKILL.md)
+
+```dotenv
+AI_WEB_SEARCH_MODEL=search-combo
+AI_WEB_FETCH_MODEL=fetch-combo
+```
+
+Tên route phân biệt hoa thường. Dùng chữ cái ASCII, chữ số, dấu chấm, gạch ngang, gạch dưới hoặc dấu hai chấm. Dấu `/` phân tách các phần của route như `exa/fetch`. Mỗi phần bắt đầu bằng chữ cái hoặc chữ số.
 
 Trong mỗi lượt chat thường, Alya cấp `web_search` và `web_extract` theo cấu hình của từng provider. Model tự gọi `web_search` khi gặp thông tin chưa chắc hoặc có thể đã thay đổi, kể cả khi guard đánh giá yêu cầu không cần tra web. Với lời chào hoặc xã giao, model trả lời trực tiếp. Alya kiểm duyệt kết quả web và chuyển mã nguồn hợp lệ như `[S1]` thành liên kết trong câu trả lời. Nội dung trang là dữ liệu tham khảo. [Công cụ web của Hermes](https://hermes-agent.nousresearch.com/docs/user-guide/features/web-search)
 
@@ -29,6 +36,12 @@ Nếu thiếu `JEV_API_KEY` hoặc Jev không trả kết quả dùng được t
 ## Ngân sách và giới hạn runtime
 
 Ledger giới hạn 5 USD/tháng theo giờ Việt Nam cho mỗi DB chính. Các máy chủ dùng chung DB dùng chung ngân sách. Alya giữ tiền trước khi gọi, rồi chốt theo `usage` nếu có đủ thông tin. Request lỗi hoặc thiếu usage có thể giữ khoản dự phòng trong ngân sách. Phản hồi sai model hoặc usage vượt giới hạn đã định giá có thể chặn các lượt chat mới trong tháng. Dùng `/alya usage` để xem số liệu riêng tư.
+
+Với combo web hoặc route ngoài bảng giá, Alya giữ mức cao nhất trong bảng của loại request đó, mặc định 0,007 USD cho search và 0,001 USD cho fetch. Khi 9router báo chi phí dương trong `usage.search_cost_usd` hoặc `usage.fetch_cost_usd`, Alya ghi đủ số tiền đó, kể cả khi vượt khoản giữ chỗ. Với route trực tiếp trong bảng, Alya cũng chấp nhận chi phí bằng 0 nếu provider khớp. Trong các trường hợp còn lại, Alya dùng giá trong bảng của provider trả kết quả hoặc chốt nguyên khoản dự trù nếu phản hồi dùng được mà thiếu giá. Nếu request combo thất bại và chi phí chưa rõ, khoản này vẫn nằm trong phần giữ chỗ. [Giá tool](../src/budget/tool-pricing.ts) · [Cách 9router trả kết quả combo](https://github.com/decolua/9router/blob/master/open-sse/services/combo.js)
+
+Mặc định `AI_WEB_SEARCH_ROUTE_KIND` và `AI_WEB_FETCH_ROUTE_KIND` là `auto`. Chế độ này dùng giá của route trực tiếp nếu tên route có trong bảng. Nếu combo có tên trùng với provider, đặt biến tương ứng thành `combo`. Ví dụ, với combo tìm web tên `brave`, dùng `AI_WEB_SEARCH_MODEL=brave` cùng `AI_WEB_SEARCH_ROUTE_KIND=combo`. Alya gửi tên `brave` cho 9router và dùng quy tắc giữ chỗ của combo.
+
+Đặt `AI_WEB_SEARCH_PRICE_USD` hoặc `AI_WEB_FETCH_PRICE_USD` bằng số thập phân dương có dấu chấm để thay giá dự trù cho combo hoặc route ngoài bảng tương ứng. Chọn mức đủ chi trả cho các provider trong combo, kể cả lượt thử tính phí nếu cấu hình 9router có retry hoặc fallback. Phản hồi thành công của 9router cung cấp usage của provider trả kết quả, nên chi phí cho các lượt thử trước đó cần được đối chiếu ở 9router hoặc provider. [Handler search](https://github.com/decolua/9router/blob/master/src/sse/handlers/search.js) · [Handler fetch](https://github.com/decolua/9router/blob/master/src/sse/handlers/fetch.js)
 
 Các mức dưới đây là mức Alya dùng để tính ledger. Đối chiếu với nguồn trong repo khi đổi route hoặc nâng cấp bot. [Giá model](../src/budget/pricing.ts) · [Giá tool](../src/budget/tool-pricing.ts)
 

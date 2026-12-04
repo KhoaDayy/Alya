@@ -2,13 +2,14 @@ import { isIP } from 'node:net';
 import { z } from 'zod';
 import { picosPerUsd } from '../../budget/pricing.js';
 import { toolRate } from '../../budget/tool-pricing.js';
+import type { WebToolKind } from '../../budget/tool-pricing.js';
 import type { RouterToolRequest, ToolScope } from './tool-request.js';
 import { missingResearchData } from '../research-http.js';
 
 export type WebSource = { url: string; title: string };
 type SearchHit = WebSource & { snippet?: string; publishedAt?: string };
 
-const webResponse = z.object({ provider: z.string(), usage: z.unknown().optional() });
+const webResponse = z.object({ provider: z.string().optional(), usage: z.unknown().optional() });
 const searchHits = z.object({ results: z.array(z.unknown()) });
 const hit = z.object({
   url: z.string(), title: z.string().nullish(), snippet: z.string().nullish(), published_at: z.string().nullish(),
@@ -17,11 +18,11 @@ const page = z.object({
   url: z.string().optional(), title: z.string().nullish(),
   content: z.union([z.string(), z.object({ text: z.string() })]),
 });
-const costUsage = z.object({
-  queries_used: z.number().int().min(0).max(1).optional(),
-  search_cost_usd: z.number().min(0).optional(),
-  fetch_cost_usd: z.number().min(0).optional(),
-});
+const costUsd = z.number().min(0).nullish();
+const costUsage = {
+  search: z.object({ search_cost_usd: costUsd }).transform(usage => usage.search_cost_usd),
+  fetch: z.object({ fetch_cost_usd: costUsd }).transform(usage => usage.fetch_cost_usd),
+};
 
 export function publicWebUrl(input: string): string | undefined {
   if (input.length > 2_048 || !URL.canParse(input)) return;
@@ -35,27 +36,33 @@ export function publicWebUrl(input: string): string | undefined {
   return url.href;
 }
 
-function webCost(data: unknown, kind: 'search' | 'fetch', model: string | undefined): number | undefined {
+function webCost(data: unknown, kind: WebToolKind, directModel: string | undefined): number | undefined {
   const parsed = webResponse.safeParse(data);
-  if (!parsed.success || !model) return;
+  if (!parsed.success) return;
   const { provider, usage } = parsed.data;
-  if (provider !== (model === 'brave' ? 'brave-search' : model)) return -1;
-  if (usage === undefined) return toolRate(kind, model);
-  const details = costUsage.safeParse(usage);
-  if (!details.success) return -1;
-  const usd = kind === 'search' ? details.data.search_cost_usd : details.data.fetch_cost_usd;
-  return usd === undefined ? toolRate(kind, model) : Math.round(usd * picosPerUsd);
+  const providerModel = provider === 'brave-search' ? 'brave' : provider;
+  const rate = providerModel === undefined ? undefined : toolRate(kind, providerModel);
+  if (usage == null) return rate;
+
+  const direct = directModel !== undefined && providerModel === directModel;
+  const reported = costUsage[kind].safeParse(usage);
+  if (!reported.success) return direct ? -1 : rate;
+  const usd = reported.data;
+  // Combo members can report zero when their price is unknown.
+  return usd == null || usd === 0 && !direct ? rate : Math.round(usd * picosPerUsd);
 }
 
 export function createRouterWebEndpoints(config: { searchModel?: string; fetchModel?: string }, request: RouterToolRequest) {
+  const searchModel = config.searchModel?.replace(/\/search$/, '');
+  const fetchModel = config.fetchModel?.replace(/\/fetch$/, '');
   return {
     search(query: string, scope: ToolScope, timeRange?: 'day' | 'week' | 'month') {
-      return request('search', config.searchModel, scope, {
+      return request('search', searchModel, scope, {
         query, max_results: 5, search_type: 'web',
         ...(timeRange ? { time_range: timeRange } : {}),
-        ...(config.searchModel === 'brave' ? { provider_options: { safesearch: 'strict' } } : {}),
-      }, data => {
-        const cost = webCost(data, 'search', config.searchModel);
+        ...(searchModel === 'brave' ? { provider_options: { safesearch: 'strict' } } : {}),
+      }, (data, directModel) => {
+        const cost = webCost(data, 'search', directModel);
         const parsed = searchHits.safeParse(data);
         if (!parsed.success) return { cost };
         const results: SearchHit[] = [];
@@ -83,8 +90,8 @@ export function createRouterWebEndpoints(config: { searchModel?: string; fetchMo
     },
     fetch(url: string, scope: ToolScope) {
       if (publicWebUrl(url) !== url) return Promise.resolve({ status: 'unavailable' as const });
-      return request('fetch', config.fetchModel, scope, { url, format: 'markdown', max_characters: 5_000 }, data => {
-        const cost = webCost(data, 'fetch', config.fetchModel);
+      return request('fetch', fetchModel, scope, { url, format: 'markdown', max_characters: 5_000 }, (data, directModel) => {
+        const cost = webCost(data, 'fetch', directModel);
         const parsed = page.safeParse(data);
         if (!parsed.success) return { cost };
         const content = typeof parsed.data.content === 'string' ? parsed.data.content : parsed.data.content.text;

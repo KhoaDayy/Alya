@@ -63,13 +63,17 @@ Lấy token và ID máy chủ theo phần [Thiết lập Discord](#thiết-lập
 | `AI_CHAT_MODEL` | Route chat và trích ký ức | `deepinfra/tencent/Hy4-flash` | Không |
 | `AI_VISION_ENABLED` | Bật phân tích ảnh bằng `true` | `false` | Khi dùng vision hoặc tạo ảnh |
 | `AI_VISION_MODEL` | Route đọc ảnh | `gemini/gemini-2.5-flash` | Không |
-| `AI_WEB_SEARCH_MODEL` | Route tìm web, `brave` hoặc `exa` | Rỗng | Khi dùng tìm web |
-| `AI_WEB_FETCH_MODEL` | Route đọc trang, `exa` | Rỗng | Khi dùng đọc trang |
+| `AI_WEB_SEARCH_MODEL` | Tên route tìm web hoặc combo 9router, ví dụ `brave`, `exa`, `search-combo` | Rỗng | Khi dùng tìm web |
+| `AI_WEB_FETCH_MODEL` | Tên route đọc trang hoặc combo 9router, ví dụ `exa`, `fetch-combo` | Rỗng | Khi dùng đọc trang |
+| `AI_WEB_SEARCH_ROUTE_KIND` | Đặt `combo` khi tên combo tìm web trùng tên provider trong bảng giá Alya | `auto` | Không |
+| `AI_WEB_FETCH_ROUTE_KIND` | Đặt `combo` khi tên combo đọc trang trùng tên provider trong bảng giá Alya | `auto` | Không |
+| `AI_WEB_SEARCH_PRICE_USD` | Giá dự trù mỗi request tìm web cho combo hoặc route ngoài bảng giá | `0.007` USD | Không |
+| `AI_WEB_FETCH_PRICE_USD` | Giá dự trù mỗi request đọc trang cho combo hoặc route ngoài bảng giá | `0.001` USD | Không |
 | `AI_IMAGE_MODEL` | Route tạo ảnh trên `main`, `gemini/gemini-2.5-flash-image` | Rỗng | Khi dùng tạo ảnh |
 | `JEV_API_KEY` | Key TypeSafe để gọi Jev | Rỗng | Khi dùng Jev |
 | `JEV_BASE_URL` | Endpoint TypeSafe, HTTPS hoặc HTTP loopback | `https://api.typesafe.ai/v1` | Không |
 
-Kết nối DeepInfra trong 9router và cấp cho key của Alya hai route `deepinfra/tencent/Hy4-flash` và `deepinfra/BAAI/bge-m3` cho chat và embedding. Thêm route Gemini, Brave hoặc Exa theo tính năng cần dùng. Alya gọi `jev-1.14.0` trực tiếp qua TypeSafe khi có key. [Cấu hình và kiểm tra 9router](docs/van-hanh.md#9router-và-kiểm-tra-provider)
+Kết nối DeepInfra trong 9router và cấp cho key của Alya hai route `deepinfra/tencent/Hy4-flash` và `deepinfra/BAAI/bge-m3` cho chat và embedding. Cấp thêm route Gemini hoặc route và combo web theo tính năng cần dùng. Alya gọi `jev-1.14.0` trực tiếp qua TypeSafe khi có key. [Cấu hình và kiểm tra 9router](docs/van-hanh.md#9router-và-kiểm-tra-provider)
 
 ```sh
 pnpm install --frozen-lockfile
