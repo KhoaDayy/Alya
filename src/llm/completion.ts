@@ -24,18 +24,10 @@ export type ChatRequest = {
 
 export async function completeChat(router: OpenAI, ledger: UsageLedger, request: ChatRequest) {
   const label = request.json ? 'guard' : 'model';
-  return withAiSlot(async () => {
-    const started = performance.now();
-    try {
-      return await requestCompletion(router, ledger, request);
-    } finally {
-      currentTurnTimer()?.mark(label, started, performance.now(),
-        `${request.model}${request.tools?.length ? ` tools=${request.tools.length}` : ''} messages=${request.messages.length}`);
-    }
-  }, label);
+  return withAiSlot(() => requestCompletion(router, ledger, request, label), label);
 }
 
-async function requestCompletion(router: OpenAI, ledger: UsageLedger, request: ChatRequest) {
+async function requestCompletion(router: OpenAI, ledger: UsageLedger, request: ChatRequest, label: 'guard' | 'model') {
   if (request.signal?.aborted || (request.isAllowed && !request.isAllowed())) return { status: 'cancelled' as const };
   const rate = rateForRoute(request.model);
   const modelOutputLimit = rate?.maxOutputTokens || userReplyRequestTokens;
@@ -45,6 +37,9 @@ async function requestCompletion(router: OpenAI, ledger: UsageLedger, request: C
   if (reservation.status !== 'reserved') return reservation;
 
   const signal = request.signal;
+  const timer = currentTurnTimer();
+  const started = performance.now();
+  if (request.userReply) timer?.mark('model_dispatch', started, started);
   let response;
   try {
     response = await router.chat.completions.create({
@@ -60,6 +55,9 @@ async function requestCompletion(router: OpenAI, ledger: UsageLedger, request: C
     // A dispatched request can be billed even when the caller receives no response.
     if (request.userReply || !rate) ledger.settleChatEstimate(reservation.id);
     throw error;
+  } finally {
+    timer?.mark(label, started, performance.now(),
+      `${request.model}${request.tools?.length ? ` tools=${request.tools.length}` : ''} messages=${request.messages.length}`);
   }
   const accounting = ledger.settleChat(reservation.id, response?.model, response?.usage);
   if (accounting === 'reserved' && request.userReply) ledger.settleChatEstimate(reservation.id);

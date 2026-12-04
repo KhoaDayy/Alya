@@ -10,6 +10,7 @@ import { deepInfraChatRoute, geminiVisionRoute, internalChatOutputTokens, picosP
   reservationPicos, reserveAtRate } from '../dist/budget/pricing.js';
 import { openDatabase } from '../dist/db/database.js';
 import { completeChat, userReplyRequestTokens } from '../dist/llm/completion.js';
+import { createTurnTimer, withTurnTimer } from '../dist/llm/turn-timing.js';
 
 const harnessReservationPicos = reserveAtRate(rateForRoute(deepInfraChatRoute), internalChatOutputTokens);
 const monthlyLimitPicos = 5 * picosPerUsd;
@@ -169,6 +170,30 @@ test('completion reserves the requested output and settles actual usage above 51
     assert.equal(ledger.summary().reserved, 0);
     assert.equal(ledger.summary().spent - spent, 100 * 70_000 + output * 281_000);
   }
+});
+
+test('reply-model dispatch is recorded before completion settles and only after budget approval', async t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  const request = { model: deepInfraChatRoute, guildId: 'guild', userId: 'member', messages: [], userReply: true };
+  const timer = createTurnTimer();
+  const dispatched = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const router = { chat: { completions: { create() { dispatched.resolve(); return response.promise; } } } };
+  const complete = ledger => withTurnTimer(timer, () => completeChat(router, ledger, request));
+
+  assert.equal((await complete(createUsageLedger(db, undefined, 1))).status, 'limit');
+  const modelStages = () => timer.stages.map(stage => stage.stage).filter(stage => stage.startsWith('model'));
+  assert.deepEqual(modelStages(), []);
+  const pending = complete(createUsageLedger(db));
+  await dispatched.promise;
+  try {
+    assert.deepEqual(modelStages(), ['model_dispatch']);
+  } finally {
+    response.resolve({ model: request.model, usage: { prompt_tokens: 1, completion_tokens: 1 } });
+    await pending;
+  }
+  assert.deepEqual(modelStages(), ['model_dispatch', 'model']);
 });
 
 test('user reply accounting settles dispatched requests at the estimate when usage is missing', async t => {

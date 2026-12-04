@@ -137,7 +137,8 @@ test('typing starts on receipt and every stage of the turn is recorded', async t
   assert.equal(timing.outcome, 'replied');
   const stages = timing.stages.map(stage => stage.stage);
   for (const stage of ['queue_wait', 'reply_context', 'guard_route', 'model', 'reply_guard', 'send']) assert.ok(stages.includes(stage), stage);
-  assert.ok(Number.isInteger(timing.firstModelMs) && Number.isInteger(timing.replyMs) && timing.replyMs >= timing.firstModelMs);
+  assert.equal(timing.firstModelMs, timing.stages.find(stage => stage.stage === 'model_dispatch').startMs);
+  assert.ok(Number.isInteger(timing.replyMs) && timing.replyMs >= timing.firstModelMs);
   const transcript = JSON.parse(session.requests.find(request => request.kind === 'model').body.messages[1].content);
   assert.equal('isAlya' in transcript.message, false, 'isAlya is sent only for Alya\'s own messages');
 });

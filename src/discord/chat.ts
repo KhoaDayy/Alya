@@ -142,7 +142,7 @@ export function registerChat(
       options.turnTimings?.record({
         guildId: message.guildId, channelId: message.channelId, messageId: message.id,
         messageAt: message.createdTimestamp, receivedAt: receivedWallClock, totalMs: timer.elapsed(),
-        firstModelMs: first('model'), replyMs: first('send'), loopLagMs: maxLoopLag(timer.receivedAt), outcome, stages: timer.stages,
+        firstModelMs: first('model_dispatch'), replyMs: first('send'), loopLagMs: maxLoopLag(timer.receivedAt), outcome, stages: timer.stages,
       });
     } catch (error) {
       console.warn('Không ghi được thời gian lượt chat:', errorSummary(error));
