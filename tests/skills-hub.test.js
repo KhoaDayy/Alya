@@ -145,6 +145,19 @@ test('hub install refuses a quarantined scan, a digest mismatch and a name owned
   assert.match(readFileSync(join(session.dir, 'mine', 'translate', 'SKILL.md'), 'utf8'), /My own/);
 });
 
+test('CLI refuses installs hidden by a flat skill in the selected category', async t => {
+  const session = cli(t);
+  writeSkill(session.dir, 'general', 'flat');
+  const args = ['install', id, '--version', '1.0.0'];
+  const blocked = await session.run(...args);
+  assert.equal(blocked.code, 1);
+  assert.match(blocked.stderr, /masks nested skills/);
+  assert.deepEqual(readHubLock(session.dir).installed, {});
+  assert.equal(existsSync(join(session.dir, 'general', 'translate')), false);
+  assert.equal((await session.run(...args, '--category', 'translation')).code, 0);
+  assert.ok(openFileSkills({ dir: session.dir, external: [] }).list().some(skill => skill.name === 'translate'));
+});
+
 test('official optional skills install from the repository with a lock entry', async t => {
   const session = cli(t);
   const result = await session.run('install', 'official/communication/one-three-one-rule');

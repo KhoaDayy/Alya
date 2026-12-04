@@ -190,6 +190,10 @@ function installLocked(input: InstallInput): { name: string; entry: HubLockEntry
   const installPath = current?.install_path ?? input.adoptPath ?? `${skillCategory.data}/${skillName}`;
   const target = join(dir, ...installPath.split('/'));
   if (!inside(dir, target)) throw new SkillHubError('The skill path leaves the skills directory.');
+  const parent = dirname(target);
+  if (resolve(parent) !== resolve(dir) && existsSync(join(parent, 'SKILL.md'))) {
+    throw new SkillHubError(`Skill ${skillName} is already installed from a directory layout that masks nested skills. Choose another category.`);
+  }
   const pending = lock.publishing[installPath];
   if (pending && (pending.identifier !== input.identifier || pending.content_hash !== contentHash)) {
     throw new SkillHubError(`Skill ${skillName} has an unfinished install. Retry that package and pin first.`);
