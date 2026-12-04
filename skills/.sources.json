@@ -1,0 +1,52 @@
+{
+  "productivity/document-to-action-items": {
+    "identifier": "hermes:productivity/document-to-action-items",
+    "version": "0.1.0",
+    "commit": "6bbc299e52dc418fdf1b8387546a9b6a693bc078",
+    "repo": "NousResearch/hermes-agent",
+    "subdir": "skills/productivity/document-to-action-items",
+    "license": "MIT",
+    "author": "Ben Barclay (benbarclay), Hermes Agent",
+    "content_hash": "5e8352b59beaa8ec349dff66eef75ecb500b1ade4c0d6aca8f862b7ed916de94"
+  },
+  "productivity/meeting-action-items": {
+    "identifier": "hermes:productivity/meeting-action-items",
+    "version": "0.1.0",
+    "commit": "6bbc299e52dc418fdf1b8387546a9b6a693bc078",
+    "repo": "NousResearch/hermes-agent",
+    "subdir": "skills/productivity/meeting-action-items",
+    "license": "MIT",
+    "author": "Ben Barclay (benbarclay), Hermes Agent",
+    "content_hash": "647183d3b242525d95db25a748224ffeeb21917729afa4e6b0f950f5fe30ebe1"
+  },
+  "productivity/weekly-review-planning": {
+    "identifier": "hermes:productivity/weekly-review-planning",
+    "version": "0.1.0",
+    "commit": "6bbc299e52dc418fdf1b8387546a9b6a693bc078",
+    "repo": "NousResearch/hermes-agent",
+    "subdir": "skills/productivity/weekly-review-planning",
+    "license": "MIT",
+    "author": "Ben Barclay (benbarclay), Hermes Agent",
+    "content_hash": "713a2fdf29e80dedb1d0fa4012dee51690e2ac88a804901ca158519bfb238ca9"
+  },
+  "research/summarize": {
+    "identifier": "skills-sh:serhiikorniienko/bullshit-detector/summarize",
+    "version": "0.14.5",
+    "commit": "d5f6156a8a5c72977bf2d4edae834dd22f7fa736",
+    "repo": "serhiikorniienko/bullshit-detector",
+    "subdir": "skills/analysis/summarize",
+    "license": "MIT",
+    "author": null,
+    "content_hash": "93446711b3c90116423750050b992bbb741e4255a7a760a913349ad1d266c028"
+  },
+  "translation/translate-agent": {
+    "identifier": "clawhub:anhducna/translate-agent",
+    "version": "1.0.0",
+    "commit": null,
+    "repo": null,
+    "subdir": null,
+    "license": "MIT-0",
+    "author": "anhducna",
+    "content_hash": "c5b5668000282ca40dd5ad4e06d64a73945bdff66d504650708fb661e154108a"
+  }
+}

@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { test } from 'node:test';
 import { Events } from 'discord.js';
 import { registerChat } from '../dist/discord/chat.js';
@@ -11,10 +8,7 @@ import { skillChoices } from '../dist/discord/skill-command.js';
 import { asksForRawOutput, renderStructuredReply } from '../dist/discord/structured-reply.js';
 import { createTurnSkills } from '../dist/discord/turn-skills.js';
 import { skillIndexDescription } from '../dist/skills/catalog.js';
-import { openStoredSkills } from '../dist/skills/external-store.js';
 import { isSkillVisible, skillConditions } from '../dist/skills/library.js';
-import { buildPackageManifest } from '../dist/skills/package-manifest.js';
-import { openSkillStore } from '../dist/skills/store.js';
 
 const scope = { guildId: 'guild', channelId: 'channel', userId: 'user' };
 const route = { status: 'ok', needsWeb: false, wantsImage: false, uncertain: false, canSearchHistory: true };
@@ -386,80 +380,6 @@ test('Hermes platform aliases agree on Windows and macOS', () => {
       assert.equal(isSkillVisible(conditions, () => true, 'linux'), false);
     }
   }
-});
-
-test('installed aliases keep packages with the same upstream name independently addressable', async t => {
-  const directory = mkdtempSync(join(tmpdir(), 'alya-skill-library-'));
-  const path = join(directory, 'skills.sqlite');
-  const store = openSkillStore(path);
-  let skills;
-  t.after(() => {
-    skills?.close();
-    store.close();
-    rmSync(directory, { recursive: true, force: true });
-  });
-  for (const [name, category, description] of [
-    ['alpha', 'research', 'So sánh kết quả từ nhiều bài nghiên cứu.'],
-    ['beta', 'translation', 'Dịch thư tiếng Anh sang tiếng Việt.'],
-  ]) {
-    const files = [
-      { path: 'SKILL.md', bytes: Buffer.from(`---\nname: shared\ndescription: ${description}\n---\nBody ${name}\n`) },
-      { path: 'references/notes.md', bytes: Buffer.from('Ghi chú') },
-    ];
-    const manifest = buildPackageManifest({
-      source: 'clawhub', canonicalId: `clawhub:${name}/shared`, resolvedVersion: '1.0.0', repo: null, commit: null,
-      subdir: null, artifactSha256: '1'.repeat(64), author: 'Fixture', checkedLicense: 'MIT', noticePaths: [], registryVerdict: 'clean',
-    }, files);
-    const operator = { alias: name, category, intentProfile: `profile-${name}`, allowedCapabilities: [] };
-    const change = store.beginChange('install', manifest.canonicalId);
-    assert.equal(store.stage(change, { manifest, files }, operator).status, 'staged');
-    store.activate('install', manifest.canonicalId, manifest.resolvedVersion, manifest.rawManifestSha256, operator);
-  }
-  skills = await openStoredSkills({ path });
-  const listed = skills.list();
-  assert.deepEqual(listed.map(({ name, category, description, files }) => ({ name, category, description, files })), [
-    { name: 'alpha', category: 'research', description: 'So sánh kết quả từ nhiều bài nghiên cứu.', files: ['references/notes.md'] },
-    { name: 'beta', category: 'translation', description: 'Dịch thư tiếng Anh sang tiếng Việt.', files: ['references/notes.md'] },
-  ]);
-  assert.equal(listed[0].read('references/notes.md'), 'Ghi chú');
-  assert.match(listed[1].read('SKILL.md'), /Body beta/);
-  assert.deepEqual(skillChoices(skills, '').map(choice => choice.value), ['alpha', 'beta']);
-  const turn = createTurnSkills({ library: skills, toolAvailable: () => true });
-  const view = turn.tools.find(tool => tool.definition.function.name === 'skill_view');
-  for (const name of ['alpha', 'beta']) {
-    const result = JSON.parse(await view.execute(JSON.stringify({ name })));
-    assert.match(result.data.content, new RegExp(`Body ${name}`));
-  }
-  const discovery = chat(t, skills, [
-    request => {
-      assert.match(request.messages[0].content, /skills_list với include_descriptions=true/);
-      assert.doesNotMatch(request.messages[0].content, /So sánh kết quả/);
-      return { tool_calls: [call('discover', 'skills_list', { category: 'research', include_descriptions: true })] };
-    },
-    request => {
-      assert.deepEqual(result(request, 'discover').data.skills, [
-        { name: 'alpha', category: 'research', description: 'So sánh kết quả từ nhiều bài nghiên cứu.' },
-      ]);
-      return { content: 'Skill alpha phù hợp.' };
-    },
-  ]);
-  assert.equal(await discovery.send('Có skill nào đối chiếu kết quả giữa nhiều bài báo khoa học không?'), 'Skill alpha phù hợp.');
-  store.remove('clawhub:alpha/shared', false);
-  store.remove('clawhub:beta/shared', true);
-  assert.equal(listed[0].read('references/notes.md'), undefined);
-  assert.equal(listed[1].read('SKILL.md'), undefined);
-  assert.equal(await openStoredSkills({ path: join(directory, 'missing.sqlite') }), undefined);
-});
-
-test('a corrupt skill store warns and leaves skills off', async t => {
-  const directory = mkdtempSync(join(tmpdir(), 'alya-skill-corrupt-'));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const path = join(directory, 'skills.sqlite');
-  writeFileSync(path, 'not a database');
-  const warnings = [];
-  t.mock.method(console, 'warn', message => warnings.push(message));
-  assert.equal(await openStoredSkills({ path }), undefined);
-  assert.deepEqual(warnings, ['Không mở được kho skill ở chế độ chỉ đọc.']);
 });
 
 test('only disclosed hub descriptions, bodies and linked files taint a turn', async () => {

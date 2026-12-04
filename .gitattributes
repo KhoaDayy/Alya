@@ -1,0 +1,3 @@
+# Skill bundles keep their upstream bytes so their pinned digests stay verifiable.
+skills/** -text
+optional-skills/** -text

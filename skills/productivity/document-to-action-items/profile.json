@@ -1,6 +1,0 @@
-{
-  "alias": "document-to-action-items",
-  "category": "productivity",
-  "intentProfile": "discord-document-to-action-items",
-  "allowedCapabilities": []
-}

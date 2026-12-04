@@ -1,0 +1,32 @@
+{
+  "communication/one-three-one-rule": {
+    "identifier": "hermes:optional/communication/one-three-one-rule",
+    "version": "1.0.0",
+    "commit": "6bbc299e52dc418fdf1b8387546a9b6a693bc078",
+    "repo": "NousResearch/hermes-agent",
+    "subdir": "optional-skills/communication/one-three-one-rule",
+    "license": "MIT",
+    "author": "Willard Moore",
+    "content_hash": "db84aac585c32beace29efb7d55ee0f6cbf180e213cd149492e837dd80c68e2c"
+  },
+  "creative/social-media-content-calendar": {
+    "identifier": "hermes:optional/creative/social-media-content-calendar",
+    "version": "0.1.0",
+    "commit": "6bbc299e52dc418fdf1b8387546a9b6a693bc078",
+    "repo": "NousResearch/hermes-agent",
+    "subdir": "optional-skills/creative/social-media-content-calendar",
+    "license": "MIT",
+    "author": "Ben Barclay (benbarclay), Hermes Agent",
+    "content_hash": "cdd94489daa5cad8220d5ef5e6c35d30d936a1d9895d5a7da137d27bea863130"
+  },
+  "creative/songwriting-and-ai-music": {
+    "identifier": "hermes:creative/songwriting-and-ai-music",
+    "version": "1.0.0",
+    "commit": "6bbc299e52dc418fdf1b8387546a9b6a693bc078",
+    "repo": "NousResearch/hermes-agent",
+    "subdir": "skills/creative/songwriting-and-ai-music",
+    "license": "MIT",
+    "author": "Teknium (teknium1), Hermes Agent",
+    "content_hash": "f21e85389834ac14fc2a00cd641796ffe1a89e4b45520a33e5b4ef27b02539c8"
+  }
+}

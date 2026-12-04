@@ -1,6 +1,0 @@
-{
-  "alias": "translate-agent",
-  "category": "translation",
-  "intentProfile": "discord-translate-agent",
-  "allowedCapabilities": []
-}
