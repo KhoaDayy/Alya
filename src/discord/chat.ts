@@ -3,6 +3,8 @@ import type { ChatInputCommandInteraction, Client, Interaction, Message } from '
 import { privateReply } from '../commands/private-reply.js';
 import type { DiscordActionRule } from '../config.js';
 import type { ChannelWhitelist } from '../db/channel-whitelist.js';
+import type { TurnTimings } from '../db/turn-timings.js';
+import { createTurnTimer, maxLoopLag, withTurnTimer } from '../llm/turn-timing.js';
 import { errorSummary } from '../logging.js';
 import { createDiscordActionPolicy, createDiscordActionReader } from './action-policy.js';
 import { createChatQueue } from './chat-queue.js';
@@ -18,6 +20,7 @@ export function registerChat(
     allowedGuildIds: ReadonlySet<string>;
     channels: ChannelWhitelist;
     actionRules?: readonly DiscordActionRule[];
+    turnTimings?: TurnTimings;
   },
 ): () => Promise<void> {
   const { allowedGuildIds, channels, onError, actionRules = [] } = options;
@@ -42,8 +45,22 @@ export function registerChat(
     }
   };
   const queue = createChatQueue();
+  const typingIntervalMs = 8_000;
+
+  /** Show "Alya is typing" right away and keep it up until the turn ends. Discord clears it after about 10 seconds. */
+  function startTyping(message: Message<true>): () => void {
+    const channel = message.channel as { sendTyping?: () => Promise<unknown> };
+    if (typeof channel.sendTyping !== 'function') return () => {};
+    const send = () => { channel.sendTyping?.().catch(() => {}); };
+    send();
+    const interval = setInterval(send, typingIntervalMs);
+    interval.unref?.();
+    return () => clearInterval(interval);
+  }
 
   async function onMessage(message: Message): Promise<void> {
+    const receivedAt = performance.now();
+    const receivedWallClock = Date.now();
     const alyaId = client.user?.id;
     if (!alyaId || !message.inGuild() || message.author.bot || message.webhookId || message.system) return;
     if (!allowedGuildIds.has(message.guildId)) return;
@@ -51,22 +68,35 @@ export function registerChat(
     const channelAllowed = () => channels.has(message.guildId, message.channelId);
     try {
       if (!channelAllowed()) return;
-      const submit = (parent?: Message<true>) => queue.submit({
-        userId: message.author.id, channelId: message.channelId, messageId: message.id, replyToAlyaId: parent?.id,
-      }, async () => {
-        try {
-          await respond(message, alyaId, parent, channelAllowed);
-        } catch (error) {
-          onError?.({ guildId: message.guildId, channelId: message.channelId });
-          throw error;
-        }
-      });
+      const timer = createTurnTimer(receivedAt);
+      const submit = (parent?: Message<true>) => {
+        const queuedAt = performance.now();
+        let stopTyping = () => {};
+        const accepted = queue.submit({
+          userId: message.author.id, channelId: message.channelId, messageId: message.id, replyToAlyaId: parent?.id,
+        }, async () => {
+          timer.mark('queue_wait', queuedAt);
+          let outcome = 'error';
+          try {
+            await withTurnTimer(timer, () => respond(message, alyaId, parent, channelAllowed, { timer }));
+            outcome = timer.stages.some(stage => stage.stage === 'send') ? 'replied' : 'silent';
+          } catch (error) {
+            onError?.({ guildId: message.guildId, channelId: message.channelId });
+            throw error;
+          } finally {
+            stopTyping();
+            recordTiming(message, timer, receivedWallClock, outcome);
+          }
+        });
+        if (accepted) stopTyping = startTyping(message);
+        return accepted;
+      };
 
       if (message.mentions.users.has(alyaId) && submit()) return;
       if (message.type !== MessageType.Reply) return;
       const repliedUser = message.mentions.repliedUser;
       if (repliedUser && repliedUser.id !== alyaId) return;
-      const parent = await fetchParent(message);
+      const parent = await timer.time('fetch_parent', () => fetchParent(message));
       if (parent?.author?.id === alyaId) submit(parent);
     } catch (error) {
       onError?.({ guildId: message.guildId, channelId: message.channelId });
@@ -104,6 +134,19 @@ export function registerChat(
       }
     });
     if (!accepted) await interaction.editReply('Tớ đang bận một chút, cậu thử lại sau vài giây nhé.');
+  }
+
+  function recordTiming(message: Message<true>, timer: ReturnType<typeof createTurnTimer>, receivedWallClock: number, outcome: string) {
+    try {
+      const first = (stage: string) => timer.stages.find(entry => entry.stage === stage)?.startMs ?? null;
+      options.turnTimings?.record({
+        guildId: message.guildId, channelId: message.channelId, messageId: message.id,
+        messageAt: message.createdTimestamp, receivedAt: receivedWallClock, totalMs: timer.elapsed(),
+        firstModelMs: first('model'), replyMs: first('send'), loopLagMs: maxLoopLag(timer.receivedAt), outcome, stages: timer.stages,
+      });
+    } catch (error) {
+      console.warn('Không ghi được thời gian lượt chat:', errorSummary(error));
+    }
   }
 
   async function onInteraction(interaction: Interaction): Promise<void> {

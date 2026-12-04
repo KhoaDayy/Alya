@@ -33,7 +33,8 @@ export function describeMessage(message: Message<true>, alyaId: string) {
     messageId: message.id,
     senderId: message.author.id,
     name: message.member?.displayName ?? message.author.globalName ?? message.author.username,
-    isAlya: message.author.id === alyaId,
+    // Omitted for other senders to keep the transcript short.
+    isAlya: message.author.id === alyaId || undefined,
     replyTo: message.type === MessageType.Reply && message.reference?.channelId === message.channelId
       ? message.reference.messageId
       : undefined,

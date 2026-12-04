@@ -7,6 +7,7 @@ import type { ChatGuidance } from '../harness/chat-guidance.js';
 import { heartbeatRequest } from '../heartbeat/manage.js';
 import type { HeartbeatManager } from '../heartbeat/manage.js';
 import { completeReplyPrefix, runChatTurn } from '../llm/agent-turn.js';
+import type { TurnTimer } from '../llm/turn-timing.js';
 import type { Guard } from '../llm/guard.js';
 import { toolError } from '../llm/tool-dispatch.js';
 import { errorSummary } from '../logging.js';
@@ -109,11 +110,19 @@ export type ChatResponseOptions = {
   skills?: SkillLibrary;
 };
 
-/** Extra context for a turn started by a slash command. */
+/** Extra context for one turn. */
 export type ChatTurnRequest = {
   /** Skills the user loaded with /skill before the model starts. */
   readonly skills?: readonly string[];
+  /** Collects stage timings; the caller stores them. */
+  readonly timer?: TurnTimer;
 };
+
+type RouteFlags = { needsWeb: boolean; wantsImage: boolean; uncertain: boolean; canSearchHistory: boolean };
+const sameRoute = (a: RouteFlags, b: RouteFlags) =>
+  a.needsWeb === b.needsWeb && a.wantsImage === b.wantsImage && a.uncertain === b.uncertain && a.canSearchHistory === b.canSearchHistory;
+/** The route of ordinary chat, used to start the first model call while a slow input check is still running. */
+const predictedRoute: RouteFlags = { needsWeb: false, wantsImage: false, uncertain: false, canSearchHistory: false };
 
 export function createChatResponder(options: ChatResponseOptions) {
   const { ledger, soul, guard, heartbeat, onError, chatGuidance = loadChatGuidance().guidance } = options;
@@ -140,6 +149,8 @@ export function createChatResponder(options: ChatResponseOptions) {
     channelAllowed: () => boolean,
     request: ChatTurnRequest = {},
   ): Promise<void> {
+    const { timer } = request;
+    const timed = <T>(stage: string, run: () => Promise<T>): Promise<T> => timer ? timer.time(stage, run) : run();
     const scope = { guildId: message.guildId, channelId: message.channelId, userId: message.author.id };
     const historyPermissions = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory];
     const canReadHistory = () => !!message.member &&
@@ -176,9 +187,9 @@ export function createChatResponder(options: ChatResponseOptions) {
         ...buildDiscordReply(chunk, image),
         allowedMentions: { parse: [], repliedUser: false },
       } satisfies MessageReplyOptions;
-      const reply = followup
-        ? await message.channel.send(payload)
-        : await message.reply({ ...payload, failIfNotExists: true });
+      const reply = await timed('send', () => followup
+        ? message.channel.send(payload)
+        : message.reply({ ...payload, failIfNotExists: true }));
       if (participated) memory?.archive.participated(scope, message.createdTimestamp, reply.createdTimestamp);
     };
     const refuse = async (stage: ModerationEvent['stage']) => {
@@ -208,7 +219,18 @@ export function createChatResponder(options: ChatResponseOptions) {
     let generated: GeneratedImage | undefined;
     let sources: WebSource[] = [];
     let content: string | undefined;
-    const { history, replyChain } = await readReplyContext(message, parent);
+    // Neither depends on the reply context or the routing verdict, so both start now. A blocked turn discards them.
+    const recalledPromise = !explicit && memory
+      ? timed('memory_search', () => memory.search(scope, text, canReadArchive)).catch(error => {
+        console.warn('Lỗi tìm ký ức:', errorSummary(error));
+        return undefined;
+      })
+      : undefined;
+    const discordReadsPromise = options.discordActionPolicy
+      ? timed('discord_reads', () => createDiscordReadTools(message, options.discordActionPolicy!, channelAllowed))
+      : undefined;
+    discordReadsPromise?.catch(() => {});
+    const { history, replyChain } = await timed('reply_context', () => readReplyContext(message, parent));
     if (!channelAllowed()) return;
     const imagesByMessage = new Map<string, DiscordImage[]>();
     for (const entry of [...history, message]) {
@@ -220,39 +242,27 @@ export function createChatResponder(options: ChatResponseOptions) {
       ? message
       : (!guard || refersToImage) ? replyChain.find(entry => imagesByMessage.has(entry.id)) : undefined;
     const turn = { guildId: message.guildId, userId: message.author.id, isAllowed: channelAllowed };
-    const preparedImages = source && await vision.prepare(source.id, imagesByMessage.get(source.id) ?? [], turn, true, Boolean(guard));
+    const preparedImages = source && await timed('vision', () => vision.prepare(source.id, imagesByMessage.get(source.id) ?? [], turn, true, Boolean(guard)));
     if (preparedImages?.blocked) return refuse('attachment');
-    const route = await guard?.route({
+    const routeInput = {
       message: text,
       replyContext: (replyChain.length ? replyChain.slice(0, 3) : history.slice(-3))
         .map(entry => describeMessage(entry, alyaId).content.slice(0, 2_000)),
       imageDescriptions: preparedImages?.images.flatMap(image => image.caption ? [image.caption] : []) ?? [],
-    }, turn);
-    if (route?.status === 'blocked') return refuse('input');
-    if (route?.status === 'limit') return send(limitReply, false);
-    if (route && route.status !== 'ok') {
-      if (route.status === 'unavailable') {
-        onError?.(scope);
-        console.warn('Không phân loại được tin Discord.');
-      }
-      return;
-    }
+    };
+    let routeSettled = false;
+    const routePromise = guard && timed('guard_route', () => guard.route(routeInput, turn))
+      .finally(() => { routeSettled = true; });
+    const [recalled, discordReads] = await Promise.all([recalledPromise, discordReadsPromise]);
     if (!channelAllowed()) return;
-    const canSearchHistory = route?.canSearchHistory ?? true;
     const hasImagesToInspect = [...imagesByMessage.keys()].some(id => id !== message.id && id !== source?.id);
     const canInspectImages = vision.enabled && hasImagesToInspect;
-    const recalled = !explicit && memory ? await memory.search(scope, text, canReadArchive).catch(error => {
-      console.warn('Lỗi tìm ký ức:', errorSummary(error));
-    }) : undefined;
     let hasUntrustedInput = history.some(entry => entry.author.id !== message.author.id) ||
       Boolean(preparedImages || recalled?.personal.length || recalled?.shared.length);
     const heartbeatTool = heartbeat?.tool(message, () => hasUntrustedInput);
     let blockedTool = false;
     const researchRouter = options.routerTools;
     const replyText = replyChain[0]?.content;
-    const research = researchRouter && guard && route
-      ? createResearchTools(researchRouter, guard, vision, turn, text, route, () => { blockedTool = true; }, replyText)
-      : undefined;
     const inspectImages = hasImagesToInspect ? {
       enabled: vision.enabled,
       async run(messageId: string) {
@@ -268,123 +278,169 @@ export function createChatResponder(options: ChatResponseOptions) {
         return inspected;
       },
     } : undefined;
-    const tools = createChatTools(message, alyaId, inspectImages, archiveHistory && {
-      search: archiveHistory.search,
-      excerpt: archiveHistory.excerpt,
-      canRead: canReadArchive,
-      remember: explicit ? remember : undefined,
-    }, {
-      canRead: canReadDiscordHistory,
-      canReadAuthor: userId => !options.memory?.archive.state({ ...scope, userId }).disabled,
-    }).filter(tool => canSearchHistory || !['search_history', 'search_recent_messages'].includes(tool.definition.function.name));
-    if (heartbeatTool) tools.push(heartbeatTool);
-    if (memory && asksForChannelRecap(text)) {
-      tools.push(defineRecentHistoryTool((since, before) => ({
-        messages: memory.archive.recent(scope, since, before)
-          .map(({ messageId, createdAt, content }) => ({ messageId, createdAt, content: content.slice(0, 360) })),
-      }), message.createdTimestamp, canReadArchive));
-    }
-    if (research) tools.push(...research.candidates);
-    const permissions = new Set<ToolPermission>();
-    if (memory) permissions.add('read_archive');
-    if (explicit) permissions.add('remember_current_message');
-    if (heartbeatTool) permissions.add('manage_heartbeat');
-    const discordReads = options.discordActionPolicy && await createDiscordReadTools(message, options.discordActionPolicy, channelAllowed);
-    if (discordReads) {
-      tools.push(...discordReads.tools);
-      for (const permission of discordReads.permissions) permissions.add(permission);
-    }
     const disclosedMetadata = new Set<() => Promise<boolean>>();
-    const registry = createToolRegistry('discord', tools, permissions);
-    const skills = options.skills ? createTurnSkills({
-      library: options.skills,
-      toolAvailable(name) {
-        if (name === 'skills_list' || name === 'skill_view') return true;
-        if (registry.status(name) !== 'available') return false;
-        switch (name) {
-          case 'search_history':
-          case 'recent_history': return canReadArchive();
-          case 'search_recent_messages': return canReadDiscordHistory();
-          case 'remember': return canRemember();
-          case 'web_search': return options.routerTools === researchRouter && Boolean(researchRouter?.canSearch);
-          case 'web_extract': return options.routerTools === researchRouter && Boolean(researchRouter?.canFetch);
-          case 'image_generate': return options.routerTools === researchRouter && Boolean(researchRouter?.canGenerate);
-          default: return true;
-        }
-      },
-    }) : undefined;
-    for (const tool of skills?.tools ?? []) registry.register(tool);
     const canContinue = turn.isAllowed;
-    const promptTools = registry.definitions.map(tool => withToolDescription(tool, describeTool(tool.function.name)));
-    const messages = buildChatPrompt(message, alyaId, soul, history, imagesByMessage, sections, preparedImages, canInspectImages,
-      canReadArchive() && recalled ? recalled : undefined, Boolean(memory), Boolean(explicit), route,
-      promptTools,
-      skills?.index, replyChain.map(entry => entry.id));
+    const useVision = Boolean(preparedImages?.primaryUrl);
+
+    // Everything that depends on the routing verdict: offered tools, prompt hints and reasoning effort.
+    function prepare(route: RouteFlags | undefined) {
+      const canSearchHistory = route?.canSearchHistory ?? true;
+      const research = researchRouter && guard && route
+        ? createResearchTools(researchRouter, guard, vision, turn, text, route, () => { blockedTool = true; }, replyText)
+        : undefined;
+      const tools = createChatTools(message, alyaId, inspectImages, archiveHistory && {
+        search: archiveHistory.search,
+        excerpt: archiveHistory.excerpt,
+        canRead: canReadArchive,
+        remember: explicit ? remember : undefined,
+      }, {
+        canRead: canReadDiscordHistory,
+        canReadAuthor: userId => !options.memory?.archive.state({ ...scope, userId }).disabled,
+      }).filter(tool => canSearchHistory || !['search_history', 'search_recent_messages'].includes(tool.definition.function.name));
+      if (heartbeatTool) tools.push(heartbeatTool);
+      if (memory && asksForChannelRecap(text)) {
+        tools.push(defineRecentHistoryTool((since, before) => ({
+          messages: memory.archive.recent(scope, since, before)
+            .map(({ messageId, createdAt, content }) => ({ messageId, createdAt, content: content.slice(0, 360) })),
+        }), message.createdTimestamp, canReadArchive));
+      }
+      if (research) tools.push(...research.candidates);
+      const permissions = new Set<ToolPermission>();
+      if (memory) permissions.add('read_archive');
+      if (explicit) permissions.add('remember_current_message');
+      if (heartbeatTool) permissions.add('manage_heartbeat');
+      if (discordReads) {
+        tools.push(...discordReads.tools);
+        for (const permission of discordReads.permissions) permissions.add(permission);
+      }
+      const registry = createToolRegistry('discord', tools, permissions);
+      const skills = options.skills ? createTurnSkills({
+        library: options.skills,
+        toolAvailable(name) {
+          if (name === 'skills_list' || name === 'skill_view') return true;
+          if (registry.status(name) !== 'available') return false;
+          switch (name) {
+            case 'search_history':
+            case 'recent_history': return canReadArchive();
+            case 'search_recent_messages': return canReadDiscordHistory();
+            case 'remember': return canRemember();
+            case 'web_search': return options.routerTools === researchRouter && Boolean(researchRouter?.canSearch);
+            case 'web_extract': return options.routerTools === researchRouter && Boolean(researchRouter?.canFetch);
+            case 'image_generate': return options.routerTools === researchRouter && Boolean(researchRouter?.canGenerate);
+            default: return true;
+          }
+        },
+      }) : undefined;
+      for (const tool of skills?.tools ?? []) registry.register(tool);
+      const promptTools = registry.definitions.map(tool => withToolDescription(tool, describeTool(tool.function.name)));
+      const messages = buildChatPrompt(message, alyaId, soul, history, imagesByMessage, sections, preparedImages, canInspectImages,
+        canReadArchive() && recalled ? recalled : undefined, Boolean(memory), Boolean(explicit), route,
+        promptTools,
+        skills?.index, replyChain.map(entry => entry.id));
+      return { route, research, registry, skills, messages };
+    }
+    type Prepared = ReturnType<typeof prepare>;
+
+    const run = (prepared: Prepared, control: { signal?: AbortSignal; gate?: Promise<boolean> } = {}) => {
+      const { research, registry, skills } = prepared;
+      return runChatTurn(router, ledger, {
+        model: useVision ? options.router.visionModel : options.router.chatModel,
+        userReply: true,
+        reasoningEffort: !useVision && prepared.route?.needsWeb ? 'low' : 'none',
+        messages: prepared.messages,
+        guildId: message.guildId,
+        userId: message.author.id,
+        signal: control.signal,
+      }, registry, () => canContinue() && !blockedTool, async (tool, output, execution) => {
+        const recheckMetadata = discordReads?.rechecks.get(tool);
+        if (blockedTool || (!recheckMetadata && !['search_history', 'search_recent_messages', 'recent_history', 'inspect_message_images'].includes(tool))) return output;
+        const archiveSearch = tool === 'search_history' ? archiveHistory : undefined;
+        if (!guard && !archiveSearch && !recheckMetadata) return output;
+        const canRead = tool === 'search_recent_messages' ? canReadDiscordHistory :
+          recheckMetadata || tool === 'inspect_message_images' ? channelAllowed : canReadArchive;
+        const stillReadable = () => canRead() && (!archiveSearch || archiveSearch.stillReadable(output));
+        if (!stillReadable()) return historyDenied();
+        const toolScope = { ...turn, signal: execution.signal, isAllowed: () => canRead() && execution.isAllowed() };
+        const outcome = guard ? await guard.screen(output, 'tool result', toolScope) : 'safe';
+        if ((guard && archiveSearch && !await canReadArchiveHistory()) || !stillReadable()) return historyDenied();
+        if (outcome === 'safe') {
+          if (recheckMetadata) {
+            if (!await recheckMetadata(toolScope.isAllowed)) return toolError('denied');
+            disclosedMetadata.add(recheckMetadata);
+          }
+          return output;
+        }
+        if (outcome === 'blocked') blockedTool = true;
+        const code = outcome === 'limit' ? 'rate_limited' : outcome;
+        return { code, message: 'Không thể cung cấp nội dung từ công cụ này.' };
+      }, undefined, {
+        formatToolResult: input => {
+          if (input.result.status !== 'error' && !['get_calendar_date', 'skills_list', 'skill_view'].includes(input.toolName)) {
+            hasUntrustedInput = true;
+          }
+          if (skills?.tainted()) hasUntrustedInput = true;
+          const formatted = formatToolResult(input);
+          if (input.toolName === 'search_history' && input.result.status === 'ok') archiveHistory?.grantMatches(formatted.content);
+          return formatted;
+        },
+        describeTool,
+        hasClarification: () => Boolean(research?.question()),
+        shouldStopContinuing: text => {
+          const rendered = research?.renderAnswer(text) ?? text;
+          if (research && isSourceList(rendered)) return true;
+          const chunks = splitDiscordReply(compactSourceLinks(rendered.trim(), research?.citations() ?? []))
+            .filter(chunk => chunk.trim());
+          return chunks.length > maxReplyMessages ||
+            (chunks.length === maxReplyMessages && chunks[maxReplyMessages - 1]!.length >= lastReplyContentLimit);
+        },
+        onDispatch: event => {
+          if (event.toolName === 'remember' && event.status === 'error' && event.code === 'execution_unknown') {
+            rememberInterrupted = true;
+          }
+          const skillDigest = event.toolName === 'skill_view' && event.status === 'ok' ? skills?.lastDigest : undefined;
+          options.trace?.record(scope, skillDigest ? { ...event, skillDigest } : event);
+          timer?.mark(`tool:${event.toolName ?? 'unregistered'}`, performance.now() - event.durationMs, performance.now(),
+            event.status === 'error' ? event.code : event.status);
+        },
+        gate: control.gate,
+      });
+    };
+
+    // When the input check is still running once the turn is ready, start the first model call with the route of ordinary
+    // chat. The gate holds every tool call and the answer until the verdict, and a different verdict discards the call.
+    let speculative: { prepared: Prepared; result: ReturnType<typeof run>; abort: AbortController } | undefined;
+    if (routePromise && !routeSettled && !request.skills?.length) {
+      const abort = new AbortController();
+      const prepared = prepare(predictedRoute);
+      const gate = routePromise.then(value => value.status === 'ok' && sameRoute(value, predictedRoute));
+      speculative = { prepared, abort, result: run(prepared, { signal: abort.signal, gate }) };
+      timer?.mark('speculative_model', performance.now(), performance.now());
+    }
+    const route = routePromise && await routePromise;
+    if (speculative && (route?.status !== 'ok' || !sameRoute(route, predictedRoute))) {
+      speculative.abort.abort();
+      speculative.result.catch(() => {});
+      speculative = undefined;
+    }
+    if (route?.status === 'blocked') return refuse('input');
+    if (route?.status === 'limit') return send(limitReply, false);
+    if (route && route.status !== 'ok') {
+      if (route.status === 'unavailable') {
+        onError?.(scope);
+        console.warn('Không phân loại được tin Discord.');
+      }
+      return;
+    }
+    if (!channelAllowed()) return;
+    const prepared = speculative?.prepared ?? prepare(route);
+    const { research, skills, messages } = prepared;
     if (request.skills?.length) {
       const preload = skills?.preload(request.skills);
       if (!preload) return send('Skill đã chọn không dùng được trong lượt này.', false);
       messages.push(...preload);
       if (skills?.tainted()) hasUntrustedInput = true;
     }
-    const useVision = Boolean(preparedImages?.primaryUrl);
-    const result = await runChatTurn(router, ledger, {
-      model: useVision ? options.router.visionModel : options.router.chatModel,
-      userReply: true,
-      reasoningEffort: !useVision && route?.needsWeb ? 'low' : 'none',
-      messages,
-      guildId: message.guildId,
-      userId: message.author.id,
-    }, registry, () => canContinue() && !blockedTool, async (tool, output, execution) => {
-      const recheckMetadata = discordReads?.rechecks.get(tool);
-      if (blockedTool || (!recheckMetadata && !['search_history', 'search_recent_messages', 'recent_history', 'inspect_message_images'].includes(tool))) return output;
-      const archiveSearch = tool === 'search_history' ? archiveHistory : undefined;
-      if (!guard && !archiveSearch && !recheckMetadata) return output;
-      const canRead = tool === 'search_recent_messages' ? canReadDiscordHistory :
-        recheckMetadata || tool === 'inspect_message_images' ? channelAllowed : canReadArchive;
-      const stillReadable = () => canRead() && (!archiveSearch || archiveSearch.stillReadable(output));
-      if (!stillReadable()) return historyDenied();
-      const toolScope = { ...turn, signal: execution.signal, isAllowed: () => canRead() && execution.isAllowed() };
-      const outcome = guard ? await guard.screen(output, 'tool result', toolScope) : 'safe';
-      if ((guard && archiveSearch && !await canReadArchiveHistory()) || !stillReadable()) return historyDenied();
-      if (outcome === 'safe') {
-        if (recheckMetadata) {
-          if (!await recheckMetadata(toolScope.isAllowed)) return toolError('denied');
-          disclosedMetadata.add(recheckMetadata);
-        }
-        return output;
-      }
-      if (outcome === 'blocked') blockedTool = true;
-      const code = outcome === 'limit' ? 'rate_limited' : outcome;
-      return { code, message: 'Không thể cung cấp nội dung từ công cụ này.' };
-    }, undefined, {
-      formatToolResult: input => {
-        // Skill tools mark the turn only when they expose hub descriptions or files.
-        if (input.result.status !== 'error' && !['get_calendar_date', 'skills_list', 'skill_view'].includes(input.toolName)) {
-          hasUntrustedInput = true;
-        }
-        if (skills?.tainted()) hasUntrustedInput = true;
-        const formatted = formatToolResult(input);
-        if (input.toolName === 'search_history' && input.result.status === 'ok') archiveHistory?.grantMatches(formatted.content);
-        return formatted;
-      },
-      describeTool,
-      hasClarification: () => Boolean(research?.question()),
-      shouldStopContinuing: text => {
-        const rendered = research?.renderAnswer(text) ?? text;
-        if (research && isSourceList(rendered)) return true;
-        const chunks = splitDiscordReply(compactSourceLinks(rendered.trim(), research?.citations() ?? []))
-          .filter(chunk => chunk.trim());
-        return chunks.length > maxReplyMessages ||
-          (chunks.length === maxReplyMessages && chunks[maxReplyMessages - 1]!.length >= lastReplyContentLimit);
-      },
-      onDispatch: event => {
-        if (event.toolName === 'remember' && event.status === 'error' && event.code === 'execution_unknown') {
-          rememberInterrupted = true;
-        }
-        const skillDigest = event.toolName === 'skill_view' && event.status === 'ok' ? skills?.lastDigest : undefined;
-        options.trace?.record(scope, skillDigest ? { ...event, skillDigest } : event);
-      },
-    });
+    const result = await (speculative?.result ?? run(prepared));
     if (!canContinue()) return;
     if (blockedTool) return refuse('tool');
     if (result?.status === 'limit' || result?.status === 'timeout') return send(limitReply, false);
@@ -420,7 +476,7 @@ export function createChatResponder(options: ChatResponseOptions) {
       }
     }
     if (guard && content) {
-      const outcome = await guard.screen(content, 'reply', turn);
+      const outcome = await timed('reply_guard', () => guard.screen(content!, 'reply', turn));
       if (!canContinue()) return;
       if (outcome === 'blocked') return refuse('reply');
       if (outcome === 'limit') return send(limitReply, false);

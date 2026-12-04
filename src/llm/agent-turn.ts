@@ -76,6 +76,11 @@ type TurnOptions = {
   hasClarification?: () => boolean;
   shouldStopContinuing?: (content: string) => boolean;
   onDispatch?: (event: ToolDispatchEvent) => void;
+  /**
+   * Resolves once the caller may act on model output. The first model request can start before an input check finishes;
+   * no tool runs and no content is returned until the gate resolves true.
+   */
+  gate?: Promise<boolean>;
 };
 
 function takeCalls(calls: readonly unknown[], usedIds: Set<string>, remaining: number, resultSlots: number,
@@ -118,7 +123,7 @@ export async function runChatTurn(
 ) {
   const {
     now = () => performance.now(), formatToolResult = formatBudgetedResult,
-    isToolAllowed, describeTool, hasClarification, onDispatch,
+    isToolAllowed, describeTool, hasClarification, onDispatch, gate,
   } = options;
   const modelTimeoutMs = request.userReply ? userReplyTimeoutMs : defaults.modelTimeoutMs;
   const limits = {
@@ -196,6 +201,8 @@ export async function runChatTurn(
     const model = await complete([...messages], modelTools.length ? modelTools : undefined);
     if (!isAllowed()) return { status: 'cancelled' as const };
     if (remainingTime() <= 0) return { status: 'timeout' as const };
+    if (gate && !await gate.catch(() => false)) return { status: 'cancelled' as const };
+    if (!isAllowed()) return { status: 'cancelled' as const };
     if (model.status !== 'ok') return model;
     if (request.userReply && model.finishReason === 'length') return finishReply(model.content ?? '');
     model.content = model.content?.trim();

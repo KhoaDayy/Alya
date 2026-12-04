@@ -29,6 +29,8 @@ import { openStoredSkills } from './skills/external-store.js';
 import { createCaptionCache } from './vision/caption-cache.js';
 import { Client, Events, GatewayIntentBits, Partials } from 'discord.js';
 import { readFileSync } from 'node:fs';
+import { createTurnTimings } from './db/turn-timings.js';
+import { startLoopLagSampler } from './llm/turn-timing.js';
 
 async function main(): Promise<void> {
   const config = readDiscordConfig();
@@ -79,6 +81,8 @@ async function main(): Promise<void> {
     const channels = createChannelWhitelist(db);
     const ledger = createUsageLedger(db, undefined, readBudgetLimit());
     const trace = createToolTrace(db);
+    const turnTimings = createTurnTimings(db);
+    startLoopLagSampler();
     const ai = router && createRouterClient(router);
     const jevConfig = ai && readJevConfig();
     const guard = ai && router && createGuard(ai, ledger, router.chatModel, jevConfig && createJev(jevConfig, ledger));
@@ -137,6 +141,7 @@ async function main(): Promise<void> {
         routerTools,
         skills,
         trace,
+        turnTimings,
         onBlocked: incidents.recordBlock,
         onError: incidents.recordError,
       });
