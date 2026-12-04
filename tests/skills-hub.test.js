@@ -394,6 +394,18 @@ test('a failed final hub lock write leaves published bytes hidden until the inst
   assert.match(library.list()[0].read('SKILL.md'), /Preserve formatting/);
 });
 
+test('an overlapping external root respects pending and committed hub provenance', t => {
+  const dir = temp(t);
+  const nestedRoot = join(dir, 'general');
+  const library = openFileSkills({ dir: temp(t), external: [nestedRoot] });
+  installSkillFiles({ dir, source: 'clawhub', identifier: id, pin: '1.0.0', files: bundle().files, now() {
+    assert.deepEqual(library.list(), []);
+    return new Date();
+  } });
+  assert.equal(library.list()[0].source, 'hub');
+  assert.match(library.list()[0].read('SKILL.md'), /Preserve formatting/);
+});
+
 test('discovery discards an older lock snapshot when another process exits after publishing', t => {
   const dir = temp(t);
   const input = { dir, source: 'clawhub', identifier: id, pin: '1.0.0', files: bundle().files };

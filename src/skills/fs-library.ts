@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { delimiter, join, relative, resolve, sep } from 'node:path';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { delimiter, dirname, join, relative, resolve, sep } from 'node:path';
 import { describeSkill } from './library.js';
 import type { LibrarySkill, SkillLibrary } from './library.js';
 import { parseHubLock, readHubLockText } from './hub-lock.js';
@@ -155,6 +155,29 @@ function sameLock(root: string, snapshot: string | undefined): boolean {
   }
 }
 
+function provenance(root: string, directory: string, snapshot: string | undefined, lock: HubLock) {
+  try {
+    const canonical = realpathSync(directory);
+    const parent = dirname(canonical);
+    // Hub destinations and adopted copies are one or two levels below their owning root.
+    const roots = new Set([resolve(root), parent, dirname(parent)]);
+    const snapshots = new Map([[root, snapshot]]);
+    let installedName: string | undefined;
+    for (const owner of roots) {
+      const local = owner === resolve(root);
+      const text = local ? snapshot : readHubLockText(owner);
+      const ownerLock = local ? lock : parseHubLock(text);
+      snapshots.set(owner, text);
+      const path = relativeSkillPath(owner, local ? directory : canonical);
+      if (Object.keys(ownerLock.publishing).some(target => pathKey(target) === path)) return;
+      installedName ??= installedNames(ownerLock).get(path);
+    }
+    return { canonical, installedName, unchanged: () => [...snapshots].every(([owner, text]) => sameLock(owner, text)) };
+  } catch {
+    return undefined;
+  }
+}
+
 /** Every writer changes the lock revision before publishing hub files, and again after committing their provenance. */
 function discoverSkills(root: string): LibrarySkill[] {
   let snapshot: string | undefined;
@@ -165,20 +188,18 @@ function discoverSkills(root: string): LibrarySkill[] {
   } catch {
     return [];
   }
-  const hubNames = installedNames(lock);
-  const pending = new Set(Object.keys(lock.publishing).map(pathKey));
   const bundled = bundledNamesIn(join(root, '.bundled_manifest'));
   const skills: LibrarySkill[] = [];
   for (const { directory, category } of findSkillDirectories(root)) {
-    const path = relativeSkillPath(root, directory);
-    if (pending.has(path)) continue;
-    const installedName = hubNames.get(path);
+    const origin = provenance(root, directory, snapshot, lock);
+    if (!origin) continue;
+    const { canonical, installedName, unchanged } = origin;
     const source = installedName ? 'hub' : bundled.has(directory.split(sep).at(-1)!) ? 'bundled' : 'local';
-    const skill = loadSkillDirectory(directory, category, source);
-    if (!skill) continue;
+    const skill = loadSkillDirectory(canonical, category, source);
+    if (!skill || !unchanged()) continue;
     skills.push({ ...skill, name: installedName ?? skill.name, read(path) {
       const content = skill.read(path);
-      return sameLock(root, snapshot) ? content : undefined;
+      return unchanged() ? content : undefined;
     } });
   }
   return sameLock(root, snapshot) ? skills : [];
