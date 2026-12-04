@@ -2,6 +2,7 @@ import { Events, PermissionFlagsBits } from 'discord.js';
 import type { Client, Message, PartialMessage } from 'discord.js';
 import { errorSummary } from '../logging.js';
 import type { MemoryService } from '../memory/memory.js';
+import { runInBackground } from '../llm/request-slots.js';
 
 export function memoryText(message: Message, alyaId: string): string {
   return message.content.replaceAll(`<@${alyaId}>`, '').replaceAll(`<@!${alyaId}>`, '').trim().normalize('NFC');
@@ -89,7 +90,8 @@ export function registerMemoryEvents(client: Client, memory: MemoryService) {
           archive.finishReview(review);
           continue;
         }
-        await memory.review(review, canRead);
+        // Idle review yields AI slots to chat turns.
+        await runInBackground(() => memory.review(review, canRead));
         archive.finishReview(review);
       } catch (error) {
         // Keep the idle conversation eligible if the router or database is temporarily unavailable.

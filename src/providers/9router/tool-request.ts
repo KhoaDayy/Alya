@@ -92,7 +92,7 @@ export function createRouterToolRequest(config: WebPricingConfig & { baseURL: st
         if (kind !== 'image' && (parentSignal?.aborted || !scope.isAllowed())) return { status: 'cancelled' };
         return unavailable(researchRequestFailure(error, timeout));
       }
-    });
+    }, 'tool');
   };
 }
 

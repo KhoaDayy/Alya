@@ -1,6 +1,7 @@
 import { errorSummary } from '../logging.js';
 import type { Report } from './report.js';
 import type { Heartbeat, HeartbeatRun, HeartbeatStore, RunFailure, RunOutcome } from './store.js';
+import { runInBackground } from '../llm/request-slots.js';
 
 type Delivery = {
   isAllowed?: () => boolean;
@@ -30,7 +31,7 @@ export function createHeartbeatScheduler(options: {
     const source = await resolveAuthorized();
     if (!source) return { status: 'cancelled' };
     const canReport = () => isAllowed() && (source.isAllowed?.() ?? true);
-    const outcome = await report(run, canReport, async () => Boolean(await resolveAuthorized()));
+    const outcome = await runInBackground(() => report(run, canReport, async () => Boolean(await resolveAuthorized())));
     if (!canReport()) return { status: 'cancelled' };
     if (outcome.status === 'failed') return { status: 'failed', failure: 'report_failed' };
     if (outcome.status !== 'ready') return outcome;
