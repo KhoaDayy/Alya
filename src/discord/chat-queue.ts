@@ -14,7 +14,7 @@ type ChatTurn = {
 type Cooldown = Pick<ChatTurn, 'channelId' | 'messageId'> & { until: number };
 
 export function createChatQueue(now = () => performance.now()) {
-  const pending: Task[] = [];
+  const pending: { task: Task; onCancel?: () => void }[] = [];
   const active = new Set<Promise<void>>();
   const cooldowns = new Map<string, Cooldown>();
   let closed = false;
@@ -25,13 +25,13 @@ export function createChatQueue(now = () => performance.now()) {
     }).finally(() => {
       active.delete(job);
       const next = pending.shift();
-      if (next) start(next);
+      if (next) start(next.task);
     });
     active.add(job);
   }
 
   return {
-    submit({ userId, channelId, messageId, replyToAlyaId }: ChatTurn, task: Task): boolean {
+    submit({ userId, channelId, messageId, replyToAlyaId }: ChatTurn, task: Task, onCancel?: () => void): boolean {
       if (closed || pending.length >= pendingLimit) return false;
       const timestamp = now();
       for (const [id, { until }] of cooldowns) {
@@ -46,12 +46,12 @@ export function createChatQueue(now = () => performance.now()) {
       }
       cooldowns.set(userId, { channelId, messageId, until: timestamp + cooldownMs });
       if (active.size < parallelLimit) start(task);
-      else pending.push(task);
+      else pending.push({ task, onCancel });
       return true;
     },
     async close(): Promise<void> {
       closed = true;
-      pending.length = 0;
+      for (const { onCancel } of pending.splice(0)) onCancel?.();
       await Promise.all(active);
     },
   };

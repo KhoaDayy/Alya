@@ -87,7 +87,7 @@ export function registerChat(
             stopTyping();
             recordTiming(message, timer, receivedWallClock, outcome);
           }
-        });
+        }, () => stopTyping());
         if (accepted) stopTyping = startTyping(message);
         return accepted;
       };
