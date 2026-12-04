@@ -347,13 +347,20 @@ test('a corrupt skill store warns and leaves skills off', async t => {
   assert.deepEqual(warnings, ['Không mở được kho skill ở chế độ chỉ đọc.']);
 });
 
-test('a skill index carries untrusted input only when it includes a visible hub skill', () => {
+test('only loaded hub skill bodies and linked files taint a turn', async () => {
   const hub = { ...skill({ name: 'hub-skill' }), source: 'hub' };
   const bundled = { ...skill({ name: 'bundled-skill' }), source: 'bundled' };
-  const hiddenHub = { ...skill({ name: 'hidden-hub', frontmatter: 'platforms: [windows]\n' }), source: 'hub' };
-  const turn = (...skills) => createTurnSkills({ library: library(...skills), toolAvailable: () => true, platform: 'linux' });
-  assert.equal(turn(bundled, hiddenHub).hasUntrustedIndex, false);
-  assert.equal(turn(hub, bundled).hasUntrustedIndex, true);
+  const turn = () => createTurnSkills({ library: library(hub, bundled, { ...summarize, source: 'hub' }), toolAvailable: () => true });
+  const current = turn();
+  const tool = name => current.tools.find(entry => entry.definition.function.name === name);
+  await tool('skills_list').execute('{}');
+  await tool('skill_view').execute(JSON.stringify({ name: 'bundled-skill' }));
+  assert.equal(current.tainted(), false);
+  await tool('skill_view').execute(JSON.stringify({ name: 'summarize', file_path: 'references/style.md' }));
+  assert.equal(current.tainted(), true);
+  const preloaded = turn();
+  preloaded.preload(['hub-skill']);
+  assert.equal(preloaded.tainted(), true);
 });
 
 test('/skill choices apply Hermes conditions with the configured tools and reuse one snapshot', () => {

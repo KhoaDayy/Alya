@@ -50,6 +50,7 @@ export function createTurnSkills(input: {
     '</available_skills>'].join('\n');
   const loaded = new Set<string>();
   let lastDigest: string | undefined;
+  let tainted = false;
 
   function open(name: string, filePath?: string): ToolResult {
     const skill = byName.get(name);
@@ -67,6 +68,7 @@ export function createTurnSkills(input: {
     if (content === undefined) return stateToolError('unavailable', 'Không đọc được tệp này dưới dạng văn bản.');
     loaded.add(name);
     lastDigest = skill.digest;
+    if (skill.source === 'hub') tainted = true;
     if (filePath !== undefined) return { status: 'ok', data: { name, file_path: filePath, content } };
     const files = linkedFiles(skill.files);
     return {
@@ -96,8 +98,8 @@ export function createTurnSkills(input: {
     names,
     has: (name: string) => byName.has(name),
     loaded: (): ReadonlySet<string> => loaded,
-    /** The index sends hub-installed descriptions to the model before it opens any skill. */
-    hasUntrustedIndex: skills.some(skill => skill.source === 'hub'),
+    /** True once hub-installed skill content entered the turn. */
+    tainted: () => tainted,
     /** Digest of the skill opened by the latest successful skill_view call. */
     get lastDigest() { return lastDigest; },
     /** Messages that record skill_view calls the user asked for before the model starts, as /skill does. */

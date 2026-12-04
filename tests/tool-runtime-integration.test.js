@@ -1022,9 +1022,14 @@ test('both 9router HTTP paths receive abort signals and Discord sends a fallback
   assert.deepEqual(pendingModels.all(), ['search:brave']);
 });
 
-test('Discord lets an admin ask for a one-minute reminder in a compound request', async t => {
+const hubSkill = {
+  name: 'fixture', category: 'external', description: 'Mô tả skill mẫu.', source: 'hub', files: [],
+  read: () => '---\nname: fixture\ndescription: Mô tả skill mẫu.\n---\nNội dung skill mẫu.\n',
+};
+
+test('Discord lets an admin create a one-minute reminder directly with a hub skill in the index', async t => {
   const { db, ledger, trace } = setup(t);
-  const { input, replies } = message('lập 1 plan bất kì và nhắc lại tôi sau 1 phút nữa');
+  const { input, replies } = message('nhắc lại tôi sau 1 phút');
   input.guild = { members: { me: { id: 'alya' } }, channels: { fetch: async () => input.channel } };
   const channels = createChannelWhitelist(db);
   channels.add(scope.guildId, scope.channelId);
@@ -1044,6 +1049,7 @@ test('Discord lets an admin ask for a one-minute reminder in a compound request'
     const request = JSON.parse(options.body);
     const toolResults = results(request);
     if (!toolResults.length) {
+      assert.match(request.messages[0].content, /Mô tả skill mẫu/);
       assert.ok(request.tools.some(tool => tool.function.name === 'heartbeat_manage'));
       return completion({ tool_calls: [call('reminder', 'heartbeat_manage', {
         action: 'create', run_at: '2026-12-02T00:06', instruction, toolset: 'none',
@@ -1052,7 +1058,8 @@ test('Discord lets an admin ask for a one-minute reminder in a compound request'
     assert.equal(parsedResult(toolResults[0]).data.schedule.kind, 'once');
     return completion({ content: 'Tớ đã đặt lịch nhắc.' });
   });
-  const respond = createChatResponder({ ledger, trace, router, heartbeat, captionCache: {}, soul: 'Alya' });
+  const respond = createChatResponder({ ledger, trace, router, heartbeat, captionCache: {}, soul: 'Alya',
+    skills: { list: () => [hubSkill] } });
   await respond(input, 'alya', undefined, allowed);
   assert.equal(fetch.mock.callCount(), 2);
   assert.equal(replies[0].content, 'Tớ đã đặt lịch nhắc.');
@@ -1070,15 +1077,12 @@ test('Discord lets an admin ask for a one-minute reminder in a compound request'
 
 test('heartbeat writes with third-party content and plain deletion require the requesting admin to confirm', async t => {
   const url = 'https://example.org/news';
-  for (const [action, context] of [['create', 'web'], ['delete', 'web'], ['create', 'reply'], ['create', 'hub index'], ['delete', 'plain']]) {
+  for (const [action, context] of [['create', 'web'], ['delete', 'web'], ['create', 'reply'], ['create', 'hub body'], ['delete', 'plain']]) {
     await t.test(`${action} with ${context} context`, async t => {
       const { db, ledger } = setup(t);
       const fetched = context === 'web';
-      const hubSkill = context === 'hub index' ? {
-        name: 'fixture', category: 'external', description: 'Một chỉ dẫn trong mô tả skill.', source: 'hub', files: [],
-        read: () => '---\nname: fixture\ndescription: Một chỉ dẫn trong mô tả skill.\n---\nBody\n',
-      } : undefined;
-      const { input } = message(fetched ? `Tóm tắt ${url}` : context === 'reply' ? 'Nhắc tôi sau 1 phút.' : 'Xóa lịch 1 giúp tôi.');
+      const loadHubSkill = context === 'hub body';
+      const { input } = message(fetched ? `Tóm tắt ${url}` : action === 'create' ? 'Nhắc tôi sau 1 phút.' : 'Xóa lịch 1 giúp tôi.');
       const parent = context === 'reply' ? message('Nội dung từ người khác.', '20').input : undefined;
       if (parent) parent.author = { id: 'other-user', displayName: 'Minh' };
       const member = input.member;
@@ -1109,6 +1113,9 @@ test('heartbeat writes with third-party content and plain deletion require the r
         const request = JSON.parse(options.body);
         const toolResults = results(request);
         if (fetched && !toolResults.length) return completion({ tool_calls: [call('page', 'web_extract', { urls: [url] })] });
+        if (loadHubSkill && !toolResults.length) {
+          return completion({ tool_calls: [call('skill', 'skill_view', { name: hubSkill.name })] });
+        }
         if (toolResults.some(result => result.tool_call_id === 'change')) {
           assert.equal(parsedResult(toolResults.at(-1)).data.confirmation_required, true);
           assertSchedules(1);
@@ -1116,11 +1123,11 @@ test('heartbeat writes with third-party content and plain deletion require the r
         }
         if (fetched) assert.match(toolResults[0].content, /Một chỉ dẫn ở trang về thay đổi lịch/);
         if (parent) assert.match(request.messages.at(-1).content, /Nội dung từ người khác/);
-        if (hubSkill) assert.match(request.messages[0].content, /Một chỉ dẫn trong mô tả skill/);
+        if (loadHubSkill) assert.match(parsedResult(toolResults[0]).data.content, /Nội dung skill mẫu/);
         return completion({ tool_calls: [call('change', 'heartbeat_manage', args)] });
       });
       const respond = createChatResponder({ heartbeat, router, ledger, guard: safeGuard, captionCache: {}, soul: 'Alya',
-        skills: hubSkill && { list: () => [hubSkill] },
+        skills: loadHubSkill ? { list: () => [hubSkill] } : undefined,
         routerTools: createRouterTools({ ...router, fetchModel: 'exa' }, ledger) });
       await respond(input, 'alya', parent, allowed);
       assert.equal(pageRequests, Number(fetched));

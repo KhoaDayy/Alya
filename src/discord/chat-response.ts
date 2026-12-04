@@ -324,8 +324,8 @@ export function createChatResponder(options: ChatResponseOptions) {
       const preload = skills?.preload(request.skills);
       if (!preload) return send('Skill đã chọn không dùng được trong lượt này.', false);
       messages.push(...preload);
+      if (skills?.tainted()) hasUntrustedInput = true;
     }
-    if (skills?.hasUntrustedIndex) hasUntrustedInput = true;
     const useVision = Boolean(preparedImages?.primaryUrl);
     const result = await runChatTurn(router, ledger, {
       model: useVision ? options.router.visionModel : options.router.chatModel,
@@ -358,10 +358,11 @@ export function createChatResponder(options: ChatResponseOptions) {
       return { code, message: 'Không thể cung cấp nội dung từ công cụ này.' };
     }, undefined, {
       formatToolResult: input => {
-        // Hub content is accounted for in the index before the model runs.
+        // Skill tools taint the turn only when they load hub-installed content.
         if (input.result.status !== 'error' && !['get_calendar_date', 'skills_list', 'skill_view'].includes(input.toolName)) {
           hasUntrustedInput = true;
         }
+        if (skills?.tainted()) hasUntrustedInput = true;
         const formatted = formatToolResult(input);
         if (input.toolName === 'search_history' && input.result.status === 'ok') archiveHistory?.grantMatches(formatted.content);
         return formatted;
