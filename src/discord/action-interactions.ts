@@ -38,6 +38,13 @@ const denied = 'Không thể đề xuất ở đây. Hãy kiểm tra quyền, k�
 const expired = 'Yêu cầu đã hết hạn. Hãy chọn lại tin nhắn để tạo đề xuất mới.';
 const reviewState = (pinned: boolean) => pinned ? 'Đã ghim' : 'Chưa ghim';
 
+export function actionConfirmationButtons(prefix: string, id: string) {
+  return [{ type: ComponentType.ActionRow, components: [
+    { type: ComponentType.Button, style: ButtonStyle.Primary, label: 'Xác nhận', custom_id: `${prefix}confirm:${id}` },
+    { type: ComponentType.Button, style: ButtonStyle.Secondary, label: 'Hủy', custom_id: `${prefix}cancel:${id}` },
+  ] }] as const;
+}
+
 function response(content: string) {
   return { content, allowedMentions: { parse: [] }, components: [], flags: MessageFlags.SuppressEmbeds } satisfies InteractionEditReplyOptions;
 }
@@ -63,7 +70,7 @@ function outcomeText(result: Outcome, action: DiscordMessageAction): string {
   }
 }
 
-export function createDiscordActionInteractions({ executor, store, policy, channelAllowed, ledger, ai, trace, now = Date.now }: {
+export function createDiscordActionInteractions({ executor, store, policy, channelAllowed, ledger, ai, trace, heartbeatButton, now = Date.now }: {
   executor: Executor;
   store: DiscordActionStore;
   policy: DiscordActionPolicy;
@@ -71,6 +78,7 @@ export function createDiscordActionInteractions({ executor, store, policy, chann
   ledger: UsageLedger;
   ai?: { router: OpenAI; model: string };
   trace?: ToolTrace;
+  heartbeatButton?: (event: ButtonInteraction, signal: AbortSignal) => Promise<void> | undefined;
   now?: () => number;
 }) {
   const stopped = new AbortController();
@@ -214,10 +222,7 @@ export function createDiscordActionInteractions({ executor, store, policy, chann
             : 'Bạn có thể ghim lại qua cùng menu.',
           `Xác nhận trước <t:${Math.floor(expiresAt / 1_000)}:t>.`,
         ].join('\n')),
-        components: [{ type: ComponentType.ActionRow, components: [
-          { type: ComponentType.Button, style: ButtonStyle.Primary, label: 'Xác nhận', custom_id: `${buttonPrefix}confirm:${id}` },
-          { type: ComponentType.Button, style: ButtonStyle.Secondary, label: 'Hủy', custom_id: `${buttonPrefix}cancel:${id}` },
-        ] }],
+        components: actionConfirmationButtons(buttonPrefix, id),
       });
       published = true;
       if (!stopped.signal.aborted) {
@@ -265,7 +270,11 @@ export function createDiscordActionInteractions({ executor, store, policy, chann
           if (interaction.ephemeral === true) await interaction.editReply(response('Alya chưa tạo được đề xuất ghim hoặc bỏ ghim.'));
         }));
       }
-      if (interaction.isButton() && interaction.customId.startsWith(buttonPrefix)) return track(press(interaction));
+      if (interaction.isButton()) {
+        if (interaction.customId.startsWith(buttonPrefix)) return track(press(interaction));
+        const heartbeat = heartbeatButton?.(interaction, stopped.signal);
+        if (heartbeat) return track(heartbeat);
+      }
     },
     startRecovery(): void {
       if (maintenance || stopped.signal.aborted) return;

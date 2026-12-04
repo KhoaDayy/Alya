@@ -9,7 +9,7 @@ import { createChannelIncidents } from '../dist/db/channel-incidents.js';
 import { createChannelWhitelist } from '../dist/db/channel-whitelist.js';
 import { openDatabase } from '../dist/db/database.js';
 import { createChatResponder } from '../dist/discord/chat-response.js';
-import { createHeartbeatManager, heartbeatRequest } from '../dist/heartbeat/manage.js';
+import { createHeartbeatManager } from '../dist/heartbeat/manage.js';
 import { createHeartbeatReports } from '../dist/heartbeat/report.js';
 import { createHeartbeatScheduler } from '../dist/heartbeat/scheduler.js';
 import { createHeartbeatStore } from '../dist/heartbeat/store.js';
@@ -304,7 +304,7 @@ test('heartbeat management rechecks the origin whitelist after resolving it and 
   } }, members: { me: {} } };
   const content = 'Tạo lịch heartbeat tại đây';
   const manager = createHeartbeatManager(store, channels, new Set(['admin']));
-  const tool = manager.tool({ ...scope, id: 'trigger', content, author: { id: 'admin' }, guild, channel, member: {} }, heartbeatRequest(content));
+  const tool = manager.tool({ ...scope, id: 'trigger', content, author: { id: 'admin' }, guild, channel, member: {} });
   assert.deepEqual(tool.metadata.effectsForArgs(tool.schema.parse({ action: 'list' })), ['read']);
   const input = { action: 'create', cron: settings.schedule.cron, instruction: settings.instruction };
   assert.deepEqual(tool.metadata.effectsForArgs(tool.schema.parse(input)), ['read', 'write']);

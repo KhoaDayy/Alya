@@ -173,11 +173,9 @@ export function createChatResponder(options: ChatResponseOptions) {
       options.onBlocked?.({ guildId: scope.guildId, channelId: scope.channelId, messageId: message.id, stage });
       await send(blockedReply, false);
     };
-    const heartbeatAction = heartbeatRequest(text);
-    if (heartbeatAction && !heartbeat?.isAdmin(message.author.id)) {
+    if (!heartbeat?.isAdmin(message.author.id) && heartbeatRequest(text)) {
       return send('Lịch heartbeat chỉ admin của Alya mới quản lý được nhé.', false);
     }
-    const heartbeatTool = heartbeat?.tool(message, heartbeatAction);
     const explicit = memory && rememberRequest(text);
     const currentSource = { ...scope, messageId: message.id, createdAt: message.createdTimestamp, content: text };
     const canRemember = () => canReadArchive() && Boolean(memory?.canRemember(currentSource));
@@ -234,6 +232,9 @@ export function createChatResponder(options: ChatResponseOptions) {
     const recalled = !explicit && memory ? await memory.search(scope, text, canReadArchive).catch(error => {
       console.warn('Lỗi tìm ký ức:', errorSummary(error));
     }) : undefined;
+    let hasUntrustedInput = history.some(entry => entry.author.id !== message.author.id) ||
+      Boolean(preparedImages || recalled?.personal.length || recalled?.shared.length);
+    const heartbeatTool = heartbeat?.tool(message, () => hasUntrustedInput);
     let blockedTool = false;
     const researchRouter = options.routerTools;
     const replyText = replyChain[0]?.content;
@@ -300,6 +301,7 @@ export function createChatResponder(options: ChatResponseOptions) {
       },
     }) : undefined;
     if (skills) {
+      hasUntrustedInput = true;
       let active = true;
       skillAllowed = () => (active &&= skills.isActive());
       registry.register(skills.tool);
@@ -308,7 +310,7 @@ export function createChatResponder(options: ChatResponseOptions) {
     const promptTools = registry.definitions.map(tool => withToolDescription(tool, describeTool(tool.function.name)));
     const messages = buildChatPrompt(message, alyaId, soul, history, imagesByMessage, sections, preparedImages, canInspectImages,
       canReadArchive() && recalled ? recalled : undefined, Boolean(memory), Boolean(explicit), route,
-      heartbeatTool ? heartbeatAction : undefined, promptTools,
+      promptTools,
       skills?.index, replyChain.map(entry => entry.id));
     const useVision = Boolean(preparedImages?.primaryUrl);
     const result = await runChatTurn(router, ledger, {
@@ -341,6 +343,7 @@ export function createChatResponder(options: ChatResponseOptions) {
       return { code, message: 'Không thể cung cấp nội dung từ công cụ này.' };
     }, undefined, {
       formatToolResult: input => {
+        if (input.result.status !== 'error' && input.toolName !== 'get_calendar_date') hasUntrustedInput = true;
         const formatted = (skills?.format ?? formatToolResult)(input);
         if (input.toolName === 'search_history' && input.result.status === 'ok') archiveHistory?.grantMatches(formatted.content);
         return formatted;

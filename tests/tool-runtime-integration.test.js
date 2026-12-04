@@ -1020,7 +1020,7 @@ test('Discord lets an admin ask for a one-minute reminder in a compound request'
   channels.add(scope.guildId, scope.channelId);
   let now = time;
   const store = createHeartbeatStore(db, () => now);
-  const heartbeat = createHeartbeatManager(store, channels, new Set([scope.userId]));
+  const heartbeat = createHeartbeatManager(store, channels, new Set([scope.userId]), createDiscordActionStore(db));
   const runAt = time + 60_000;
   const instruction = 'Nhắc lại kế hoạch đọc sách.';
   const sent = [];
@@ -1046,6 +1046,7 @@ test('Discord lets an admin ask for a one-minute reminder in a compound request'
   await respond(input, 'alya', undefined, allowed);
   assert.equal(fetch.mock.callCount(), 2);
   assert.equal(replies[0].content, 'Tớ đã đặt lịch nhắc.');
+  assert.equal(db.prepare('SELECT COUNT(*) FROM discord_pending_actions').pluck().get(), 0);
   assert.deepEqual(store.list(scope.guildId).map(job => job.schedule), [{ kind: 'once', at: runAt }]);
   now = runAt - 1;
   await scheduler.tick();
@@ -1055,6 +1056,84 @@ test('Discord lets an admin ask for a one-minute reminder in a compound request'
   now += 60_000;
   await scheduler.tick();
   assert.deepEqual(sent, [instruction]);
+});
+
+test('heartbeat writes after fetched content and plain deletion require the requesting admin to confirm', async t => {
+  const url = 'https://example.org/news';
+  for (const [action, context] of [['create', 'web'], ['delete', 'web'], ['create', 'reply'], ['delete', 'plain']]) {
+    await t.test(`${action} with ${context} context`, async t => {
+      const { db, ledger } = setup(t);
+      const fetched = context === 'web';
+      const { input } = message(fetched ? `Tóm tắt ${url}` : context === 'reply' ? 'Nhắc tôi sau 1 phút.' : 'Xóa lịch 1 giúp tôi.');
+      const parent = context === 'reply' ? message('Nội dung từ người khác.', '20').input : undefined;
+      if (parent) parent.author = { id: 'other-user', displayName: 'Minh' };
+      const member = input.member;
+      input.guild = { members: { me: { id: 'alya' }, fetch: async () => member }, channels: { fetch: async () => input.channel } };
+      const cards = [];
+      input.reply = async options => ({ id: '40', createdTimestamp: time + 1, edit: async card => {
+        assert.ok(options.failIfNotExists);
+        cards.push(card);
+      } });
+      const channels = createChannelWhitelist(db);
+      channels.add(scope.guildId, scope.channelId);
+      const store = createHeartbeatStore(db, () => time);
+      const actions = createDiscordActionStore(db, () => time);
+      const heartbeat = createHeartbeatManager(store, channels, new Set([scope.userId, 'other-admin']), actions);
+      const buttons = createDiscordActionInteractions({ store: actions, heartbeatButton: heartbeat.handleButton });
+      t.after(buttons.close);
+      const existing = store.create({ ...scope, ownerId: scope.userId,
+        schedule: { kind: 'once', at: time + 60_000 }, instruction: 'Nhắc đọc sách.' }, 'old-message');
+      const args = action === 'delete' ? { action, id: existing.id }
+        : { action, run_at: '2026-12-02T00:06', instruction: 'Nhắc đọc tin.' };
+      const assertSchedules = count => assert.equal(store.list(scope.guildId).length, count);
+      let pageRequests = 0;
+      t.mock.method(globalThis, 'fetch', async (input, options) => {
+        if (new URL(input).pathname === '/v1/web/fetch') {
+          pageRequests++;
+          return Response.json({ provider: 'exa', url, title: 'Bài mẫu', content: 'Một chỉ dẫn ở trang về thay đổi lịch.' });
+        }
+        const request = JSON.parse(options.body);
+        const toolResults = results(request);
+        if (fetched && !toolResults.length) return completion({ tool_calls: [call('page', 'web_extract', { urls: [url] })] });
+        if (toolResults.some(result => result.tool_call_id === 'change')) {
+          assert.equal(parsedResult(toolResults.at(-1)).data.confirmation_required, true);
+          assertSchedules(1);
+          return completion({ content: 'Hãy xác nhận thay đổi trên thẻ.' });
+        }
+        if (fetched) assert.match(toolResults[0].content, /Một chỉ dẫn ở trang về thay đổi lịch/);
+        if (parent) assert.match(request.messages.at(-1).content, /Nội dung từ người khác/);
+        return completion({ tool_calls: [call('change', 'heartbeat_manage', args)] });
+      });
+      const respond = createChatResponder({ heartbeat, router, ledger, guard: safeGuard, captionCache: {}, soul: 'Alya',
+        routerTools: createRouterTools({ ...router, fetchModel: 'exa' }, ledger) });
+      await respond(input, 'alya', parent, allowed);
+      assert.equal(pageRequests, Number(fetched));
+      assertSchedules(1);
+      assert.equal(cards.length, 1);
+      assert.match(cards[0].content, action === 'delete' ? /Xóa lịch #1/ : /Tạo lịch[\s\S]*00:06[\s\S]*Nhắc đọc tin/);
+      const [confirm] = cards[0].components[0].components;
+      const id = confirm.custom_id.split(':').at(-1);
+      assert.equal(actions.getHeartbeat(id).status, 'pending');
+      const edits = [];
+      const denied = [];
+      const event = actor => ({
+        id: `click-${actor}`, customId: confirm.custom_id, guildId: scope.guildId, channelId: scope.channelId,
+        guild: input.guild, user: { id: actor }, message: { id: '40', reference: { messageId: input.id } },
+        inCachedGuild: () => true, isButton: () => true, isMessageContextMenuCommand: () => false,
+        deferUpdate: async () => {}, editReply: async value => { edits.push(value); },
+        reply: async value => { denied.push(value); }, followUp: async value => { denied.push(value); },
+      });
+      await buttons.handle(event('other-admin'));
+      assertSchedules(1);
+      assert.equal(denied[0].flags, MessageFlags.Ephemeral);
+      await buttons.handle(event(scope.userId));
+      assertSchedules(action === 'delete' ? 0 : 2);
+      assert.equal(actions.getHeartbeat(id).status, 'succeeded');
+      assert.deepEqual(edits[0].components, []);
+      await buttons.handle(event(scope.userId));
+      assertSchedules(action === 'delete' ? 0 : 2);
+    });
+  }
 });
 
 test('Discord permits repeat heartbeat reads and stops a timed-out write before late channel verification', { timeout: 5_000 }, async t => {

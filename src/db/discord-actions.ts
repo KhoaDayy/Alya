@@ -26,6 +26,14 @@ type Proposal = DiscordActionConfirmationBinding & {
   trace?: { turnId: string; callId: string };
 };
 
+export const heartbeatActionName = 'heartbeat_manage';
+const heartbeatPolicyVersion = 1;
+type HeartbeatProposal = Omit<Proposal, 'action' | 'policyVersion'> & {
+  action: typeof heartbeatActionName;
+  policyVersion: number;
+  heartbeatPayload: string;
+};
+
 export type StoredDiscordAction = DiscordActionConfirmationBinding & {
   readonly id: string;
   readonly status: ActiveStatus | DiscordActionOutcome;
@@ -36,18 +44,23 @@ export type StoredDiscordAction = DiscordActionConfirmationBinding & {
   readonly attemptId: string | null;
 };
 
+type StoredHeartbeatAction = Omit<StoredDiscordAction, 'action'> & {
+  action: typeof heartbeatActionName;
+  heartbeatPayload: string;
+};
+
 const columns = `id, guild_id AS guildId, channel_id AS channelId, actor_id AS actorId,
   source_id AS sourceId, card_message_id AS cardMessageId, message_id AS messageId, action, status,
   before_pinned AS beforePinned, policy_version AS policyVersion, expires_at AS expiresAt,
-  confirmation_id AS confirmationId, attempt_id AS attemptId`;
+  confirmation_id AS confirmationId, attempt_id AS attemptId, heartbeat_payload AS heartbeatPayload`;
 
 export function createDiscordActionStore(db: Database.Database, now = Date.now) {
   const insert = db.prepare(`INSERT INTO discord_pending_actions
     (id, guild_id, channel_id, actor_id, source_id, card_message_id, message_id, action, policy_version,
-     turn_id, call_id, status, created_at, updated_at, expires_at)
+     turn_id, call_id, status, created_at, updated_at, expires_at, heartbeat_payload)
     VALUES (@id, @guildId, @channelId, @actorId, @sourceId, @cardMessageId, @messageId, @action, @policyVersion,
-      @turnId, @callId, 'proposed', @at, @at, @expiresAt) ON CONFLICT DO NOTHING`);
-  const get = db.prepare<[string], StoredDiscordAction>(`SELECT ${columns} FROM discord_pending_actions WHERE id = ?`);
+      @turnId, @callId, 'proposed', @at, @at, @expiresAt, @heartbeatPayload) ON CONFLICT DO NOTHING`);
+  const get = db.prepare<[string], StoredDiscordAction | StoredHeartbeatAction>(`SELECT ${columns} FROM discord_pending_actions WHERE id = ?`);
   const addAudit = db.prepare(`INSERT INTO discord_action_audit (action_id, event, reason, occurred_at) VALUES (?, ?, ?, ?)`);
   type AuditEvent = ActiveStatus | DiscordActionOutcome | 'reconciling' | 'reconciled';
   const audit = (id: string, event: AuditEvent, at: number, reason?: Reason | DiscordActionObservation) =>
@@ -67,7 +80,7 @@ export function createDiscordActionStore(db: Database.Database, now = Date.now) 
   const activeTarget = db.prepare(`SELECT 1 FROM discord_pending_actions
     WHERE guild_id = @guildId AND channel_id = @channelId AND message_id = @messageId AND status IN ('claimed', 'sending')`);
 
-  const reserve = db.transaction((input: Proposal) => {
+  const reserve = db.transaction((input: Proposal | HeartbeatProposal) => {
     const at = now();
     expired(at);
     if (actorProposals.get(input.actorId, at - quotaWindowMs)! >= proposalQuota.actor ||
@@ -77,7 +90,8 @@ export function createDiscordActionStore(db: Database.Database, now = Date.now) 
     const validTrace = trace && /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/.test(trace.turnId) &&
       trace.callId.startsWith(`${trace.turnId}:`) && /^[1-9]\d{0,9}$/.test(trace.callId.slice(trace.turnId.length + 1));
     const expiresAt = at + confirmationTtlMs;
-    if (!insert.run({ ...input, id, at, expiresAt, turnId: validTrace ? trace.turnId : null,
+    const heartbeatPayload = input.action === heartbeatActionName ? input.heartbeatPayload : null;
+    if (!insert.run({ ...input, id, at, expiresAt, heartbeatPayload, turnId: validTrace ? trace.turnId : null,
       callId: validTrace ? trace.callId : null }).changes) return { status: 'unavailable' } as const;
     audit(id, 'proposed', at);
     return { status: 'proposed', id, expiresAt } as const;
@@ -92,10 +106,10 @@ export function createDiscordActionStore(db: Database.Database, now = Date.now) 
 
   const setPending = db.prepare(`UPDATE discord_pending_actions SET status = 'pending', before_pinned = ?, updated_at = ?
     WHERE id = ? AND status = 'proposed' AND expires_at > ?`);
-  const preview = db.transaction((id: string, pinned: boolean) => {
+  const preview = db.transaction((id: string, pinned: boolean | null) => {
     const at = now();
     expired(at);
-    if (!setPending.run(Number(pinned), at, id, at).changes) return false;
+    if (!setPending.run(pinned === null ? null : Number(pinned), at, id, at).changes) return false;
     audit(id, 'pending', at, 'allowed');
     return true;
   });
@@ -143,6 +157,13 @@ export function createDiscordActionStore(db: Database.Database, now = Date.now) 
     return get.get(id)?.status === 'expired' ? 'expired' : 'unavailable';
   });
 
+  const confirmHeartbeat = db.transaction((id: string, confirmationId: string, apply: () => boolean) => {
+    if (get.get(id)?.action !== heartbeatActionName) return 'unavailable';
+    const claimed = claim(id, confirmationId, heartbeatPolicyVersion);
+    if (claimed !== 'claimed') return claimed;
+    return finish(id, 'claimed', apply() ? 'succeeded' : 'execution_failed');
+  });
+
   const interrupted = db.prepare<[number, number, number], { id: string }>(`UPDATE discord_pending_actions
     SET status = 'execution_unknown', updated_at = ?
     WHERE status = 'sending' AND min(expires_at, updated_at + ?) <= ? RETURNING id`);
@@ -171,8 +192,18 @@ export function createDiscordActionStore(db: Database.Database, now = Date.now) 
   });
 
   return {
-    get: (id: string) => get.get(id),
-    reserve: reserve.immediate,
+    get(id: string) {
+      const row = get.get(id);
+      return row?.action === heartbeatActionName ? undefined : row;
+    },
+    getHeartbeat(id: string) {
+      const row = get.get(id);
+      return row?.action === heartbeatActionName ? row : undefined;
+    },
+    reserve: (input: Proposal) => reserve.immediate(input),
+    reserveHeartbeat: (input: Omit<HeartbeatProposal, 'action' | 'policyVersion'>) =>
+      reserve.immediate({ ...input, action: heartbeatActionName, policyVersion: heartbeatPolicyVersion }),
+    confirmHeartbeat: confirmHeartbeat.immediate,
     preview: preview.immediate,
     claim: claim.immediate,
     markSending: markSending.immediate,
