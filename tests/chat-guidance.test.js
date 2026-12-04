@@ -58,9 +58,15 @@ async function scratchBundle(t) {
 
 test('chat prompt and offered tool definitions match the pre-bundle main snapshot', async () => {
   const { requests } = JSON.parse(await readFile(new URL('./fixtures/harness/chat-guidance-main.json', import.meta.url), 'utf8'));
+  // The system prompt includes text read from the Git checkout.
+  const normalizeLineEndings = messages => messages.map(message => message.role === 'system'
+    ? { ...message, content: message.content.replaceAll('\r\n', '\n') }
+    : message);
   for (const [id, expected] of Object.entries(requests)) {
     const { modelRequests: [{ messages, tools }] } = await replayFixture(fixture(id));
-    assert.deepEqual({ messages, tools }, expected, id);
+    assert.deepEqual({ messages: normalizeLineEndings(messages), tools }, {
+      ...expected, messages: normalizeLineEndings(expected.messages),
+    }, id);
   }
 });
 
