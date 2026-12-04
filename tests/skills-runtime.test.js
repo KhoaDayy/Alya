@@ -1,0 +1,262 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { createChatResponder } from '../dist/discord/chat-response.js';
+import { skillChoices } from '../dist/discord/skill-command.js';
+import { asksForRawOutput, renderStructuredReply } from '../dist/discord/structured-reply.js';
+import { createTurnSkills } from '../dist/discord/turn-skills.js';
+import { openStoredSkills } from '../dist/skills/external-store.js';
+import { isSkillVisible, skillConditions } from '../dist/skills/library.js';
+import { buildPackageManifest } from '../dist/skills/package-manifest.js';
+import { openSkillStore } from '../dist/skills/store.js';
+
+const scope = { guildId: 'guild', channelId: 'channel', userId: 'user' };
+const route = { status: 'ok', needsWeb: false, wantsImage: false, uncertain: false, canSearchHistory: true };
+const call = (id, name, args = {}) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+const tools = request => (request.tools ?? []).map(tool => tool.function.name).sort();
+const result = (request, id) => JSON.parse(request.messages.find(message => message.tool_call_id === id).content);
+const failure = 'Tớ chưa mở được skill hoặc chưa xác minh được kết quả công cụ cho yêu cầu này.';
+
+function skill({ name, category = 'general', description = `Skill ${name}.`, frontmatter = '', body = `Làm theo ${name}.`, files = {}, digest }) {
+  const markdown = `---\nname: ${name}\ndescription: ${description}\n${frontmatter}---\n${body}\n`;
+  return {
+    name, category, description, digest, files: Object.keys(files).sort(),
+    read: path => path === 'SKILL.md' ? markdown : files[path],
+  };
+}
+const library = (...skills) => ({ list: () => skills });
+
+const summarize = skill({
+  name: 'summarize', category: 'research', description: 'Tóm tắt đoạn văn hoặc URL công khai.',
+  body: 'Đọc URL bằng web_extract rồi tóm tắt.', files: { 'references/style.md': '# Văn phong\nNgắn gọn.' }, digest: 'a'.repeat(64),
+});
+const translate = skill({
+  name: 'translate-agent', category: 'translation', description: 'Dịch văn bản.',
+  body: 'Trả JSON: {"status":"ok","action":"translate","result":{"translated_text":"..."}}',
+});
+const decide = skill({ name: 'one-three-one-rule', category: 'communication', description: 'Cân nhắc ba phương án.' });
+
+function chat(t, skills, steps, fetchPage = () => assert.fail('unexpected web fetch')) {
+  const router = { baseURL: 'https://router.invalid/v1', apiKey: 'fixture', chatModel: 'fixture', visionEnabled: false };
+  const requests = [];
+  const events = [];
+  const fetched = [];
+  t.mock.method(globalThis, 'fetch', async (input, options) => {
+    assert.equal(String(input), `${router.baseURL}/chat/completions`);
+    const request = JSON.parse(options.body);
+    requests.push(request);
+    const step = steps[requests.length - 1];
+    assert.ok(step, 'unexpected model request');
+    return Response.json({ choices: [{ message: typeof step === 'function' ? step(request) : step }] });
+  });
+  const respond = createChatResponder({
+    ledger: { reserveChat: () => ({ status: 'reserved', id: 1 }), settleChat: () => 'settled' },
+    router, soul: 'Alya', captionCache: {}, skills,
+    trace: { record: (_, event) => events.push(event) },
+    guard: { route: async () => route, screen: async () => 'safe' },
+    routerTools: { canFetch: true, async fetch(link) { fetched.push(link); return fetchPage(link); } },
+  });
+  const author = { id: scope.userId, username: 'An' };
+  const channel = { isThread: () => false, messages: { fetch: async () => new Map() } };
+  return {
+    requests, events, fetched,
+    async send(text, request) {
+      const replies = [];
+      await respond({
+        ...scope, id: '30', author, channel, content: `<@alya> ${text}`, attachments: new Map(),
+        createdTimestamp: Date.parse('2026-12-01T16:00:00Z'),
+        async reply(reply) { replies.push(reply); return {}; },
+      }, 'alya', undefined, () => true, request);
+      assert.equal(replies.length, 1);
+      return replies[0].content;
+    },
+  };
+}
+
+test('the prompt lists every enabled skill by category without filtering by the request', async t => {
+  const session = chat(t, library(summarize, translate, decide), [request => {
+    const system = request.messages[0].content;
+    assert.match(system, /<available_skills>\ncommunication:\n- one-three-one-rule: Cân nhắc ba phương án\.\nresearch:\n- summarize: /);
+    assert.match(system, /translation:\n- translate-agent: Dịch văn bản\./);
+    assert.match(system, /Có thể nạp nhiều skill trong một lượt/);
+    assert.ok(tools(request).includes('skills_list') && tools(request).includes('skill_view'));
+    return { content: 'Chào cậu!' };
+  }]);
+  assert.equal(await session.send('Chào Alya'), 'Chào cậu!');
+});
+
+test('an X link: opening a skill keeps web_extract callable and the answer is delivered', async t => {
+  const link = 'https://x.com/alya/status/1234567890';
+  let offered;
+  const session = chat(t, library(summarize, translate), [
+    request => {
+      offered = tools(request);
+      assert.ok(offered.includes('web_extract'));
+      return { tool_calls: [call('open', 'skill_view', { name: 'summarize' })] };
+    },
+    request => {
+      assert.deepEqual(tools(request), offered, 'loading a skill must not change the offered tools');
+      const opened = result(request, 'open');
+      assert.equal(opened.status, 'ok');
+      assert.match(opened.data.content, /Đọc URL bằng web_extract/);
+      assert.deepEqual(opened.data.linked_files, { references: ['references/style.md'] });
+      return { tool_calls: [call('read', 'web_extract', { urls: [link] })] };
+    },
+    request => {
+      assert.equal(result(request, 'read').status, 'ok');
+      return { content: 'Bài viết nói Alya vừa ra bản mới [S1].' };
+    },
+  ], url => ({ status: 'ok', value: { url, title: 'Bài trên X', content: 'Alya vừa ra bản mới.' } }));
+  const reply = await session.send(`đọc bài này giúp tôi ${link}`);
+  assert.equal(reply, `Bài viết nói Alya vừa ra bản mới [Bài trên X](${link}).`);
+  assert.notEqual(reply, failure);
+  assert.deepEqual(session.fetched, [link]);
+  assert.deepEqual(session.events.filter(event => event.toolName === 'skill_view').map(event => event.skillDigest), ['a'.repeat(64)]);
+});
+
+test('a failed read after opening a skill reaches the research fallback instead of the skill gate', async t => {
+  const link = 'https://x.com/alya/status/1234567890';
+  const answer = 'Tớ chưa đọc được bài trên X. Cậu dán nội dung bài giúp tớ nhé.';
+  const session = chat(t, library(summarize), [
+    { tool_calls: [call('open', 'skill_view', { name: 'summarize' }), call('read', 'web_extract', { urls: [link] })] },
+    request => {
+      assert.equal(result(request, 'open').status, 'ok');
+      assert.equal(result(request, 'read').status, 'error');
+      return { content: answer };
+    },
+  ], () => { throw new Error('blocked'); });
+  // Research keeps its rule for web answers without a verified source; the skill no longer replaces the reply.
+  const reply = await session.send(`đọc bài này giúp tôi ${link}`);
+  assert.notEqual(reply, failure);
+  assert.equal(reply, 'Tớ chưa lấy được nguồn để xác minh câu này.');
+});
+
+test('several skills load in one turn and skill_view reads a linked file', async t => {
+  const session = chat(t, library(summarize, decide), [
+    { tool_calls: [call('a', 'skill_view', { name: 'summarize' }), call('b', 'skill_view', { name: 'one-three-one-rule' })] },
+    request => {
+      assert.equal(result(request, 'a').status, 'ok');
+      assert.equal(result(request, 'b').data.name, 'one-three-one-rule');
+      return { tool_calls: [
+        call('ref', 'skill_view', { name: 'summarize', file_path: 'references/style.md' }),
+        call('bad', 'skill_view', { name: 'summarize', file_path: '../secret.md' }),
+      ] };
+    },
+    request => {
+      assert.deepEqual(result(request, 'ref').data, { name: 'summarize', file_path: 'references/style.md', content: '# Văn phong\nNgắn gọn.' });
+      assert.equal(result(request, 'bad').code, 'invalid_args');
+      return { content: 'Xong.' };
+    },
+  ]);
+  assert.equal(await session.send('Tóm tắt rồi cân nhắc giúp tớ'), 'Xong.');
+});
+
+const translatePayload = '{"status":"ok","action":"translate","source_lang":"en","target_lang":"vi",' +
+  '"result":{"translated_text":"Xin chào cả nhà!\\nHôm nay trời đẹp.\\n\\n- Mục một\\n- Mục hai"},' +
+  '"meta":{"skill":"translate-agent","version":"1.0.0","chars":42}}';
+
+test('a translate-agent JSON contract reaches Discord as the translated text', async t => {
+  const session = chat(t, library(translate), [
+    { tool_calls: [call('open', 'skill_view', { name: 'translate-agent' })] },
+    { content: translatePayload },
+  ]);
+  assert.equal(await session.send('Dịch sang tiếng Việt: Hello everyone!\nThe weather is nice today.'),
+    'Xin chào cả nhà!\nHôm nay trời đẹp.\n\n- Mục một\n- Mục hai');
+});
+
+test('a user who asks for JSON keeps the raw reply', async t => {
+  const session = chat(t, library(translate), [{ content: translatePayload }]);
+  assert.equal(await session.send('Dịch câu này và trả về JSON: Hello'), translatePayload);
+});
+
+test('structured replies render as chat text and other replies stay unchanged', () => {
+  assert.equal(renderStructuredReply('```json\n{"status":"ok","result":{"summary":"Ngắn gọn."}}\n```'), 'Ngắn gọn.');
+  assert.equal(renderStructuredReply('{"status":"error","error":{"code":"bad_input","message":"Thiếu đoạn gốc."}}'), 'Thiếu đoạn gốc.');
+  assert.equal(renderStructuredReply('{"status":"ok","items":["Một","Hai"],"owner":"An"}'), '- items:\n  - Một\n  - Hai\n- owner: An');
+  for (const text of ['Chào {cậu}', '[1, 2]', 'Kết quả: {"a":1}', '{not json}']) assert.equal(renderStructuredReply(text), text);
+  assert.ok(asksForRawOutput('cho tớ bản raw'));
+  assert.ok(asksForRawOutput('trả dữ liệu thô'));
+  assert.ok(!asksForRawOutput('dịch nguyên văn giúp tớ'));
+});
+
+test('/skill preloads the named skill as a completed skill_view before the model starts', async t => {
+  const session = chat(t, library(summarize, translate), [request => {
+    const [, , assistant, tool] = request.messages;
+    assert.equal(assistant.role, 'assistant');
+    assert.deepEqual(assistant.tool_calls.map(item => [item.function.name, JSON.parse(item.function.arguments)]),
+      [['skill_view', { name: 'translate-agent' }]]);
+    assert.equal(tool.tool_call_id, assistant.tool_calls[0].id);
+    assert.match(JSON.parse(tool.content).data.content, /translated_text/);
+    return { content: 'Bản dịch: Xin chào.' };
+  }]);
+  assert.equal(await session.send('Hello', { skills: ['translate-agent'] }), 'Bản dịch: Xin chào.');
+});
+
+test('Hermes conditions hide skills by platform, required tools and fallback tools', async () => {
+  const available = new Set(['web_search', 'web_extract', 'clarify']);
+  const has = name => available.has(name);
+  const visible = frontmatter => isSkillVisible(skillConditions(`---\nname: x\ndescription: y\n${frontmatter}---\nBody\n`), has, 'linux');
+  assert.ok(visible(''));
+  assert.ok(visible('platforms: [linux, macos]\n'));
+  assert.ok(!visible('platforms: [macos]\n'));
+  assert.ok(visible('metadata:\n  hermes:\n    requires_toolsets: [web]\n'));
+  assert.ok(!visible('metadata:\n  hermes:\n    requires_toolsets: [terminal]\n'));
+  assert.ok(visible('metadata:\n  hermes:\n    requires_tools: [web_extract]\n'));
+  assert.ok(!visible('metadata:\n  hermes:\n    requires_tools: [image_generate]\n'));
+  assert.ok(!visible('metadata:\n  hermes:\n    fallback_for_toolsets: [web]\n'));
+  assert.ok(visible('metadata:\n  hermes:\n    fallback_for_toolsets: [browser]\n'));
+  assert.ok(!visible('metadata:\n  hermes:\n    fallback_for_tools: [web_search]\n'));
+
+  const fallback = skill({ name: 'curl-search', frontmatter: 'metadata:\n  hermes:\n    fallback_for_tools: [web_search]\n' });
+  const turn = createTurnSkills({ library: library(summarize, fallback), toolAvailable: has, platform: 'linux' });
+  assert.deepEqual(turn.names, ['summarize']);
+  const list = await turn.tools.find(tool => tool.definition.function.name === 'skills_list').execute('{}');
+  assert.deepEqual(JSON.parse(list).data.skills.map(entry => entry.name), ['summarize']);
+  assert.equal(createTurnSkills({ library: library(fallback), toolAvailable: has, platform: 'linux' }), undefined);
+});
+
+test('/skill autocomplete ranks name prefixes before description matches', () => {
+  const skills = library(summarize, translate, decide);
+  assert.deepEqual(skillChoices(skills, 'tr').map(choice => choice.value), ['translate-agent']);
+  assert.deepEqual(skillChoices(skills, 'phương án').map(choice => choice.value), ['one-three-one-rule']);
+  assert.equal(skillChoices(skills, '').length, 3);
+  assert.ok(skillChoices(skills, '').every(choice => choice.name.length <= 100));
+  assert.deepEqual(skillChoices(undefined, 'x'), []);
+});
+
+test('the stored library lists every active skill without operator profiles', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'alya-skill-library-'));
+  const path = join(directory, 'skills.sqlite');
+  const store = openSkillStore(path);
+  let skills;
+  t.after(() => {
+    skills?.close();
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  for (const [name, category] of [['alpha', 'research'], ['beta', 'translation']]) {
+    const files = [
+      { path: 'SKILL.md', bytes: Buffer.from(`---\nname: ${name}\ndescription: Mô tả ${name}\n---\nBody ${name}\n`) },
+      { path: 'references/notes.md', bytes: Buffer.from('Ghi chú') },
+    ];
+    const manifest = buildPackageManifest({
+      source: 'clawhub', canonicalId: `clawhub:fixture/${name}`, resolvedVersion: '1.0.0', repo: null, commit: null,
+      subdir: null, artifactSha256: '1'.repeat(64), author: 'Fixture', checkedLicense: 'MIT', noticePaths: [], registryVerdict: 'clean',
+    }, files);
+    const operator = { alias: name, category, intentProfile: `profile-${name}`, allowedCapabilities: [] };
+    const change = store.beginChange('install', manifest.canonicalId);
+    assert.equal(store.stage(change, { manifest, files }, operator).status, 'staged');
+    store.activate('install', manifest.canonicalId, manifest.resolvedVersion, manifest.rawManifestSha256, operator);
+  }
+  skills = await openStoredSkills({ path });
+  const listed = skills.list();
+  assert.deepEqual(listed.map(({ name, category, description, files }) => ({ name, category, description, files })), [
+    { name: 'alpha', category: 'research', description: 'Mô tả alpha', files: ['references/notes.md'] },
+    { name: 'beta', category: 'translation', description: 'Mô tả beta', files: ['references/notes.md'] },
+  ]);
+  assert.equal(listed[0].read('references/notes.md'), 'Ghi chú');
+  assert.match(listed[1].read('SKILL.md'), /Body beta/);
+  assert.equal(await openStoredSkills({ path: join(directory, 'missing.sqlite') }), undefined);
+});

@@ -33,7 +33,7 @@ import { createMemoryService } from '../dist/memory/memory.js';
 import { createRouterClient } from '../dist/providers/9router/client.js';
 import { createRouterTools } from '../dist/providers/9router/tools.js';
 import { createJev } from '../dist/providers/jev.js';
-import { openExternalSkills } from '../dist/skills/external-store.js';
+import { openStoredSkills } from '../dist/skills/external-store.js';
 import { buildPackageManifest } from '../dist/skills/package-manifest.js';
 import { openSkillStore } from '../dist/skills/store.js';
 import { definePinMessageTool, pinMessageAction as pin } from '../dist/tools/discord/pin-message.js';
@@ -491,9 +491,7 @@ async function storedPilotSkill(t, alias, body) {
   const change = store.beginChange('install', canonicalId);
   assert.equal(store.stage(change, { manifest, files }, operator).status, 'staged');
   store.activate('install', canonicalId, resolvedVersion, rawManifestSha256, operator);
-  runtime = await openExternalSkills([{
-    id: alias, canonicalId, rawManifestSha256, alias, description: 'Fixture for the pilot', requiredTools: [],
-  }], { path });
+  runtime = await openStoredSkills({ path });
   assert.ok(runtime);
   return runtime;
 }
@@ -537,7 +535,7 @@ test('Discord chat treats instructions in user and provider data as untrusted ev
         options.router = { ...router, visionEnabled: true, visionModel: geminiVisionRoute };
         evidence = request => JSON.parse(request.messages[1].content[0].text).images.items[0].caption;
       } else if (source === 'stored skill') {
-        options.externalSkills = await storedPilotSkill(t, alias, payload);
+        options.skills = await storedPilotSkill(t, alias, payload);
         text = `Dùng skill ${alias}.`;
         read = call('read-source', 'skill_view', { name: alias });
         evidence = request => parsedResult(results(request)[0]).data.content.trimEnd();
