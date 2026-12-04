@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
+import { applyProviderEnv, providerKeys } from './staging-env.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const state = join(root, '.alya-staging');
@@ -23,7 +24,6 @@ const configKeys = [
   'AI_WEB_SEARCH_PRICE_USD', 'AI_WEB_FETCH_PRICE_USD', 'AI_IMAGE_MODEL', 'JEV_API_KEY', 'JEV_BASE_URL', 'BUDGET_MONTHLY_USD',
 ];
 const systemKeys = ['SystemRoot', 'WINDIR', 'PATH', 'SystemDrive'];
-const providerKeys = ['AI_API_KEY', 'JEV_API_KEY'];
 const knownError = Symbol('stagingError');
 
 function fail(message) {
@@ -82,14 +82,12 @@ function init(source) {
   } catch {
     fail('Khong doc duoc tep env nguon.');
   }
-  const content = template.replace(/^(AI_API_KEY|JEV_API_KEY)=$/gm, (line, key) => {
-    const value = imported[key];
-    if (!value) return line;
-    const delimiter = ['"', "'", '`'].find(character => !value.includes(character));
-    const assignment = `${key}=${delimiter}${value}${delimiter}`;
-    if (!delimiter || parseEnv(assignment)[key] !== value) fail(`Hay nhap ${key} thu cong.`);
-    return assignment;
-  });
+  let content;
+  try {
+    content = applyProviderEnv(template, imported);
+  } catch (error) {
+    fail(error.message);
+  }
   writeFileSync(dotenv, content, { flag: 'wx' });
 }
 
