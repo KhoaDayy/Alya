@@ -8,8 +8,10 @@ export type ReplyDirective = { kind?: ReplyKind; next: string[] };
 const isReplyKind = (value: string | undefined): value is ReplyKind => replyKinds.some(kind => kind === value);
 
 /** Every form of the reserved marker: whole lines, inline echoes, fenced copies and unclosed or truncated markers. */
-const markerLine = /^[ \t]*\[\[[ \t]*ui\b.*(?:\r?\n|$)/gimu;
-const inlineMarker = /\[\[[ \t]*ui\b[^\]\r\n]*(?:\]\]?|$)/gimu;
+/** One marker: up to the first `]]` on its line, or to the end of the line when it is never closed. */
+const marker = String.raw`\[\[[ \t]*ui\b(?:[^\]\r\n]|\](?!\]))*(?:\]\])?`;
+const markerLine = new RegExp(String.raw`^[ \t]*${marker}[ \t]*(?:\r?\n|$)`, 'gimu');
+const inlineMarker = new RegExp(String.raw`[ \t]*${marker}[ \t]*`, 'gimu');
 /** The only form that is interpreted: the whole final line, a known kind and/or 1 to 3 short labels without brackets. */
 const label = String.raw`[^|\[\]\r\n]{1,${uiLimits.followUpLabel}}`;
 const directiveGrammar = new RegExp(String.raw`^\[\[ui(?: kind=(${replyKinds.join('|')}))?(?: next=(${label}(?:\|${label}){0,${uiLimits.maxFollowUps - 1}}))?\]\]$`, 'u');
@@ -17,7 +19,12 @@ const fence = /^[ \t]{0,3}(?:```|~~~)/u;
 
 /** Removes the reserved `[[ui` marker in every form, without interpreting any of it. */
 export function stripReservedMarkers(text: string): string {
-  const stripped = text.replace(markerLine, '').replace(inlineMarker, '');
+  // A line that is only a marker goes; inside prose only the marker span goes, leaving one space between words.
+  const stripped = text.replace(markerLine, '').replace(inlineMarker, (marker: string, offset: number, line: string) => {
+    const atStart = offset === 0 || line[offset - 1] === '\n';
+    const after = line[offset + marker.length];
+    return atStart || after === undefined || after === '\n' || after === '\r' ? '' : ' ';
+  });
   return stripped === text ? text : stripped.trimEnd();
 }
 
