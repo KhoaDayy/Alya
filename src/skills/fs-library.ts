@@ -131,7 +131,7 @@ export function openFileSkills(options: { dir?: string; external?: readonly stri
     list() {
       const byName = new Map<string, LibrarySkill>();
       for (const root of dirs) {
-        for (const skill of discoverSkills(root)) {
+        for (const skill of discoverSkills(root, dirs)) {
           if (!byName.has(skill.name)) byName.set(skill.name, skill);
         }
       }
@@ -155,22 +155,41 @@ function sameLock(root: string, snapshot: string | undefined): boolean {
   }
 }
 
-function provenance(root: string, directory: string, snapshot: string | undefined, lock: HubLock) {
+function matchesInstall(owner: string, path: string, canonical: string, relativePath: string) {
+  const key = pathKey(path);
+  if (relativePath === key || relativePath.startsWith(`${key}/`)) return true;
+  try {
+    const target = pathKey(realpathSync(join(owner, path)));
+    return canonical === target || canonical.startsWith(target + sep);
+  } catch {
+    return false;
+  }
+}
+
+function provenance(root: string, roots: readonly string[], directory: string, snapshot: string | undefined, lock: HubLock) {
   try {
     const canonical = realpathSync(directory);
-    const parent = dirname(canonical);
-    // Hub destinations and adopted copies are one or two levels below their owning root.
-    const roots = new Set([resolve(root), parent, dirname(parent)]);
+    const canonicalKey = pathKey(canonical);
+    const owners = new Set(roots.map(owner => resolve(owner)));
+    for (let parent = dirname(canonical); ; parent = dirname(parent)) {
+      owners.add(parent);
+      if (dirname(parent) === parent) break;
+    }
     const snapshots = new Map([[root, snapshot]]);
     let installedName: string | undefined;
-    for (const owner of roots) {
+    for (const owner of owners) {
       const local = owner === resolve(root);
       const text = local ? snapshot : readHubLockText(owner);
       const ownerLock = local ? lock : parseHubLock(text);
       snapshots.set(owner, text);
       const path = relativeSkillPath(owner, local ? directory : canonical);
-      if (Object.keys(ownerLock.publishing).some(target => pathKey(target) === path)) return;
-      installedName ??= installedNames(ownerLock).get(path);
+      if (Object.keys(ownerLock.publishing).some(target => matchesInstall(owner, target, canonicalKey, path))) return;
+      for (const [name, entry] of Object.entries(ownerLock.installed)) {
+        if (!matchesInstall(owner, entry.install_path, canonicalKey, path)) continue;
+        // Only the installed entrypoint is a skill, even when discovery starts inside the package.
+        if (path !== pathKey(entry.install_path) && canonicalKey !== pathKey(realpathSync(join(owner, entry.install_path)))) return;
+        installedName ??= name;
+      }
     }
     return { canonical, installedName, unchanged: () => [...snapshots].every(([owner, text]) => sameLock(owner, text)) };
   } catch {
@@ -179,7 +198,7 @@ function provenance(root: string, directory: string, snapshot: string | undefine
 }
 
 /** Every writer changes the lock revision before publishing hub files, and again after committing their provenance. */
-function discoverSkills(root: string): LibrarySkill[] {
+function discoverSkills(root: string, roots: readonly string[]): LibrarySkill[] {
   let snapshot: string | undefined;
   let lock: HubLock;
   try {
@@ -191,7 +210,7 @@ function discoverSkills(root: string): LibrarySkill[] {
   const bundled = bundledNamesIn(join(root, '.bundled_manifest'));
   const skills: LibrarySkill[] = [];
   for (const { directory, category } of findSkillDirectories(root)) {
-    const origin = provenance(root, directory, snapshot, lock);
+    const origin = provenance(root, roots, directory, snapshot, lock);
     if (!origin) continue;
     const { canonical, installedName, unchanged } = origin;
     const source = installedName ? 'hub' : bundled.has(directory.split(sep).at(-1)!) ? 'bundled' : 'local';

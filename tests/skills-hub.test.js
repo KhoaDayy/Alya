@@ -491,12 +491,18 @@ test('an overlapping external root respects pending and committed hub provenance
   const dir = temp(t);
   const nestedRoot = join(dir, 'general');
   const library = openFileSkills({ dir: temp(t), external: [nestedRoot] });
-  installSkillFiles({ dir, source: 'clawhub', identifier: id, pin: '1.0.0', files: bundle().files, now() {
+  const inside = openFileSkills({ dir: temp(t), external: [join(nestedRoot, 'translate', 'references')] });
+  const files = bundle({ extra: [{ path: 'references/example/SKILL.md', bytes: Buffer.from(
+    '---\nname: example\ndescription: A reference.\n---\nReference body.\n',
+  ) }] }).files;
+  installSkillFiles({ dir, source: 'clawhub', identifier: id, pin: '1.0.0', files, now() {
     assert.deepEqual(library.list(), []);
+    assert.deepEqual(inside.list(), []);
     return new Date();
   } });
   assert.equal(library.list()[0].source, 'hub');
   assert.match(library.list()[0].read('SKILL.md'), /Preserve formatting/);
+  assert.deepEqual(inside.list(), []);
 });
 
 test('discovery discards an older lock snapshot when another process exits after publishing', t => {
