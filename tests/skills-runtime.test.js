@@ -117,7 +117,7 @@ test('an X link: opening a skill keeps web_extract callable and the answer is de
   assert.deepEqual(session.events.filter(event => event.toolName === 'skill_view').map(event => event.skillDigest), ['a'.repeat(64)]);
 });
 
-test('a failed read after opening a skill reaches the research fallback instead of the skill gate', async t => {
+test('a failed read after opening a skill delivers the model explanation instead of the skill gate', async t => {
   const link = 'https://x.com/alya/status/1234567890';
   const answer = 'Tớ chưa đọc được bài trên X. Cậu dán nội dung bài giúp tớ nhé.';
   const session = chat(t, library(summarize), [
@@ -128,10 +128,9 @@ test('a failed read after opening a skill reaches the research fallback instead 
       return { content: answer };
     },
   ], () => { throw new Error('blocked'); });
-  // Research keeps its rule for web answers without a verified source; the skill no longer replaces the reply.
   const reply = await session.send(`đọc bài này giúp tôi ${link}`);
   assert.notEqual(reply, failure);
-  assert.equal(reply, 'Tớ chưa lấy được nguồn để xác minh câu này.');
+  assert.equal(reply, answer);
 });
 
 test('a failed read in a skill turn can still ask the user for the source text', async t => {
