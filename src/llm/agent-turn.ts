@@ -15,6 +15,8 @@ import { dispatchTool, safeToolResult, toolError } from './tool-dispatch.js';
 import type { ToolScreener } from './tool-dispatch.js';
 import { TurnInterrupted, withinDeadline } from './turn-deadline.js';
 
+const chatToolCallLimit = 12;
+const skillTools = new Set(['skill_view', 'skills_list']);
 const defaults = {
   toolCalls: 4,
   modelRequests: 5,
@@ -76,15 +78,20 @@ type TurnOptions = {
   onDispatch?: (event: ToolDispatchEvent) => void;
 };
 
-function takeCalls(calls: readonly unknown[], usedIds: Set<string>, limit: number) {
+function takeCalls(calls: readonly unknown[], usedIds: Set<string>, remaining: number, resultSlots: number,
+  isExempt: (name: string) => boolean) {
   const admitted: ChatCompletionMessageFunctionToolCall[] = [];
   for (const candidate of calls) {
-    if (admitted.length >= limit) break;
+    if (admitted.length >= resultSlots) break;
     if (candidate === null || typeof candidate !== 'object') continue;
     const call = candidate as Partial<ChatCompletionMessageFunctionToolCall>;
     if (call.type !== 'function' || typeof call.id !== 'string' || !/^[!-~]{1,128}$/.test(call.id)) continue;
     if (usedIds.has(call.id) || typeof call.function?.name !== 'string' || !/^[\w-]{1,64}$/.test(call.function.name) ||
         typeof call.function.arguments !== 'string') continue;
+    if (!isExempt(call.function.name)) {
+      if (remaining <= 0) continue;
+      remaining--;
+    }
     usedIds.add(call.id);
     admitted.push({ id: call.id, type: 'function', function: { name: call.function.name, arguments: call.function.arguments } });
   }
@@ -114,7 +121,12 @@ export async function runChatTurn(
     isToolAllowed, describeTool, hasClarification, onDispatch,
   } = options;
   const modelTimeoutMs = request.userReply ? userReplyTimeoutMs : defaults.modelTimeoutMs;
-  const limits = { ...defaults, modelTimeoutMs, ...options.limits };
+  const limits = {
+    ...defaults, modelTimeoutMs,
+    // Leave room to offer skill tools after the last counted call and then synthesize.
+    ...(request.userReply && { toolCalls: chatToolCallLimit, modelRequests: chatToolCallLimit + 2 }),
+    ...options.limits,
+  };
   const turnId = randomUUID();
   const messages = [...request.messages];
   const usedIds = new Set<string>();
@@ -163,16 +175,19 @@ export async function runChatTurn(
   let remainingModelRequests = limits.modelRequests;
   let remainingTurnBytes = limits.resultLimitBytes;
   let callIndex = 0;
+  let countedCalls = 0;
   let synthesize = false;
 
   while (remainingModelRequests > 0) {
     if (!isAllowed()) return { status: 'cancelled' as const };
     // Give each later result its full reserve while allowing one result to use the last few bytes.
-    const remainingCalls = Math.min(limits.toolCalls - callIndex, Math.ceil(remainingTurnBytes / TOOL_RESULT_RESERVE_BYTES));
+    const byteSlots = Math.ceil(remainingTurnBytes / TOOL_RESULT_RESERVE_BYTES);
+    const remainingCalls = limits.toolCalls - countedCalls;
     remainingModelRequests--;
-    const canDispatch = !synthesize && remainingCalls > 0 && remainingModelRequests > 0;
+    const canDispatch = !synthesize && byteSlots > 0 && remainingModelRequests > 0;
     const definitions = canDispatch
       ? registry.definitions.filter(({ function: { name } }) =>
+        (remainingCalls > 0 || (request.userReply && skillTools.has(name))) &&
         registry.status(name) === 'available' && isToolAllowed?.(name) !== false) : [];
     const offered = new Set(definitions.map(tool => tool.function.name));
     const modelTools = describeTool
@@ -185,12 +200,17 @@ export async function runChatTurn(
     if (request.userReply && model.finishReason === 'length') return finishReply(model.content ?? '');
     model.content = model.content?.trim();
     if (!canDispatch || !Array.isArray(model.toolCalls) || model.toolCalls.length === 0) return model;
-    const calls = takeCalls(model.toolCalls, usedIds, remainingCalls);
+    const isExempt = (name: string) => Boolean(request.userReply && skillTools.has(name) && offered.has(name));
+    const calls = takeCalls(model.toolCalls, usedIds, remainingCalls, byteSlots, isExempt);
     if (calls.length === 0) return model;
+    const counted = calls.filter(call => !isExempt(call.function.name)).length;
+    countedCalls += counted;
+    if (counted === 0 && options.limits?.modelRequests === undefined) remainingModelRequests++;
 
     messages.push({ role: 'assistant', content: model.content ?? null, tool_calls: calls });
     // Keep slots for later batches while another tool-enabled model request is possible.
-    const resultSlots = remainingModelRequests > 1 ? remainingCalls : calls.length;
+    const resultSlots = remainingModelRequests > 1
+      ? Math.min(byteSlots, remainingCalls + calls.length - counted) : calls.length;
     let clarified = false;
     for (const [index, call] of calls.entries()) {
       const name = call.function.name;

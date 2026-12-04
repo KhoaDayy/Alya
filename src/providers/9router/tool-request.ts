@@ -51,7 +51,7 @@ export function createRouterToolRequest(config: WebPricingConfig & { baseURL: st
   return async function request<T>(kind: ToolKind, model: string | undefined, scope: ToolScope, args: object, parse: (data: unknown, directModel?: string) => {
     value?: T; cost?: number; issues?: readonly ToolFailure[];
   }): Promise<ToolResult<T>> {
-    if (!model || kind === 'image' && toolRate(kind, model) === undefined) return { status: 'unavailable' };
+    if (!model) return { status: 'unavailable' };
     const routeKind = kind === 'image' ? undefined : routeKinds[kind];
     const direct = routeKind !== 'combo' && toolRate(kind, model) !== undefined;
     const unavailable = (failure: ToolFailure): ToolResult<T> =>
@@ -74,21 +74,21 @@ export function createRouterToolRequest(config: WebPricingConfig & { baseURL: st
         if (!result.ok) {
           // A combo may have run other providers before returning this status.
           if (failedBeforeWork.has(result.status) && direct) ledger.settleTool(held.id, 0);
+          else if (held.cost === undefined) ledger.settleTool(held.id, undefined);
           await result.body?.cancel().catch(() => {});
           return unavailable(researchHttpFailure(result.status));
         }
         const data = await readJson(result, kind === 'image' ? 9 * 1024 * 1024 : webLimit);
         const checked = parse(data, direct ? model : undefined);
         const cost = checked.cost ?? (kind !== 'image' && checked.value !== undefined ? held.cost : undefined);
-        if (cost === undefined || ledger.settleTool(held.id, cost) !== 'settled') {
-          return unavailable(missingResearchData);
-        }
+        if (cost !== undefined || held.cost === undefined) ledger.settleTool(held.id, cost);
         if (parentSignal?.aborted || !scope.isAllowed()) return { status: 'cancelled' };
         if (checked.value === undefined) return unavailable(missingResearchData);
         return checked.issues
           ? { status: 'ok', value: checked.value, issues: checked.issues }
           : { status: 'ok', value: checked.value };
       } catch (error) {
+        if (held.cost === undefined) ledger.settleTool(held.id, undefined);
         if (kind !== 'image' && (parentSignal?.aborted || !scope.isAllowed())) return { status: 'cancelled' };
         return unavailable(researchRequestFailure(error, timeout));
       }

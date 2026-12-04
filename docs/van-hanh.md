@@ -36,9 +36,9 @@ Nếu thiếu `JEV_API_KEY` hoặc Jev không trả kết quả dùng được t
 
 ## Ngân sách và giới hạn runtime
 
-Ledger giới hạn 5 USD/tháng theo giờ Việt Nam cho mỗi DB chính. Các máy chủ dùng chung DB dùng chung ngân sách. Alya giữ tiền trước khi gọi, rồi chốt theo `usage` nếu có đủ thông tin. Mỗi request tạo câu trả lời chat có tối đa 4.096 token đầu ra. Alya giải phóng khoản dự trù khi request này lỗi hoặc hết thời gian chờ. Phản hồi thiếu usage hoặc lỗi từ các loại request khác vẫn có thể giữ khoản dự phòng. Phản hồi sai model hoặc usage vượt giới hạn đã định giá có thể chặn các lượt chat mới trong tháng. Dùng `/alya usage` để xem số liệu riêng tư.
+Mặc định Alya không giới hạn chi phí theo tháng. Đặt `BUDGET_MONTHLY_USD` bằng số USD dương để giới hạn chi phí định giá được trên mỗi DB chính, tính theo giờ Việt Nam. Các máy chủ dùng chung DB dùng chung hạn mức. Alya dự trù trước khi gọi và chốt theo `usage` nếu đủ thông tin. Với lượt trả lời đã gửi mà thiếu usage hoặc gặp lỗi, Alya chốt theo khoản dự trù nếu định giá được. Khi thiếu bảng giá hoặc usage nằm ngoài giới hạn định giá, Alya ghi nhận chi phí chưa rõ và vẫn dùng kết quả hợp lệ. Dùng `/alya usage` để xem số liệu riêng tư và số lượt chưa rõ chi phí. Mỗi request trả lời chat có tối đa 4.096 token đầu ra, và mỗi lượt có tối đa 10 tin Discord.
 
-Với combo web hoặc route ngoài bảng giá, Alya giữ mức cao nhất trong bảng của loại request đó, mặc định 0,007 USD cho search và 0,001 USD cho fetch. Khi 9router báo chi phí dương trong `usage.search_cost_usd` hoặc `usage.fetch_cost_usd`, Alya ghi đủ số tiền đó, kể cả khi vượt khoản giữ chỗ. Với route trực tiếp trong bảng, Alya cũng chấp nhận chi phí bằng 0 nếu provider khớp. Trong các trường hợp còn lại, Alya dùng giá trong bảng của provider trả kết quả hoặc chốt nguyên khoản dự trù nếu phản hồi dùng được mà thiếu giá. Nếu request combo thất bại và chi phí chưa rõ, khoản này vẫn nằm trong phần giữ chỗ. [Giá tool](../src/budget/tool-pricing.ts) · [Cách 9router trả kết quả combo](https://github.com/decolua/9router/blob/master/open-sse/services/combo.js)
+Với combo web hoặc route ngoài bảng giá, Alya dự trù theo giá cấu hình nếu có. Khi 9router báo chi phí dương trong `usage.search_cost_usd` hoặc `usage.fetch_cost_usd`, Alya ghi đủ số tiền đó, kể cả khi vượt khoản dự trù. Với route trực tiếp trong bảng, Alya cũng chấp nhận chi phí bằng 0 nếu provider khớp. Khi thiếu usage, Alya dùng giá của provider trả kết quả hoặc khoản dự trù đã cấu hình. Nếu không có căn cứ để tính, ledger ghi nhận chi phí chưa rõ. [Giá tool](../src/budget/tool-pricing.ts) · [Cách 9router trả kết quả combo](https://github.com/decolua/9router/blob/master/open-sse/services/combo.js)
 
 Mặc định `AI_WEB_SEARCH_ROUTE_KIND` và `AI_WEB_FETCH_ROUTE_KIND` là `auto`. Chế độ này dùng giá của route trực tiếp nếu tên route có trong bảng. Nếu combo có tên trùng với provider, đặt biến tương ứng thành `combo`. Ví dụ, với combo tìm web tên `brave`, dùng `AI_WEB_SEARCH_MODEL=brave` cùng `AI_WEB_SEARCH_ROUTE_KIND=combo`. Alya gửi tên `brave` cho 9router và dùng quy tắc giữ chỗ của combo.
 
@@ -69,7 +69,7 @@ Build rồi chạy suite `pilot-v1` từ thư mục gốc của repo. CLI mặc 
 
 ```sh
 pnpm run build
-pnpm run harness:lab run --suite pilot-v1 --max-usd 1
+pnpm run harness:lab run --suite pilot-v1
 ```
 
 Lấy `runId` từ đầu ra. CLI lưu `report.json`, bundle theo digest và ledger riêng trong `data/harness-lab/runs/<run-id>/`. Dùng `--store` nếu cần một thư mục lab khác và truyền cùng đường dẫn khi đọc hoặc tiếp tục run. Giữ thư mục lab riêng với DB chính và thư mục triển khai.
@@ -109,7 +109,7 @@ Khi phát hành, lưu cặp mã release và digest bundle đã duyệt. Digest H
 
 ### Phê duyệt trước pilot có phí
 
-Chỉ chạy live sau khi người vận hành duyệt cả route trực tiếp `deepinfra/tencent/Hy4-flash` và trần chi cho mỗi run, đề xuất **1 USD**. Cấp key 9router riêng chỉ cho route đã duyệt qua `HARNESS_9ROUTER_API_KEY`. Dùng `HARNESS_9ROUTER_BASE_URL` nếu endpoint khác `http://127.0.0.1:20128/v1`. Tắt fallback, retry tính phí và sửa prompt ở 9router. `--live` chỉ gọi model cho editor, composer và reflector. Replay vẫn chạy theo kịch bản fixture. Dùng cùng `--live` và endpoint khi tiếp tục run live.
+Chỉ chạy live sau khi người vận hành duyệt route trực tiếp `deepinfra/tencent/Hy4-flash`. Đặt `--max-usd` nếu cần trần chi cho run. Cấp key 9router riêng chỉ cho route đã duyệt qua `HARNESS_9ROUTER_API_KEY`. Dùng `HARNESS_9ROUTER_BASE_URL` nếu endpoint khác `http://127.0.0.1:20128/v1`. Tắt fallback, retry tính phí và sửa prompt ở 9router. `--live` chỉ gọi model cho editor, composer và reflector. Replay vẫn chạy theo kịch bản fixture. Khi tiếp tục run live, dùng cùng `--live` và endpoint. Run tiếp tục dùng trần chi đã lưu nếu có.
 
 Nếu người vận hành duyệt route trên với trần 1 USD, lệnh chạy là
 

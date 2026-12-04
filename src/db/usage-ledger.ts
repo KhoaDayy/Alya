@@ -2,7 +2,8 @@ import type Database from 'better-sqlite3';
 
 type RowId = number | bigint;
 type QuotaBucket = 'image' | 'web';
-type ChatBill = { input: number; cached: number; output: number; cost: number };
+type ChatTokens = { input: number; cached: number; output: number };
+type ChatBill = ChatTokens & { cost: number };
 
 type MonthlyTotals = {
   spent: number;
@@ -14,7 +15,7 @@ export function createUsageRepository(db: Database.Database) {
   const sumMonth = db.prepare<[string], MonthlyTotals>(`
     SELECT
       COALESCE(SUM(CASE WHEN status = 'settled' THEN cost_picos ELSE 0 END), 0) AS spent,
-      COALESCE(SUM(CASE WHEN status != 'settled' THEN cost_picos ELSE 0 END), 0) AS reserved,
+      COALESCE(SUM(CASE WHEN status = 'reserved' THEN cost_picos ELSE 0 END), 0) AS reserved,
       COUNT(CASE WHEN status = 'unpriced' THEN 1 END) AS unpriced
     FROM usage_ledger WHERE month = ?
   `);
@@ -32,7 +33,8 @@ export function createUsageRepository(db: Database.Database) {
     WHERE id = ? AND status = 'reserved'
   `);
   const setUnpriced = db.prepare(`
-    UPDATE usage_ledger SET model = ?, status = 'unpriced' WHERE id = ? AND status = 'reserved'
+    UPDATE usage_ledger SET model = ?, status = 'unpriced', cost_picos = 0,
+      prompt_tokens = ?, cached_prompt_tokens = ?, completion_tokens = ? WHERE id = ? AND status = 'reserved'
   `);
   const toolUsage = db.prepare<[string, string, string], { used: number }>(`
     SELECT used FROM user_quotas_daily WHERE day=? AND user_id=? AND kind=?
@@ -42,7 +44,8 @@ export function createUsageRepository(db: Database.Database) {
     ON CONFLICT (day, user_id, kind) DO UPDATE SET used=used+1
   `);
   const settleToolCost = db.prepare("UPDATE usage_ledger SET cost_picos=?, status='settled' WHERE id=? AND status='reserved'");
-  const settleEstimate = db.prepare("UPDATE usage_ledger SET status='settled' WHERE id=? AND status='reserved'");
+  const settleEstimate = db.prepare(`UPDATE usage_ledger SET status = CASE WHEN cost_picos = 0 THEN 'unpriced' ELSE 'settled' END
+    WHERE id = ? AND status = 'reserved'`);
 
   return {
     totals: (month: string) => sumMonth.get(month),
@@ -50,7 +53,9 @@ export function createUsageRepository(db: Database.Database) {
       return reserve.run(month, timestamp, guildId, userId, route, cost).lastInsertRowid;
     },
     reservation: (id: RowId) => reservation.get(id),
-    markUnpriced: (id: RowId, model: string | null) => { setUnpriced.run(model, id); },
+    markUnpriced(id: RowId, model: string | null, tokens?: ChatTokens | null) {
+      setUnpriced.run(model, tokens?.input ?? null, tokens?.cached ?? null, tokens?.output ?? null, id);
+    },
     settleChat(id: RowId, model: string, bill: ChatBill) {
       settle.run(model, bill.input, bill.cached, bill.output, bill.cost, id);
     },

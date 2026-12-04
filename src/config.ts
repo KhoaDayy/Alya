@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { deepInfraChatRoute, geminiVisionRoute, picosPerUsd } from './budget/pricing.js';
-import { imageModel } from './budget/tool-pricing.js';
 import { discordActionNames } from './tools/contracts.js';
 import type { DiscordAction } from './tools/contracts.js';
 
@@ -36,8 +35,8 @@ const discordSchema = databaseSchema.extend({
 const routerSchema = z.object({
   AI_BASE_URL: z.url({ protocol: /^https?$/ }).default('http://127.0.0.1:20128/v1'),
   AI_API_KEY: nonempty,
-  AI_CHAT_MODEL: nonempty.pipe(z.literal(deepInfraChatRoute)).default(deepInfraChatRoute),
-  AI_VISION_MODEL: nonempty.pipe(z.literal(geminiVisionRoute)).default(geminiVisionRoute),
+  AI_CHAT_MODEL: nonempty.default(deepInfraChatRoute),
+  AI_VISION_MODEL: nonempty.default(geminiVisionRoute),
   AI_VISION_ENABLED: z.enum(['true', 'false']).default('false').transform(value => value === 'true'),
 });
 
@@ -52,7 +51,7 @@ const jevSchema = z.object({
 });
 
 const webModel = z.union([z.literal(''), z.string().regex(/^[a-z0-9][a-z0-9._:-]*(?:\/[a-z0-9][a-z0-9._:-]*)*$/i)]).default('');
-const webPrice = z.union([
+const optionalUsd = z.union([
   z.literal('').transform(() => undefined),
   z.string().regex(/^(?:\d+(?:\.\d+)?|\.\d+)$/)
     .transform(value => Math.round(Number(value) * picosPerUsd))
@@ -65,10 +64,12 @@ const toolSchema = z.object({
   AI_WEB_FETCH_MODEL: webModel,
   AI_WEB_SEARCH_ROUTE_KIND: webRouteKind,
   AI_WEB_FETCH_ROUTE_KIND: webRouteKind,
-  AI_IMAGE_MODEL: z.enum(['', imageModel]).default(''),
-  AI_WEB_SEARCH_PRICE_USD: webPrice,
-  AI_WEB_FETCH_PRICE_USD: webPrice,
+  AI_IMAGE_MODEL: webModel,
+  AI_WEB_SEARCH_PRICE_USD: optionalUsd,
+  AI_WEB_FETCH_PRICE_USD: optionalUsd,
 });
+
+const budgetSchema = z.object({ BUDGET_MONTHLY_USD: optionalUsd });
 
 export class ConfigurationError extends Error {}
 
@@ -107,6 +108,10 @@ export function readRouterConfig(env = process.env) {
 
 export function readDatabasePath(env = process.env): string {
   return parseConfig(databaseSchema, env).SQLITE_PATH;
+}
+
+export function readBudgetLimit(env = process.env): number | null {
+  return parseConfig(budgetSchema, env).BUDGET_MONTHLY_USD ?? null;
 }
 
 export function readJevConfig(env = process.env) {

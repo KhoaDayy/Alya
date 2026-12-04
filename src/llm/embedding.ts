@@ -25,9 +25,7 @@ export async function embedText(router: OpenAI, ledger: UsageLedger, input: stri
       completion_tokens: 0,
       total_tokens: response.usage.total_tokens,
     };
-    if (ledger.settleChat(reservation.id, response.model, usage) !== 'settled') {
-      throw new Error('Embedding usage unavailable');
-    }
+    ledger.settleChat(reservation.id, response.model, usage);
     const vector = response.data?.[0]?.embedding;
     if (vector?.length !== embeddingDimensions || !vector.every(Number.isFinite)) {
       throw new Error('Invalid embedding');

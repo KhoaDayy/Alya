@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ComponentType, Events, MessageFlags, MessageType } from 'discord.js';
 import { createUsageLedger } from '../dist/budget/ledger.js';
-import { deepInfraChatRoute, geminiVisionRoute, monthlyLimitPicos, rateForRoute, reserveAtRate } from '../dist/budget/pricing.js';
+import { deepInfraChatRoute, geminiVisionRoute, picosPerUsd, rateForRoute, reserveAtRate } from '../dist/budget/pricing.js';
 import { createChannelWhitelist } from '../dist/db/channel-whitelist.js';
 import { openDatabase } from '../dist/db/database.js';
 import { createToolTrace } from '../dist/db/tool-trace.js';
@@ -17,8 +17,9 @@ import { createRouterClient } from '../dist/providers/9router/client.js';
 import { createCaptionCache } from '../dist/vision/caption-cache.js';
 
 const userReplyReservation = reserveAtRate(rateForRoute(deepInfraChatRoute), userReplyRequestTokens);
+const monthlyLimitPicos = 5 * picosPerUsd;
 
-async function setup(t, status = 200, modelMessage = () => ({ content: 'Tớ nhớ rồi, cậu hỏi đúng người đấy.' }), visionEnabled = true, useGuard = false, routerTools) {
+async function setup(t, status = 200, modelMessage = () => ({ content: 'Tớ nhớ rồi, cậu hỏi đúng người đấy.' }), visionEnabled = true, useGuard = false, routerTools, budgetLimit = null) {
   const requests = [];
   let activeRequests = 0;
   let peakRequests = 0;
@@ -43,7 +44,7 @@ async function setup(t, status = 200, modelMessage = () => ({ content: 'Tớ nh�
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const db = openDatabase(':memory:');
-  const ledger = createUsageLedger(db);
+  const ledger = createUsageLedger(db, undefined, budgetLimit);
   const trace = createToolTrace(db);
   const channels = createChannelWhitelist(db);
   channels.add('server', 'channel');
@@ -199,7 +200,7 @@ test('chat attaches a screened generated image to the Discord reply', async t =>
 });
 
 test('chat gates calls, follows an older reply chain, and includes display names without extra pings', { timeout: 8_000 }, async (t) => {
-  const { makeMessage, handle, expectReply, requests, fetches, ledger } = await setup(t);
+  const { makeMessage, handle, expectReply, requests, fetches, ledger } = await setup(t, undefined, undefined, true, false, undefined, monthlyLimitPicos);
   const first = makeMessage('10', 'linh', 'Linh', 'Linh mở đầu.');
   const recent = makeMessage('20', 'minh', 'Minh', 'Minh góp ý.');
   const bot = makeMessage('25', 'alya', 'Alya', 'Tớ nghe đây.', { parent: first, bot: true });
@@ -308,7 +309,7 @@ test('chat sends complete sentences and a notice when the continuation cannot re
     if (!request.response_format) return { content: 'Bản tin đã cập nhật.\n\n1. Đường đã thông\n2. Tin hiện tại: cậu', finishReason: 'length' };
     const { questions } = JSON.parse(request.messages[1].content);
     return { content: JSON.stringify(Object.fromEntries(Object.keys(questions).map(key => [key, 0]))) };
-  }, true, true);
+  }, true, true, undefined, monthlyLimitPicos);
   db.prepare("INSERT INTO usage_ledger (month, created_at, status, cost_picos) VALUES (?, 0, 'settled', ?)")
     .run(ledger.summary().month, monthlyLimitPicos - userReplyReservation - 12_620_000);
   const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tin hiện tại là gì?', { mentioned: true }));
@@ -337,7 +338,7 @@ test('chat sends the limit reply when budget prevents screening an incomplete re
     }
     const { questions } = JSON.parse(request.messages[1].content);
     return { content: JSON.stringify(Object.fromEntries(Object.keys(questions).map(key => [key, 0]))) };
-  }, true, true);
+  }, true, true, undefined, monthlyLimitPicos);
   db.prepare("INSERT INTO usage_ledger (month, created_at, status, cost_picos) VALUES (?, 0, 'settled', ?)")
     .run(ledger.summary().month, monthlyLimitPicos - userReplyReservation - 12_620_000);
   const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tin hiện tại là gì?', { mentioned: true }));
@@ -398,7 +399,6 @@ test('chat runs only registered tools with valid args and charges every completi
     callTool('search', 'search_recent_messages', { query: 'Ga Mây' }),
     callTool('wrong-scope', 'search_recent_messages', { query: 'Ga Mây', channel_id: 'outside' }),
     callTool('unknown', 'another_tool', {}),
-    callTool('over-limit', 'search_recent_messages', { query: 'Ga Mây' }),
   ];
   const { makeMessage, expectReply, requests, fetches, ledger, trace } = await setup(t, 200, (round) =>
     round === 1 ? { content: null, tool_calls: tools } : { content: 'Ga Mây, ngày thứ tư.' });
@@ -408,7 +408,7 @@ test('chat runs only registered tools with valid args and charges every completi
   assert.equal((await expectReply(trigger)).content, 'Ga Mây, ngày thứ tư.');
   assert.equal(requests.length, 2);
   assert.deepEqual(requests[0].body.tools.map(tool => tool.function.name), ['get_calendar_date', 'get_local_time', 'search_recent_messages']);
-  assert.equal(requests[1].body.tools, undefined);
+  assert.deepEqual(requests[1].body.tools, requests[0].body.tools);
   const toolMessages = requests[1].body.messages.filter(({ role }) => role === 'tool');
   assert.deepEqual(toolMessages.map(message => message.tool_call_id), ['calendar', 'search', 'wrong-scope', 'unknown']);
   assert.deepEqual(JSON.parse(toolMessages[0].content), {

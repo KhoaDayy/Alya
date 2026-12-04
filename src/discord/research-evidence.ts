@@ -7,12 +7,14 @@ type Evidence = WebSource & { source_id: string };
 
 const markdownLink = new RegExp(String.raw`\[([^\]\n]+)\]\(<?(${webUrlToken})>?\)`, 'gi');
 const bareUrl = new RegExp(`<?(${webUrlToken})>?`, 'gi');
+const noSources = 'Tớ chưa lấy được nguồn để xác minh câu này.';
 
 export function createResearchEvidence() {
   const sources = new Map<string, Evidence>();
   const searchUrls = new Set<string>();
   let citedSources: WebSource[] = [];
   let webAttempted = false;
+  let linkReadFailure: { host: string; message: string } | undefined;
 
   function add<T extends WebSource>(source: T) {
     const source_id = sources.get(source.url)?.source_id ?? `S${sources.size + 1}`;
@@ -29,10 +31,15 @@ export function createResearchEvidence() {
     },
     hasSearchUrl: (url: string) => searchUrls.has(url),
     markAttempted: () => { webAttempted = true; },
+    markLinkReadFailed(url: string, message: string) {
+      linkReadFailure ??= { host: new URL(url).hostname, message };
+    },
+    failedLinkReply: () => linkReadFailure &&
+      `Tớ chưa đọc được link trên ${linkReadFailure.host}. ${linkReadFailure.message} Cậu có thể dán nội dung vào đây để tớ giúp nhé.`,
     citations: () => citedSources,
     renderAnswer(content: string): string {
       if (!webAttempted) return content;
-      if (!sources.size) return 'Tớ chưa lấy được nguồn để xác minh câu này.';
+      if (!sources.size && !linkReadFailure) return noSources;
       const byId = new Map([...sources.values()].map(source => [source.source_id, source]));
       const markerForUrl = (url: string) => {
         const source = sources.get(publicWebUrl(url) ?? '');
@@ -52,6 +59,7 @@ export function createResearchEvidence() {
         return sourceLink(source);
       }).trim();
       citedSources = used.size ? [...used.values()] : [...sources.values()].slice(0, 3);
+      if (!sources.size) return rendered || noSources;
       if (used.size) return rendered;
       const links = citedSources.map(source => `- ${sourceLink(source)}`);
       return `${sourceListIntro}\n${links.join('\n')}`;

@@ -163,7 +163,8 @@ test('only managers in an allowed guild can change the whitelist', async (t) => 
       getSubcommand: () => 'usage',
     },
   });
-  assert.match(replies.at(-1).content, /Ngân sách chung.+5\.000000 USD/);
+  assert.match(replies.at(-1).content, /Sử dụng AI tháng/);
+  assert.doesNotMatch(replies.at(-1).content, /Hạn mức/);
   assert.equal(replies.at(-1).flags, MessageFlags.Ephemeral);
 });
 

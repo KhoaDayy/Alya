@@ -61,6 +61,7 @@ Lấy token và ID máy chủ theo phần [Thiết lập Discord](#thiết-lập
 | `AI_BASE_URL` | Endpoint tương thích OpenAI của 9router | `http://127.0.0.1:20128/v1` | Không |
 | `AI_API_KEY` | Key riêng của Alya tạo trong 9router | — | Khi bật chat và các tính năng AI |
 | `AI_CHAT_MODEL` | Route chat và trích ký ức | `deepinfra/tencent/Hy4-flash` | Không |
+| `BUDGET_MONTHLY_USD` | Hạn mức tháng cho chi phí định giá được | Rỗng, không giới hạn | Không |
 | `AI_VISION_ENABLED` | Bật phân tích ảnh bằng `true` | `false` | Khi dùng vision hoặc tạo ảnh |
 | `AI_VISION_MODEL` | Route đọc ảnh | `gemini/gemini-2.5-flash` | Không |
 | `AI_WEB_SEARCH_MODEL` | Tên route tìm web hoặc combo 9router, ví dụ `brave`, `exa`, `search-combo` | Rỗng | Khi dùng tìm web |
@@ -69,7 +70,7 @@ Lấy token và ID máy chủ theo phần [Thiết lập Discord](#thiết-lập
 | `AI_WEB_FETCH_ROUTE_KIND` | Đặt `combo` khi tên combo đọc trang trùng tên provider trong bảng giá Alya | `auto` | Không |
 | `AI_WEB_SEARCH_PRICE_USD` | Giá dự trù mỗi request tìm web cho combo hoặc route ngoài bảng giá | `0.007` USD | Không |
 | `AI_WEB_FETCH_PRICE_USD` | Giá dự trù mỗi request đọc trang cho combo hoặc route ngoài bảng giá | `0.001` USD | Không |
-| `AI_IMAGE_MODEL` | Route tạo ảnh trên `main`, `gemini/gemini-2.5-flash-image` | Rỗng | Khi dùng tạo ảnh |
+| `AI_IMAGE_MODEL` | Route tạo ảnh, ví dụ `gemini/gemini-2.5-flash-image` | Rỗng | Khi dùng tạo ảnh |
 | `JEV_API_KEY` | Key TypeSafe để gọi Jev | Rỗng | Khi dùng Jev |
 | `JEV_BASE_URL` | Endpoint TypeSafe, HTTPS hoặc HTTP loopback | `https://api.typesafe.ai/v1` | Không |
 
@@ -123,4 +124,4 @@ pnpm test --test-concurrency=1
 
 - Giữ token, key, `.env`, SQLite và bản sao lưu ngoài Git. Nội dung cần xử lý có thể đi qua 9router, provider AI hoặc TypeSafe. Chỉ bật bot ở kênh đã thống nhất cho phép lưu và xử lý dữ liệu.
 - Lịch sử FTS giữ tối đa 90 ngày kể từ thời điểm tin được gửi, cập nhật theo sự kiện sửa hoặc xóa, và bắt đầu thu thập khi tính năng chạy. Bộ lọc bỏ qua dấu hiệu nhạy cảm phổ biến. `/memory off` dừng lưu mới và loại dữ liệu khỏi bộ nhớ dùng trong chat. Dùng `/memory forget` để xóa dữ liệu Alya lưu.
-- Lượt chat tối đa bốn lời gọi tool và năm yêu cầu model, với tổng kết quả tool tối đa 64 KiB. Ledger giới hạn 5 USD mỗi tháng theo giờ Việt Nam. Model hoặc usage không định giá được có thể khiến bot tạm dừng chat đến hết tháng. [Ngân sách và giới hạn runtime](docs/van-hanh.md#ngân-sách-và-giới-hạn-runtime)
+- Lượt chat tối đa 12 lời gọi tool. `skill_view` và `skills_list` vẫn dùng chung giới hạn 64 KiB cho kết quả tool và thời hạn của lượt. Mặc định không giới hạn chi phí theo tháng. Dùng `BUDGET_MONTHLY_USD` để đặt trần cho chi phí định giá được và `/alya usage` để xem chi phí cùng số lượt chưa rõ giá. [Ngân sách và giới hạn runtime](docs/van-hanh.md#ngân-sách-và-giới-hạn-runtime)

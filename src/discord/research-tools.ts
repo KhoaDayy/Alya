@@ -46,6 +46,7 @@ export function createResearchTools(
     image: () => image,
     question: () => question,
     citations: evidence.citations,
+    failedLinkReply: evidence.failedLinkReply,
     renderAnswer: (content: string) => question ? content : evidence.renderAnswer(content),
   };
 }
