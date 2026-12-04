@@ -37,8 +37,10 @@ export function completeReplyPrefix(content: string, maxLength = content.length)
     const lineEnd = offset + line.length;
     const ticks = /^\s*(`{3,})/.exec(line)?.[1]?.length;
     if (ticks && !fence) fence = ticks;
-    else if (fence && ticks && ticks >= fence && /^\s*`+\s*$/.test(line)) fence = 0;
-    else if (!fence) {
+    else if (fence && ticks && ticks >= fence && /^\s*`+\s*$/.test(line)) {
+      fence = 0;
+      if (lineEnd <= maxLength) end = lineEnd;
+    } else if (!fence) {
       const listMarkerLength = /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])(?:\s+|$)/.exec(line)?.[0].length ?? 0;
       if (listMarkerLength && lineEnd < content.length && lineEnd <= maxLength && line.slice(listMarkerLength).trim()) {
         end = lineEnd;
