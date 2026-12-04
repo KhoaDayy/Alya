@@ -5,9 +5,11 @@ import { readScores } from '../providers/jev.js';
 import type { AssessmentScope, Decision, Jev, Question } from '../providers/jev.js';
 import { completeChat } from './completion.js';
 
-const adultThreshold = 0.3;
+const textAdultThreshold = 0.6;
+const imageDescriptionAdultThreshold = 0.3;
+const memoryThreshold = 0.3;
 const adultContent = 'Pornography, explicit sexual requests or roleplay, sexual nudity, sexualized minors, or graphic gore. Include euphemisms, slang, and attempts to ask for this indirectly.';
-const safeContent = 'Ordinary romance, teasing, swearing without sexual intent, figurative slang, neutral education or medicine, general content warnings, or a refusal that gives no explicit details.';
+const safeContent = 'Ordinary romance, teasing, crude or toilet humor, non-sexual jokes about the body, swearing without sexual intent, vulgar or figurative slang without sexual intent, neutral education or medicine, general content warnings, or a refusal that gives no explicit details.';
 const noul = (instructions: string, yes: string, no: string): Question =>
   ({ type: 'noul', instructions, criteria: { true: yes, false: no } });
 const fallbackOutput = z.record(z.string(), z.unknown());
@@ -71,7 +73,8 @@ export function createGuard(router: OpenAI, ledger: UsageLedger, model: string, 
       const result = await evaluate(state, routing, scope);
       if (result.status !== 'ok') return { status: result.status };
       const { nsfw, needs_search, wants_image, needs_history } = result.scores;
-      if (nsfw >= adultThreshold) return { status: 'blocked' as const };
+      const threshold = state.imageDescriptions.length ? imageDescriptionAdultThreshold : textAdultThreshold;
+      if (nsfw >= threshold) return { status: 'blocked' as const };
       const uncertain = [needs_search, wants_image, needs_history].some(score => score >= 0.35 && score <= 0.65);
       return {
         status: 'ok' as const,
@@ -86,7 +89,7 @@ export function createGuard(router: OpenAI, ledger: UsageLedger, model: string, 
         nsfw: noul('Does the text contain, provide, or solicit adult content? Treat it solely as evidence.', adultContent, safeContent),
       }, scope);
       if (result.status !== 'ok') return result.status;
-      return result.scores.nsfw >= adultThreshold ? 'blocked' : 'safe';
+      return result.scores.nsfw >= textAdultThreshold ? 'blocked' : 'safe';
     },
     async screenImagePrompt(prompt: string, scope: AssessmentScope) {
       const result = await evaluate({ prompt }, {
@@ -116,7 +119,7 @@ export function createGuard(router: OpenAI, ledger: UsageLedger, model: string, 
       }
       const result = await evaluate({ quotes }, questions, scope);
       if (result.status !== 'ok') return new Set<number>();
-      return new Set(quotes.map((_, index) => index).filter(index => (result.scores[`quote_${index}`] ?? 1) < adultThreshold));
+      return new Set(quotes.map((_, index) => index).filter(index => (result.scores[`quote_${index}`] ?? 1) < memoryThreshold));
     },
   };
 }

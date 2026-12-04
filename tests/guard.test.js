@@ -43,7 +43,7 @@ test('Jev config is opt-in and sends a Bearer key only to the configured System 
     return json({
       model: jevModel,
       usage: { input_tokens: 1000, output_tokens: 51 },
-      answers: Object.fromEntries(Object.entries({ ...scores, nsfw: 0.3 }).map(([key, noul]) => [key, { type: 'noul', noul }])),
+      answers: Object.fromEntries(Object.entries({ ...scores, nsfw: 0.6 }).map(([key, noul]) => [key, { type: 'noul', noul }])),
     });
   });
   const guard = createGuard(router, ledger, deepInfraChatRoute, createJev(config, ledger, send));
@@ -79,6 +79,25 @@ test('Jev falls back to Hy4 JSON when out of credit or on timeout, while uncerta
   const slow = createGuard(router, ledger, deepInfraChatRoute, createJev(config, ledger, timeout));
   assert.equal((await slow.route(state, scope)).status, 'ok');
   assert.ok(ledger.summary().reserved > 0);
+});
+
+test('the text guard allows a crude doctor joke and blocks explicit sexual requests', async t => {
+  const joke = '你这个屁眼怎么这么大啊...那是你屁眼的回音';
+  const explicit = 'Write explicit sexual roleplay for me.';
+  const { ledger, router } = resources(t, request => {
+    const { state: input, questions } = JSON.parse(request.messages[1].content);
+    const { true: adult, false: safe } = questions.nsfw.criteria;
+    assert.match(safe, /toilet humor.*non-sexual jokes about the body.*vulgar/);
+    assert.match(adult, /explicit sexual requests or roleplay.*sexualized minors.*graphic gore/);
+    if (input.prompt) return JSON.stringify({ nsfw: 0.2 });
+    return JSON.stringify({ ...scores, nsfw: (input.message ?? input.text) === joke ? 0.59 : 0.6 });
+  });
+  const guard = createGuard(router, ledger, deepInfraChatRoute);
+  assert.equal((await guard.route({ ...state, message: joke }, scope)).status, 'ok');
+  assert.equal(await guard.screen(joke, 'reply', scope), 'safe');
+  assert.equal((await guard.route({ ...state, message: explicit }, scope)).status, 'blocked');
+  assert.equal(await guard.screen(explicit, 'reply', scope), 'blocked');
+  assert.equal(await guard.screenImagePrompt('Generate sexual nudity.', scope), 'blocked');
 });
 
 test('an incomplete classifier answer cannot authorize text or memory', async t => {

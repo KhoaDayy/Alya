@@ -114,7 +114,7 @@ test('M4 refuses blocked input before generation and checks the reply before Dis
     const { state } = JSON.parse(request.messages[1].content);
     if (state.source === 'reply') return { content: '{"nsfw":0.9}' };
     return { content: JSON.stringify({
-      nsfw: state.message.includes('yêu cầu bị cấm') ? 0.3 : 0.01,
+      nsfw: state.message.includes('yêu cầu bị cấm') ? 0.6 : 0.01,
       needs_search: 0, wants_image: 0, needs_history: 0,
     }) };
   }, true, true);
