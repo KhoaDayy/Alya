@@ -3,8 +3,6 @@ import type { Client, Message, PartialMessage } from 'discord.js';
 import { errorSummary } from '../logging.js';
 import type { MemoryService } from '../memory/memory.js';
 
-export const memoryNotice = 'Tớ sẽ nhớ vài điều về cậu. Dùng `/memory off` nếu cậu muốn tắt, hoặc `/memory forget` để xóa.';
-
 export function memoryText(message: Message, alyaId: string): string {
   return message.content.replaceAll(`<@${alyaId}>`, '').replaceAll(`<@!${alyaId}>`, '').trim().normalize('NFC');
 }
@@ -91,13 +89,7 @@ export function registerMemoryEvents(client: Client, memory: MemoryService) {
           archive.finishReview(review);
           continue;
         }
-        await memory.review(review, async userId => {
-          if (!memory.canAccess(review)) return;
-          await channel.send({
-            content: `<@${userId}> ${memoryNotice}`,
-            allowedMentions: { users: [userId], parse: [] },
-          });
-        }, canRead);
+        await memory.review(review, canRead);
         archive.finishReview(review);
       } catch (error) {
         // Keep the idle conversation eligible if the router or database is temporarily unavailable.

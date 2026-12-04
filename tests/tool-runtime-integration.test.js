@@ -919,7 +919,6 @@ test('Discord keeps an explicit remember request when an earlier weather call as
   const archive = createArchive(db, () => time);
   const channels = createChannelWhitelist(db);
   channels.add(scope.guildId, scope.channelId);
-  archive.markNotice(scope);
   const quote = 'tớ thích trồng sen đá';
   const text = `Nhớ giúp tớ là ${quote}, rồi xem thời tiết ở Springfield giúp tớ.`;
   const writes = [];

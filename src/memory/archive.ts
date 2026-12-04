@@ -30,8 +30,8 @@ const readableHistory = `
 `;
 
 export function createArchive(db: Database.Database, now = Date.now) {
-  const state = db.prepare<{ guildId: string; userId: string }, { disabled: number; freshAfter: number; notified: number }>(`
-    SELECT disabled, fresh_after AS freshAfter, notified FROM memory_members
+  const state = db.prepare<{ guildId: string; userId: string }, { disabled: number; freshAfter: number }>(`
+    SELECT disabled, fresh_after AS freshAfter FROM memory_members
     WHERE guild_id = @guildId AND user_id = @userId
   `);
   const save = db.prepare(`
@@ -108,10 +108,6 @@ export function createArchive(db: Database.Database, now = Date.now) {
     ON CONFLICT(guild_id, user_id) DO UPDATE SET
       disabled=excluded.disabled, fresh_after=MAX(fresh_after, excluded.fresh_after)
   `);
-  const markNotice = db.prepare(`
-    INSERT INTO memory_members (guild_id, user_id, notified) VALUES (@guildId, @userId, 1)
-    ON CONFLICT(guild_id, user_id) DO UPDATE SET notified=1
-  `);
   const requestPurge = db.prepare<Purge>('INSERT OR IGNORE INTO memory_purges VALUES (@kind, @guildId, @targetId)');
   const isPurging = db.prepare<Purge>(`
     SELECT 1 FROM memory_purges WHERE kind=@kind AND guild_id=@guildId AND target_id=@targetId
@@ -124,7 +120,7 @@ export function createArchive(db: Database.Database, now = Date.now) {
   `);
 
   return {
-    state: (scope: { guildId: string; userId: string }) => state.get(scope) ?? { disabled: 0, freshAfter: 0, notified: 0 },
+    state: (scope: { guildId: string; userId: string }) => state.get(scope) ?? { disabled: 0, freshAfter: 0 },
     setEnabled(scope: { guildId: string; userId: string }, enabled: boolean) {
       const current = state.get(scope);
       if (Boolean(current?.disabled) === !enabled) return;
@@ -135,7 +131,6 @@ export function createArchive(db: Database.Database, now = Date.now) {
       eraseAuthor.run(scope.guildId, scope.userId);
       requestPurge.run({ kind: 'member', guildId: scope.guildId, targetId: scope.userId });
     }),
-    markNotice: (scope: { guildId: string; userId: string }) => markNotice.run(scope),
     touch: (scope: ChannelScope, lastAt: number) => updateReview.run({ ...scope, lastAt }),
     participated(scope: ChannelScope, fromAt: number, lastAt: number) {
       createReview.run({ ...scope, fromAt: Math.max(fromAt - idleMs, 0), lastAt });

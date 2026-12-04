@@ -114,10 +114,8 @@ test('idle review saves only attributed safe quotes, and forgetting erases messa
   assert.deepEqual(archive.due(), []);
   now++;
   const [review] = archive.due();
-  const notified = [];
-  await memory.review(review, async id => { notified.push(id); });
+  await memory.review(review);
   archive.finishReview(review);
-  assert.deepEqual(notified, [scope.userId]);
   assert.equal(prompts, 1);
   assert.deepEqual((await memory.search(scope, 'vườn sen')).shared, ['nhóm gọi kênh này là vườn sen']);
   await memory.forget(scope);

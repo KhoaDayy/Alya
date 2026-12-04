@@ -31,7 +31,7 @@ import { createVision } from '../vision/vision.js';
 import type { DiscordActionPolicy } from './action-policy.js';
 import { buildChatPrompt } from './chat-prompt.js';
 import { createChatTools, createDiscordReadTools } from './chat-tools.js';
-import { memoryNotice, memoryText } from './memory-events.js';
+import { memoryText } from './memory-events.js';
 import { describeMessage, readReplyContext } from './reply-context.js';
 import { buildDiscordReply, compactSourceLinks, splitDiscordReply } from './reply-presentation.js';
 import { createResearchTools } from './research-tools.js';
@@ -405,6 +405,5 @@ export function createChatResponder(options: ChatResponseOptions) {
       if (!canContinue()) return;
       await send(chunk, true, index === 0 ? generated : undefined);
     }
-    if (saved) await memory?.notice(scope, () => canContinue() ? send(memoryNotice) : Promise.resolve());
   };
 }

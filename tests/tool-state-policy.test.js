@@ -168,7 +168,7 @@ test('remember retries unsaved facts after a partial write without writing the s
   assert.deepEqual(embedded, [favorite, second]);
 });
 
-test('idle review notifies the author of a saved fact when new chat interrupts the remaining writes', async t => {
+test('idle review retains the saved fact when new chat interrupts the remaining writes', async t => {
   const db = inMemoryDb(t);
   const channels = createChannelWhitelist(db);
   channels.add(scope.guildId, scope.channelId);
@@ -204,12 +204,9 @@ test('idle review notifies the author of a saved fact when new chat interrupts t
       }) } }],
     }) } } },
   });
-  const notified = [];
-  await memory.review(review, async userId => { notified.push(userId); });
+  await memory.review(review);
   assert.deepEqual(written, [favorite]);
   assert.equal(archive.reviewIsCurrent(review), false);
-  assert.deepEqual(notified, [scope.userId]);
-  assert.equal(archive.state(scope).notified, 1);
 });
 
 test('remember rejects a forged source, opt-out, and permission loss during moderation', async t => {
