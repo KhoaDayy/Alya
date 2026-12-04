@@ -4,7 +4,13 @@ import { parseDocument } from 'yaml';
 import { validateExternalSkillFrontmatter } from './catalog.js';
 import type { LibrarySkill, SkillLibrary } from './library.js';
 
-type StoredLock = { readonly canonicalId: string; readonly rawManifestSha256: string; readonly verdict: string; readonly category?: string };
+type StoredLock = {
+  readonly canonicalId: string;
+  readonly rawManifestSha256: string;
+  readonly verdict: string;
+  readonly alias: string | null;
+  readonly category?: string;
+};
 type ActiveSkill = { lock: StoredLock; files: ReadonlyMap<string, Uint8Array> };
 type ReadonlySkillStore = {
   listActive(): readonly ActiveSkill[];
@@ -37,7 +43,7 @@ export function describeSkill(markdown: string): { name: string; description: st
 export function storedSkillLibrary(store: ReadonlySkillStore): SkillLibrary {
   return {
     list() {
-      const skills: LibrarySkill[] = [];
+      const skills: { skill: LibrarySkill; alias: string | null }[] = [];
       // listActive verifies every bundle byte against its approved lock before returning it.
       for (const { lock, files } of store.listActive()) {
         if (lock.verdict !== 'clean') continue;
@@ -50,8 +56,9 @@ export function storedSkillLibrary(store: ReadonlySkillStore): SkillLibrary {
           continue;
         }
         const category = lock.category && categoryName.test(lock.category) ? lock.category : 'external';
-        skills.push({
-          ...described,
+        const skill: LibrarySkill = {
+          name: lock.alias ?? described.name,
+          description: described.description,
           category,
           digest: lock.rawManifestSha256,
           source: 'hub',
@@ -59,17 +66,22 @@ export function storedSkillLibrary(store: ReadonlySkillStore): SkillLibrary {
           read(path) {
             try {
               const current = store.readActiveLock(lock.canonicalId);
-              if (current?.rawManifestSha256 !== lock.rawManifestSha256) return;
+              if (current?.rawManifestSha256 !== lock.rawManifestSha256 || current.alias !== lock.alias) return;
               return path === 'SKILL.md' ? entry : decode(files.get(path));
             } catch {
               return undefined;
             }
           },
-        });
+        };
+        skills.push({ skill, alias: lock.alias });
       }
-      const counts = new Map<string, number>();
-      for (const { name } of skills) counts.set(name, (counts.get(name) ?? 0) + 1);
-      return skills.filter(({ name }) => counts.get(name) === 1);
+      const aliases = new Set(skills.flatMap(({ alias }) => alias === null ? [] : [alias]));
+      const unaliasedCounts = new Map<string, number>();
+      for (const { skill: { name }, alias } of skills) {
+        if (alias === null) unaliasedCounts.set(name, (unaliasedCounts.get(name) ?? 0) + 1);
+      }
+      return skills.filter(({ skill: { name }, alias }) => alias !== null ||
+        (!aliases.has(name) && unaliasedCounts.get(name) === 1)).map(({ skill }) => skill);
     },
   };
 }

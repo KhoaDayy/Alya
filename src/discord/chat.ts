@@ -92,15 +92,15 @@ export function registerChat(
     await interaction.deferReply();
     const accepted = queue.submit({ userId: interaction.user.id, channelId, messageId: interaction.id }, async () => {
       try {
-        const echo = await interaction.editReply({
-          content: `/skill **${name}**${request ? `
-${request}` : ''}`, allowedMentions: { parse: [] },
+        if (!channelAllowed()) return;
+        const anchor = await interaction.editReply({
+          content: `/skill **${name}**`, allowedMentions: { parse: [] },
         });
-        if (!echo.inGuild() || !channelAllowed()) return;
-        const member = await echo.guild.members.fetch(interaction.user.id).catch(() => null);
+        if (!anchor.inGuild() || !channelAllowed()) return;
+        const member = await anchor.guild.members.fetch(interaction.user.id).catch(() => null);
         if (!member) return;
-        // Answer the echo as if the user had sent the request, so the turn keeps the user's identity and permissions.
-        const trigger: Message<true> = Object.create(echo, {
+        // Keep the request private until the responder has screened it and prepared its own reply.
+        const trigger: Message<true> = Object.create(anchor, {
           author: { value: interaction.user }, member: { value: member }, content: { value: request },
         });
         await respond(trigger, alyaId, undefined, channelAllowed, { skills: [name] });

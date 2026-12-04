@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { Events } from 'discord.js';
+import { registerChat } from '../dist/discord/chat.js';
 import { createChatResponder } from '../dist/discord/chat-response.js';
 import { skillChoices } from '../dist/discord/skill-command.js';
 import { asksForRawOutput, renderStructuredReply } from '../dist/discord/structured-reply.js';
@@ -297,7 +300,65 @@ test('/skill autocomplete ranks name prefixes before description matches', () =>
   assert.deepEqual(skillChoices(undefined, 'x'), []);
 });
 
-test('the stored library lists every active skill without operator profiles', async t => {
+test('/skill keeps the raw request out of public messages and preserves guarded replies', async t => {
+  for (const status of ['blocked', 'ok']) {
+    await t.test(status, async t => {
+      const client = new EventEmitter();
+      client.user = { id: 'alya' };
+      const request = 'Private slash request fixture';
+      const published = [];
+      const screened = [];
+      const blocked = [];
+      const fetch = t.mock.method(globalThis, 'fetch', async (_, options) => {
+        assert.match(options.body, /Private slash request fixture/);
+        return Response.json({ choices: [{ message: { content: 'Safe skill answer' } }] });
+      });
+      const stop = registerChat(client, {
+        allowedGuildIds: new Set([scope.guildId]), channels: { has: () => true },
+        ledger: { reserveChat: () => ({ status: 'reserved', id: 1 }), settleChat: () => 'settled' },
+        router: { baseURL: 'https://router.invalid/v1', apiKey: 'fixture', chatModel: 'fixture', visionEnabled: false },
+        captionCache: {}, soul: 'Alya', skills: library(summarize), onBlocked: event => blocked.push(event.stage),
+        guard: { route: async ({ message }) => { screened.push(message); return { ...route, status }; }, screen: async () => 'safe' },
+      });
+      t.after(stop);
+      const inGuild = () => true;
+      const anchor = {
+        ...scope, id: '31', inGuild, createdTimestamp: Date.now(), attachments: new Map(),
+        guild: { members: { fetch: async () => ({ displayName: 'An' }) } },
+        channel: { isThread: () => false, messages: { fetch: async () => new Map() } },
+        async reply(payload) { published.push(payload.content); return {}; },
+      };
+      await client.listeners(Events.InteractionCreate)[0]({
+        ...scope, id: '30', inGuild, commandName: 'skill', user: { id: scope.userId, username: 'An' },
+        isAutocomplete: () => false, isChatInputCommand: () => true,
+        options: { getString: field => field === 'name' ? 'summarize' : request },
+        async deferReply() {},
+        async editReply(payload) { published.push(payload.content); return anchor; },
+      });
+      await stop();
+      assert.deepEqual(screened, [request]);
+      assert.equal(published[0], '/skill **summarize**');
+      assert.equal(published.length, 2);
+      assert.ok(published.every(content => !content.includes(request)));
+      assert.deepEqual(blocked, status === 'blocked' ? ['input'] : []);
+      assert.equal(fetch.mock.callCount(), status === 'ok' ? 1 : 0);
+      if (status === 'ok') assert.equal(published[1], 'Safe skill answer');
+    });
+  }
+});
+
+test('Hermes platform aliases agree on Windows and macOS', () => {
+  for (const aliases of [['windows', 'win32'], ['macos', 'darwin', 'mac']]) {
+    for (const declared of aliases) {
+      const entry = skill({ name: 'fixture', frontmatter: `platforms: [${declared}]\n` }).read('SKILL.md');
+      const conditions = skillConditions(entry);
+      for (const host of aliases) assert.ok(isSkillVisible(conditions, () => true, host), `${declared} on ${host}`);
+      assert.equal(isSkillVisible(conditions, () => true, 'linux'), false);
+    }
+  }
+});
+
+test('installed aliases keep packages with the same upstream name independently addressable', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'alya-skill-library-'));
   const path = join(directory, 'skills.sqlite');
   const store = openSkillStore(path);
@@ -309,11 +370,11 @@ test('the stored library lists every active skill without operator profiles', as
   });
   for (const [name, category] of [['alpha', 'research'], ['beta', 'translation']]) {
     const files = [
-      { path: 'SKILL.md', bytes: Buffer.from(`---\nname: ${name}\ndescription: Mô tả ${name}\n---\nBody ${name}\n`) },
+      { path: 'SKILL.md', bytes: Buffer.from(`---\nname: shared\ndescription: Mô tả ${name}\n---\nBody ${name}\n`) },
       { path: 'references/notes.md', bytes: Buffer.from('Ghi chú') },
     ];
     const manifest = buildPackageManifest({
-      source: 'clawhub', canonicalId: `clawhub:fixture/${name}`, resolvedVersion: '1.0.0', repo: null, commit: null,
+      source: 'clawhub', canonicalId: `clawhub:${name}/shared`, resolvedVersion: '1.0.0', repo: null, commit: null,
       subdir: null, artifactSha256: '1'.repeat(64), author: 'Fixture', checkedLicense: 'MIT', noticePaths: [], registryVerdict: 'clean',
     }, files);
     const operator = { alias: name, category, intentProfile: `profile-${name}`, allowedCapabilities: [] };
@@ -329,8 +390,15 @@ test('the stored library lists every active skill without operator profiles', as
   ]);
   assert.equal(listed[0].read('references/notes.md'), 'Ghi chú');
   assert.match(listed[1].read('SKILL.md'), /Body beta/);
-  store.remove('clawhub:fixture/alpha', false);
-  store.remove('clawhub:fixture/beta', true);
+  assert.deepEqual(skillChoices(skills, '').map(choice => choice.value), ['alpha', 'beta']);
+  const turn = createTurnSkills({ library: skills, toolAvailable: () => true });
+  const view = turn.tools.find(tool => tool.definition.function.name === 'skill_view');
+  for (const name of ['alpha', 'beta']) {
+    const result = JSON.parse(await view.execute(JSON.stringify({ name })));
+    assert.match(result.data.content, new RegExp(`Body ${name}`));
+  }
+  store.remove('clawhub:alpha/shared', false);
+  store.remove('clawhub:beta/shared', true);
   assert.equal(listed[0].read('references/notes.md'), undefined);
   assert.equal(listed[1].read('SKILL.md'), undefined);
   assert.equal(await openStoredSkills({ path: join(directory, 'missing.sqlite') }), undefined);

@@ -85,8 +85,15 @@ export function skillConditions(markdown: string): SkillConditions {
   };
 }
 
+function normalizeSkillPlatform(platform: string): string {
+  const name = platform.trim().toLowerCase();
+  if (name === 'win32') return 'windows';
+  if (name === 'darwin' || name === 'mac') return 'macos';
+  return name;
+}
+
 export function currentSkillPlatform(platform: NodeJS.Platform = process.platform): string {
-  return platform === 'win32' ? 'windows' : platform === 'darwin' ? 'macos' : platform;
+  return normalizeSkillPlatform(platform);
 }
 
 /** Apply the Hermes rules: platforms, requires_* hide when missing, fallback_for_* hide when present. */
@@ -96,7 +103,8 @@ export function isSkillVisible(
   platform = currentSkillPlatform(),
 ): boolean {
   const toolsetAvailable = (name: string) => Object.hasOwn(skillToolsets, name) && skillToolsets[name]!.some(toolAvailable);
-  if (conditions.platforms.length && !conditions.platforms.includes(platform)) return false;
+  const host = normalizeSkillPlatform(platform);
+  if (conditions.platforms.length && !conditions.platforms.some(name => normalizeSkillPlatform(name) === host)) return false;
   if (!conditions.requiresTools.every(toolAvailable)) return false;
   if (!conditions.requiresToolsets.every(toolsetAvailable)) return false;
   if (conditions.fallbackForTools.some(toolAvailable)) return false;
