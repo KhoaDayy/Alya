@@ -78,7 +78,7 @@ test('startup and joins register commands in allowed guilds and leave other guil
     guilds: { cache: new Collection(guilds.map((entry) => [entry.id, entry])) },
   });
   await handlers.get(Events.GuildCreate)(guild('joined-outside'));
-  assert.deepEqual(registered, [['server-test', 'alya'], ['server-test', 'memory']]);
+  assert.deepEqual(registered, [['server-test', 'alya'], ['server-test', 'memory'], ['server-test', 'skill']]);
   assert.deepEqual(left, ['outside-at-start', 'joined-outside']);
 });
 

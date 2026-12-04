@@ -15,7 +15,7 @@ import type { MemoryService } from '../memory/memory.js';
 import { rememberRequest } from '../memory/remember-request.js';
 import { createRouterClient } from '../providers/9router/client.js';
 import type { GeneratedImage, RouterTools, WebSource } from '../providers/9router/tools.js';
-import type { ExternalSkills } from '../skills/external-catalog.js';
+import type { SkillLibrary } from '../skills/library.js';
 import type { ToolExecutionContext, ToolPermission } from '../tools/contracts.js';
 import { withToolDescription } from '../tools/definition.js';
 import { defineRecentHistoryTool } from '../tools/recent-history.js';
@@ -35,6 +35,7 @@ import { memoryText } from './memory-events.js';
 import { describeMessage, readReplyContext } from './reply-context.js';
 import { buildDiscordReply, compactSourceLinks, discordMessageLimit, isSourceList, splitDiscordReply } from './reply-presentation.js';
 import { createResearchTools } from './research-tools.js';
+import { asksForRawOutput, renderStructuredReply } from './structured-reply.js';
 import { asksForChannelRecap, createTurnSkills } from './turn-skills.js';
 import { ChannelType, PermissionFlagsBits } from 'discord.js';
 import type { Message, MessageReplyOptions } from 'discord.js';
@@ -105,7 +106,13 @@ export type ChatResponseOptions = {
   routerTools?: RouterTools;
   trace?: ToolTrace;
   discordActionPolicy?: DiscordActionPolicy;
-  externalSkills?: ExternalSkills;
+  skills?: SkillLibrary;
+};
+
+/** Extra context for a turn started by a slash command. */
+export type ChatTurnRequest = {
+  /** Skills the user loaded with /skill before the model starts. */
+  readonly skills?: readonly string[];
 };
 
 export function createChatResponder(options: ChatResponseOptions) {
@@ -131,6 +138,7 @@ export function createChatResponder(options: ChatResponseOptions) {
     alyaId: string,
     parent: Message<true> | undefined,
     channelAllowed: () => boolean,
+    request: ChatTurnRequest = {},
   ): Promise<void> {
     const scope = { guildId: message.guildId, channelId: message.channelId, userId: message.author.id };
     const historyPermissions = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory];
@@ -211,8 +219,7 @@ export function createChatResponder(options: ChatResponseOptions) {
     const source = imagesByMessage.has(message.id)
       ? message
       : (!guard || refersToImage) ? replyChain.find(entry => imagesByMessage.has(entry.id)) : undefined;
-    let skillAllowed = () => true;
-    const turn = { guildId: message.guildId, userId: message.author.id, isAllowed: () => channelAllowed() && skillAllowed() };
+    const turn = { guildId: message.guildId, userId: message.author.id, isAllowed: channelAllowed };
     const preparedImages = source && await vision.prepare(source.id, imagesByMessage.get(source.id) ?? [], turn, true, Boolean(guard));
     if (preparedImages?.blocked) return refuse('attachment');
     const route = await guard?.route({
@@ -289,9 +296,10 @@ export function createChatResponder(options: ChatResponseOptions) {
     }
     const disclosedMetadata = new Set<() => Promise<boolean>>();
     const registry = createToolRegistry('discord', tools, permissions);
-    const skills = options.externalSkills ? createTurnSkills({
-      config: options.externalSkills, scope, text, replyText,
+    const skills = options.skills ? createTurnSkills({
+      library: options.skills,
       toolAvailable(name) {
+        if (name === 'skills_list' || name === 'skill_view') return true;
         if (registry.status(name) !== 'available') return false;
         switch (name) {
           case 'search_history':
@@ -305,18 +313,19 @@ export function createChatResponder(options: ChatResponseOptions) {
         }
       },
     }) : undefined;
-    if (skills) {
-      hasUntrustedInput = true;
-      let active = true;
-      skillAllowed = () => (active &&= skills.isActive());
-      registry.register(skills.tool);
-    }
+    for (const tool of skills?.tools ?? []) registry.register(tool);
     const canContinue = turn.isAllowed;
     const promptTools = registry.definitions.map(tool => withToolDescription(tool, describeTool(tool.function.name)));
     const messages = buildChatPrompt(message, alyaId, soul, history, imagesByMessage, sections, preparedImages, canInspectImages,
       canReadArchive() && recalled ? recalled : undefined, Boolean(memory), Boolean(explicit), route,
       promptTools,
       skills?.index, replyChain.map(entry => entry.id));
+    if (request.skills?.length) {
+      const preload = skills?.preload(request.skills);
+      if (!preload) return send('Skill đã chọn không dùng được trong lượt này.', false);
+      messages.push(...preload);
+      if (skills?.tainted()) hasUntrustedInput = true;
+    }
     const useVision = Boolean(preparedImages?.primaryUrl);
     const result = await runChatTurn(router, ledger, {
       model: useVision ? options.router.visionModel : options.router.chatModel,
@@ -349,12 +358,15 @@ export function createChatResponder(options: ChatResponseOptions) {
       return { code, message: 'Không thể cung cấp nội dung từ công cụ này.' };
     }, undefined, {
       formatToolResult: input => {
-        if (input.result.status !== 'error' && input.toolName !== 'get_calendar_date') hasUntrustedInput = true;
-        const formatted = (skills?.format ?? formatToolResult)(input);
+        // Skill tools mark the turn only when they expose hub descriptions or files.
+        if (input.result.status !== 'error' && !['get_calendar_date', 'skills_list', 'skill_view'].includes(input.toolName)) {
+          hasUntrustedInput = true;
+        }
+        if (skills?.tainted()) hasUntrustedInput = true;
+        const formatted = formatToolResult(input);
         if (input.toolName === 'search_history' && input.result.status === 'ok') archiveHistory?.grantMatches(formatted.content);
         return formatted;
       },
-      isToolAllowed: skills?.isToolAllowed,
       describeTool,
       hasClarification: () => Boolean(research?.question()),
       shouldStopContinuing: text => {
@@ -366,11 +378,10 @@ export function createChatResponder(options: ChatResponseOptions) {
           (chunks.length === maxReplyMessages && chunks[maxReplyMessages - 1]!.length >= lastReplyContentLimit);
       },
       onDispatch: event => {
-        skills?.onDispatch(event);
         if (event.toolName === 'remember' && event.status === 'error' && event.code === 'execution_unknown') {
           rememberInterrupted = true;
         }
-        const skillDigest = event.toolName === 'skill_view' && event.status === 'ok' ? skills?.selectedDigest : undefined;
+        const skillDigest = event.toolName === 'skill_view' && event.status === 'ok' ? skills?.lastDigest : undefined;
         options.trace?.record(scope, skillDigest ? { ...event, skillDigest } : event);
       },
     });
@@ -379,6 +390,8 @@ export function createChatResponder(options: ChatResponseOptions) {
     if (result?.status === 'limit' || result?.status === 'timeout') return send(limitReply, false);
     let incomplete = result?.status === 'ok' && 'incomplete' in result && result.incomplete;
     content = result?.status === 'ok' ? result.content : undefined;
+    // A skill's output contract is working structure. Turns without a loaded skill keep the model's reply as written.
+    if (content && skills?.loaded().size && !asksForRawOutput(text)) content = renderStructuredReply(content);
     if (research) {
       const question = research.question();
       if (question) incomplete = false;
@@ -391,7 +404,7 @@ export function createChatResponder(options: ChatResponseOptions) {
       sources = research.citations();
     }
     if (explicit && (result?.status === 'ok' || result?.status === 'clarified')) {
-      if (!attempt && !skills?.selectedDigest) {
+      if (!attempt) {
         await remember().catch(error => console.warn('Lỗi ghi ký ức:', errorSummary(error)));
         if (saved && result.status === 'ok') {
           content = 'Ừ, tớ nhớ rồi.';
@@ -405,12 +418,6 @@ export function createChatResponder(options: ChatResponseOptions) {
         content = result.status === 'clarified' && content ? `${content}\n\n${notice}` : notice;
         incomplete = false;
       }
-    }
-    if (skills && (result?.status === 'ok' || generated) && !research?.question() && !skills.canAnswer()) {
-      content = research?.failedLinkReply() ?? 'Tớ chưa mở được skill hoặc chưa xác minh được kết quả công cụ cho yêu cầu này.';
-      incomplete = false;
-      generated = undefined;
-      sources = [];
     }
     if (guard && content) {
       const outcome = await guard.screen(content, 'reply', turn);

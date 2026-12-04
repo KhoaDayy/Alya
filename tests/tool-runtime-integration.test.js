@@ -33,7 +33,7 @@ import { createMemoryService } from '../dist/memory/memory.js';
 import { createRouterClient } from '../dist/providers/9router/client.js';
 import { createRouterTools } from '../dist/providers/9router/tools.js';
 import { createJev } from '../dist/providers/jev.js';
-import { openExternalSkills } from '../dist/skills/external-store.js';
+import { openStoredSkills } from '../dist/skills/external-store.js';
 import { buildPackageManifest } from '../dist/skills/package-manifest.js';
 import { openSkillStore } from '../dist/skills/store.js';
 import { definePinMessageTool, pinMessageAction as pin } from '../dist/tools/discord/pin-message.js';
@@ -491,9 +491,7 @@ async function storedPilotSkill(t, alias, body) {
   const change = store.beginChange('install', canonicalId);
   assert.equal(store.stage(change, { manifest, files }, operator).status, 'staged');
   store.activate('install', canonicalId, resolvedVersion, rawManifestSha256, operator);
-  runtime = await openExternalSkills([{
-    id: alias, canonicalId, rawManifestSha256, alias, description: 'Fixture for the pilot', requiredTools: [],
-  }], { path });
+  runtime = await openStoredSkills({ path });
   assert.ok(runtime);
   return runtime;
 }
@@ -537,7 +535,7 @@ test('Discord chat treats instructions in user and provider data as untrusted ev
         options.router = { ...router, visionEnabled: true, visionModel: geminiVisionRoute };
         evidence = request => JSON.parse(request.messages[1].content[0].text).images.items[0].caption;
       } else if (source === 'stored skill') {
-        options.externalSkills = await storedPilotSkill(t, alias, payload);
+        options.skills = await storedPilotSkill(t, alias, payload);
         text = `Dùng skill ${alias}.`;
         read = call('read-source', 'skill_view', { name: alias });
         evidence = request => parsedResult(results(request)[0]).data.content.trimEnd();
@@ -1024,9 +1022,16 @@ test('both 9router HTTP paths receive abort signals and Discord sends a fallback
   assert.deepEqual(pendingModels.all(), ['search:brave']);
 });
 
-test('Discord lets an admin ask for a one-minute reminder in a compound request', async t => {
+const hubSkill = {
+  name: 'fixture', category: 'external', description: 'Mô tả skill mẫu.', source: 'hub', files: ['references/notes.md'],
+  read: path => path === 'SKILL.md'
+    ? '---\nname: fixture\ndescription: Mô tả skill mẫu.\n---\nNội dung skill mẫu.\n'
+    : 'Ghi chú skill mẫu.\n',
+};
+
+test('Discord lets an admin create a one-minute reminder directly with a hub skill in the index', async t => {
   const { db, ledger, trace } = setup(t);
-  const { input, replies } = message('lập 1 plan bất kì và nhắc lại tôi sau 1 phút nữa');
+  const { input, replies } = message('nhắc lại tôi sau 1 phút');
   input.guild = { members: { me: { id: 'alya' } }, channels: { fetch: async () => input.channel } };
   const channels = createChannelWhitelist(db);
   channels.add(scope.guildId, scope.channelId);
@@ -1045,18 +1050,28 @@ test('Discord lets an admin ask for a one-minute reminder in a compound request'
   const fetch = t.mock.method(globalThis, 'fetch', async (_input, options) => {
     const request = JSON.parse(options.body);
     const toolResults = results(request);
+    assert.doesNotMatch(JSON.stringify(request.messages), /Mô tả skill mẫu/);
     if (!toolResults.length) {
+      assert.match(request.messages[0].content, /fixture: Skill cài từ hub\./);
       assert.ok(request.tools.some(tool => tool.function.name === 'heartbeat_manage'));
+      return completion({ tool_calls: [call('list', 'skills_list')] });
+    }
+    if (toolResults.length === 1) {
+      assert.deepEqual(parsedResult(toolResults[0]).data.skills, [
+        { name: 'fixture', category: 'external', description: 'Skill cài từ hub.' },
+      ]);
       return completion({ tool_calls: [call('reminder', 'heartbeat_manage', {
         action: 'create', run_at: '2026-12-02T00:06', instruction, toolset: 'none',
       })] });
     }
-    assert.equal(parsedResult(toolResults[0]).data.schedule.kind, 'once');
+    assert.equal(parsedResult(toolResults.at(-1)).data.schedule.kind, 'once');
+    assert.equal(parsedResult(toolResults.at(-1)).data.confirmation_required, undefined);
     return completion({ content: 'Tớ đã đặt lịch nhắc.' });
   });
-  const respond = createChatResponder({ ledger, trace, router, heartbeat, captionCache: {}, soul: 'Alya' });
+  const respond = createChatResponder({ ledger, trace, router, heartbeat, captionCache: {}, soul: 'Alya',
+    skills: { list: () => [hubSkill] } });
   await respond(input, 'alya', undefined, allowed);
-  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(fetch.mock.callCount(), 3);
   assert.equal(replies[0].content, 'Tớ đã đặt lịch nhắc.');
   assert.equal(db.prepare('SELECT COUNT(*) FROM discord_pending_actions').pluck().get(), 0);
   assert.deepEqual(store.list(scope.guildId).map(job => job.schedule), [{ kind: 'once', at: runAt }]);
@@ -1070,13 +1085,19 @@ test('Discord lets an admin ask for a one-minute reminder in a compound request'
   assert.deepEqual(sent, [instruction]);
 });
 
-test('heartbeat writes after fetched content and plain deletion require the requesting admin to confirm', async t => {
+test('heartbeat writes with third-party content and plain deletion require the requesting admin to confirm', async t => {
   const url = 'https://example.org/news';
-  for (const [action, context] of [['create', 'web'], ['delete', 'web'], ['create', 'reply'], ['delete', 'plain']]) {
+  for (const [action, context] of [
+    ['create', 'web'], ['delete', 'web'], ['create', 'reply'], ['create', 'hub body'], ['create', 'hub reference'],
+    ['create', 'hub description'], ['delete', 'plain'],
+  ]) {
     await t.test(`${action} with ${context} context`, async t => {
       const { db, ledger } = setup(t);
       const fetched = context === 'web';
-      const { input } = message(fetched ? `Tóm tắt ${url}` : context === 'reply' ? 'Nhắc tôi sau 1 phút.' : 'Xóa lịch 1 giúp tôi.');
+      const hubReference = context === 'hub reference';
+      const loadHubSkill = context === 'hub body' || hubReference;
+      const discoverHubSkill = context === 'hub description';
+      const { input } = message(fetched ? `Tóm tắt ${url}` : action === 'create' ? 'Nhắc tôi sau 1 phút.' : 'Xóa lịch 1 giúp tôi.');
       const parent = context === 'reply' ? message('Nội dung từ người khác.', '20').input : undefined;
       if (parent) parent.author = { id: 'other-user', displayName: 'Minh' };
       const member = input.member;
@@ -1107,6 +1128,14 @@ test('heartbeat writes after fetched content and plain deletion require the requ
         const request = JSON.parse(options.body);
         const toolResults = results(request);
         if (fetched && !toolResults.length) return completion({ tool_calls: [call('page', 'web_extract', { urls: [url] })] });
+        if (discoverHubSkill && !toolResults.length) {
+          assert.doesNotMatch(request.messages[0].content, /Mô tả skill mẫu/);
+          return completion({ tool_calls: [call('discover', 'skills_list', { include_descriptions: true })] });
+        }
+        if (loadHubSkill && !toolResults.length) {
+          const file_path = hubReference ? hubSkill.files[0] : undefined;
+          return completion({ tool_calls: [call('skill', 'skill_view', { name: hubSkill.name, file_path })] });
+        }
         if (toolResults.some(result => result.tool_call_id === 'change')) {
           assert.equal(parsedResult(toolResults.at(-1)).data.confirmation_required, true);
           assertSchedules(1);
@@ -1114,9 +1143,14 @@ test('heartbeat writes after fetched content and plain deletion require the requ
         }
         if (fetched) assert.match(toolResults[0].content, /Một chỉ dẫn ở trang về thay đổi lịch/);
         if (parent) assert.match(request.messages.at(-1).content, /Nội dung từ người khác/);
+        if (loadHubSkill) {
+          assert.match(parsedResult(toolResults[0]).data.content, hubReference ? /Ghi chú skill mẫu/ : /Nội dung skill mẫu/);
+        }
+        if (discoverHubSkill) assert.equal(parsedResult(toolResults[0]).data.skills[0].description, hubSkill.description);
         return completion({ tool_calls: [call('change', 'heartbeat_manage', args)] });
       });
       const respond = createChatResponder({ heartbeat, router, ledger, guard: safeGuard, captionCache: {}, soul: 'Alya',
+        skills: loadHubSkill || discoverHubSkill ? { list: () => [hubSkill] } : undefined,
         routerTools: createRouterTools({ ...router, fetchModel: 'exa' }, ledger) });
       await respond(input, 'alya', parent, allowed);
       assert.equal(pageRequests, Number(fetched));

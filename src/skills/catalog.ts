@@ -29,15 +29,15 @@ export function validateExternalSkillFrontmatter(text: string, directoryName?: s
 
 const graphemes = new Intl.Segmenter('vi', { granularity: 'grapheme' });
 
-export function skillIndexDescription(description: string): string {
+export function skillIndexDescription(description: string, maxLength = 60): string {
   const plain = description.replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, ' ')
     .replace(/[<>\x60*_~\[\]\\]/gu, ' ').replace(/\s+/gu, ' ').trim();
-  if ([...plain].length <= 60) return plain;
+  if ([...plain].length <= maxLength) return plain;
   let prefix = '';
   let length = 0;
   for (const { segment } of graphemes.segment(plain)) {
     length += [...segment].length;
-    if (length >= 60) break;
+    if (length >= maxLength) break;
     prefix += segment;
   }
   const boundary = plain[prefix.length] === ' ' ? prefix.length : prefix.lastIndexOf(' ');
