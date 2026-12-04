@@ -344,6 +344,21 @@ test('uninstalling a hub skill that is also bundled stays uninstalled after the 
   assert.equal(existsSync(join(session.dir, 'translation', 'translate')), false);
 });
 
+test('a bundled-name uninstall before the first sync persists while explicit reinstall still works', async t => {
+  const root = temp(t);
+  writeSkill(root, 'translation/translate', 'translate', 'Bundled copy.');
+  const session = cli(t);
+  const install = () => session.run('install', id, '--version', '1.0.0', '--category', 'translation');
+  assert.equal((await install()).code, 0);
+  assert.equal((await session.run('uninstall', 'translate')).code, 0);
+  assert.equal(existsSync(join(session.dir, '.bundled_manifest')), false);
+  assert.deepEqual(syncBundledSkills(session.dir, root).copied, []);
+  assert.equal(existsSync(join(session.dir, 'translation', 'translate')), false);
+  assert.equal((await install()).code, 0);
+  assert.deepEqual(readHubLock(session.dir).uninstalled, []);
+  assert.equal(openFileSkills({ dir: session.dir, external: [] }).list()[0].source, 'hub');
+});
+
 test('a failed final hub lock write leaves published bytes hidden until the install is retried', t => {
   const dir = temp(t);
   writeSkill(dir, 'general/translate', 'translate', 'Old local body');

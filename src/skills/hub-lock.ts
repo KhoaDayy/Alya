@@ -12,6 +12,7 @@ const entrySchema = z.object({
   pin: z.string().nullable(),
   category: hubCategory,
   install_path: z.string().min(1),
+  upstream_name: z.string().min(1).optional(),
   content_hash: digest,
   scan_verdict: z.literal('clean'),
   scanner: z.string(),
@@ -29,6 +30,7 @@ const lockSchema = z.object({
   revision: z.string().optional(),
   installed: z.record(hubName, entrySchema),
   migrated: z.array(z.string()).default([]),
+  uninstalled: z.array(z.string().min(1)).default([]),
   publishing: z.record(z.string(), z.object({ identifier: z.string(), content_hash: digest })).default({}),
 });
 
@@ -57,7 +59,7 @@ export function writeHubLock(dir: string, lock: HubLock): void {
   const installed = Object.fromEntries(Object.entries(lock.installed).sort(([a], [b]) => a.localeCompare(b)));
   const updated: HubLock = {
     ...lock, revision: randomUUID(), installed,
-    migrated: [...new Set(lock.migrated)].sort(),
+    migrated: [...new Set(lock.migrated)].sort(), uninstalled: [...new Set(lock.uninstalled)].sort(),
   };
   try {
     writeFileSync(temporary, `${JSON.stringify(updated, null, 2)}\n`, { flush: true });

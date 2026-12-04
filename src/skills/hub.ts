@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import Database from 'better-sqlite3';
 import { validateExternalSkillFrontmatter } from './catalog.js';
 import { describeSkill } from './library.js';
-import { findSkillByName } from './fs-library.js';
+import { findSkillByName, loadSkillDirectory } from './fs-library.js';
 import { hubCategory, hubLockPath, hubName, parseHubLock, readHubLockText, writeHubLock } from './hub-lock.js';
 import type { HubLock, HubLockEntry } from './hub-lock.js';
 import { decodePackageText, normalizePackagePath, PACKAGE_LIMITS, packageContentDigest, sha256, verifyPackageManifest } from './package-manifest.js';
@@ -211,6 +211,7 @@ function installLocked(input: InstallInput): { name: string; entry: HubLockEntry
     pin: input.pin,
     category: installPath.split('/')[0]!,
     install_path: installPath,
+    upstream_name: upstreamName,
     content_hash: contentHash,
     scan_verdict: 'clean',
     scanner: `alya-static-v${scannerVersion}`,
@@ -225,7 +226,8 @@ function installLocked(input: InstallInput): { name: string; entry: HubLockEntry
   };
   const migrated = input.migratedFrom ? [...lock.migrated, input.identifier] : lock.migrated;
   const { [installPath]: _published, ...publishing } = lock.publishing;
-  writeHubLock(dir, { ...lock, installed: { ...lock.installed, [skillName]: entry }, migrated, publishing });
+  const uninstalled = lock.uninstalled.filter(name => name !== skillName && name !== upstreamName);
+  writeHubLock(dir, { ...lock, installed: { ...lock.installed, [skillName]: entry }, migrated, publishing, uninstalled });
   return { name: skillName, entry, changed };
 }
 
@@ -255,11 +257,14 @@ function uninstallLocked(dir: string, skillName: string): HubLockEntry {
   if (!entry) throw new SkillHubError(`Skill ${skillName} was not installed from a hub. Delete its folder to remove it.`);
   const target = join(dir, ...entry.install_path.split('/'));
   if (!inside(dir, target)) throw new SkillHubError('The skill path leaves the skills directory.');
-  rmSync(target, { recursive: true, force: true });
   const { [skillName]: _removed, ...installed } = lock.installed;
-  const migrated = entry.migrated_from ? [...lock.migrated, entry.identifier] : lock.migrated;
   const { [entry.install_path]: _publishing, ...publishing } = lock.publishing;
-  writeHubLock(dir, { ...lock, installed, migrated, publishing });
+  const migrated = entry.migrated_from ? [...lock.migrated, entry.identifier] : lock.migrated;
+  const upstreamName = entry.upstream_name ?? loadSkillDirectory(target, entry.category)?.name ?? skillName;
+  const uninstalled = [...lock.uninstalled, skillName, upstreamName];
+  writeHubLock(dir, { ...lock, migrated, uninstalled });
+  rmSync(target, { recursive: true, force: true });
+  writeHubLock(dir, { ...lock, installed, migrated, publishing, uninstalled });
   return entry;
 }
 

@@ -137,7 +137,7 @@ Thư mục `skills/` của repo chứa skill đi kèm. Khi bot khởi động, A
 
 Skill cài từ hub được ghi vào `<thư mục skill>/.hub/lock.json`, giống `.hub/lock.json` của Hermes. Mỗi mục ghi nguồn, ID, pin, đường dẫn, `content_hash`, kết quả quét, giấy phép, tác giả, thời điểm cài, danh sách tệp với SHA-256 và manifest upstream đã xác minh. Skill tự viết không có mục trong lock.
 
-Alya ẩn skill trong lúc cài hoặc cập nhật, cho đến khi ghi xong nguồn vào lock. Nếu lệnh bị gián đoạn, chạy lại cùng lệnh và pin để hoàn tất.
+Alya ẩn skill trong lúc cài hoặc cập nhật, cho đến khi ghi xong nguồn vào lock. Nếu lệnh bị gián đoạn, chạy lại cùng lệnh và pin để hoàn tất. Khi gỡ một skill trùng tên với skill đi kèm, Alya lưu lần gỡ ngay cả trước lần đồng bộ đầu tiên. Vẫn có thể chủ động cài lại bằng CLI.
 
 ### CLI
 
