@@ -9,10 +9,11 @@ import type { MessageReplyOptions } from 'discord.js';
 import type { GeneratedImage, WebSource } from '../providers/9router/tools.js';
 
 export const sourceListIntro = 'Tớ tìm được các nguồn sau để cậu đối chiếu.';
+export const isSourceList = (content: string) => content.startsWith(`${sourceListIntro}\n`);
 export const sourceLink = ({ url, title }: WebSource) =>
   `[${title.replace(/[\[\]\\`<>\n\r]/g, ' ')}](${url.replace(/[()]/g, char => char === '(' ? '%28' : '%29')})`;
 export function compactSourceLinks(content: string, sources: readonly WebSource[]): string {
-  if (sources.length < 2 || content.startsWith(`${sourceListIntro}\n`)) return content;
+  if (sources.length < 2 || isSourceList(content)) return content;
   return sources.reduce((body, source, index) => body.replaceAll(
     sourceLink(source), sourceLink({ ...source, title: `(${index + 1})` }),
   ), content);
@@ -35,7 +36,10 @@ export function splitDiscordReply(content: string): string[] {
     if (length > discordMessageLimit) return;
     for (let cut = start + 1; cut < start + length; cut++) protectedCuts.add(cut);
   }
-  const fences: { start: number; end: number; opener: string; closer: string }[] = [];
+  const fences: {
+    start: number; end: number; closingStart: number; firstCode: number; codeEnd: number;
+    opener: string; closer: string;
+  }[] = [];
   let open: typeof fences[number] | undefined;
   for (const line of content.matchAll(fenceLine)) {
     const ticks = line[2] ?? '';
@@ -43,13 +47,21 @@ export function splitDiscordReply(content: string): string[] {
     if (open) {
       const markerLength = (line[1]?.length ?? 0) + ticks.length;
       protect(line.index, markerLength);
+      open.closingStart = line.index;
       open.end = line.index + markerLength - 1;
       open = undefined;
     } else if (line[0].length + ticks.length + 2 < discordMessageLimit) {
       protect(line.index, line[0].length);
-      open = { start: line.index + line[0].length, end: content.length, opener: line[0], closer: ticks };
+      const start = line.index + line[0].length;
+      open = { start, end: content.length, closingStart: content.length, firstCode: start, codeEnd: content.length,
+        opener: line[0], closer: ticks };
       fences.push(open);
     }
+  }
+  for (const fence of fences) {
+    const code = content.slice(fence.start, fence.closingStart);
+    fence.firstCode = fence.start + code.length - code.trimStart().length;
+    fence.codeEnd = fence.start + code.trimEnd().length;
   }
   function fenceAt(position: number) {
     let low = 0;
@@ -78,10 +90,12 @@ export function splitDiscordReply(content: string): string[] {
       const last = content.charCodeAt(cut - 1);
       const next = content.charCodeAt(cut);
       if (last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) continue;
-      const closer = fenceAt(cut)?.closer;
+      const fence = fenceAt(cut);
+      const closer = fence?.closer;
       if (prefix.length + cut - start + (closer ? closer.length + 1 : 0) > discordMessageLimit) continue;
       hardFallback ||= cut;
-      if (protectedCuts.has(cut)) continue;
+      const splitsOffEmptyCode = fence && (cut <= fence.firstCode || (cut >= fence.codeEnd && cut < content.length));
+      if (protectedCuts.has(cut) || splitsOffEmptyCode) continue;
       fallback ||= cut;
       if (cut === content.length) break;
       if (content.slice(cut - 2, cut) === '\n\n') { breaks[0] = cut; break; }

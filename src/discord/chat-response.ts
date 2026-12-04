@@ -33,7 +33,7 @@ import { buildChatPrompt } from './chat-prompt.js';
 import { createChatTools, createDiscordReadTools } from './chat-tools.js';
 import { memoryNotice, memoryText } from './memory-events.js';
 import { describeMessage, readReplyContext } from './reply-context.js';
-import { buildDiscordReply, compactSourceLinks, discordMessageLimit, splitDiscordReply } from './reply-presentation.js';
+import { buildDiscordReply, compactSourceLinks, discordMessageLimit, isSourceList, splitDiscordReply } from './reply-presentation.js';
 import { createResearchTools } from './research-tools.js';
 import { asksForChannelRecap, createTurnSkills } from './turn-skills.js';
 import { ChannelType, PermissionFlagsBits } from 'discord.js';
@@ -355,8 +355,9 @@ export function createChatResponder(options: ChatResponseOptions) {
       isToolAllowed: skills?.isToolAllowed,
       describeTool,
       hasClarification: () => Boolean(research?.question()),
-      isReplyFull: text => {
+      shouldStopContinuing: text => {
         const rendered = research?.renderAnswer(text) ?? text;
+        if (research && isSourceList(rendered)) return true;
         const chunks = splitDiscordReply(compactSourceLinks(rendered.trim(), research?.citations() ?? []))
           .filter(chunk => chunk.trim());
         return chunks.length > maxReplyMessages ||
@@ -381,7 +382,10 @@ export function createChatResponder(options: ChatResponseOptions) {
       if (question) incomplete = false;
       generated = question ? undefined : research.image();
       content = question ?? content ?? (generated ? 'Ảnh của cậu đây.' : undefined);
-      if (content) content = research.renderAnswer(content);
+      if (content || incomplete) {
+        content = research.renderAnswer(content ?? '');
+        if (isSourceList(content)) incomplete = false;
+      }
       sources = research.citations();
     }
     if (explicit && (result?.status === 'ok' || result?.status === 'clarified')) {

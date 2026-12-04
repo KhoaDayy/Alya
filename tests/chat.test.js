@@ -473,6 +473,25 @@ test('the model looks up an unfamiliar term without a web intent flag and cites 
     [['web_extract', 'error'], ['web_search', 'ok']]);
 });
 
+test('chat stops an uncited research continuation and sends the verified source list', async t => {
+  const routerTools = {
+    canSearch: true, canFetch: false, canGenerate: false,
+    search: async () => ({ status: 'ok', value: [{ title: 'Tài liệu mẫu', url: 'https://example.com/tin' }] }),
+  };
+  const { makeMessage, expectReply, requests } = await setup(t, 200, (_index, body) => {
+    if (body.response_format) {
+      const { questions } = JSON.parse(body.messages[1].content);
+      return { content: JSON.stringify(Object.fromEntries(Object.keys(questions).map(key => [key, 0.01]))) };
+    }
+    if (body.messages.at(-1).role === 'tool') return { content: 'Đoạn chưa dẫn nguồn', finishReason: 'length' };
+    if (body.messages.at(-2)?.role === 'assistant') return { content: ' không cần yêu cầu tiếp.' };
+    return { tool_calls: [{ id: 'search', type: 'function', function: { name: 'web_search', arguments: '{"query":"tin hôm nay"}' } }] };
+  }, true, true, routerTools);
+  const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tìm tin hôm nay.', { mentioned: true }));
+  assert.equal(requests.filter(({ body }) => !body.response_format).length, 2);
+  assert.equal(reply.content, 'Tớ tìm được các nguồn sau để cậu đối chiếu.\n- [Tài liệu mẫu](https://example.com/tin)');
+});
+
 test('a greeting uses zero tools when both web providers are ready', async t => {
   const routerTools = { canSearch: true, canFetch: true, search: t.mock.fn(), fetch: t.mock.fn() };
   const { makeMessage, expectReply, requests, trace } = await setup(t, 200, (_index, request) => {
@@ -614,6 +633,18 @@ test('reply splitting closes and reopens long fenced code blocks', () => {
   assert.ok(chunks.length > 1);
   assert.ok(chunks.every(chunk => chunk.length <= 2_000 && chunk.startsWith('```js\n') && chunk.endsWith('\n```')));
   assert.equal(chunks.map(chunk => chunk.slice(6, -3)).join(''), code);
+});
+
+test('reply splitting avoids empty code blocks at opening and closing fence boundaries', () => {
+  const prose = 'a'.repeat(1989) + '\n';
+  const shortBlock = '```js\n' + 'x'.repeat(20) + '\n```';
+  assert.deepEqual(splitDiscordReply(prose + shortBlock), [prose, shortBlock]);
+
+  const longCode = 'x'.repeat(1990);
+  const chunks = splitDiscordReply('```js\n' + longCode + '\n````');
+  assert.ok(chunks.length > 1);
+  assert.ok(chunks.every(chunk => chunk.includes('x') && chunk.length <= 2_000));
+  assert.equal(chunks.join('').match(/x/g)?.length, longCode.length);
 });
 
 test('chat stops continuing once ten messages are full and ends delivery after a complete bullet', async t => {
