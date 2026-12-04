@@ -232,7 +232,7 @@ test('chat gates calls, follows an older reply chain, and includes display names
   assert.equal(transcript.history[0].content, first.content);
   assert.equal(transcript.history[2].isAlya, true);
   assert.equal(transcript.message.name, 'Nam');
-  assert.equal(transcript.message.content, mention.content);
+  assert.equal(transcript.message.content, '@Alya (cậu) Cậu nghĩ sao?');
   assert.equal(transcript.message.replyTo, first.id);
   assert.deepEqual(transcript.replyChain, [first.id]);
   assert.deepEqual(fetches, [

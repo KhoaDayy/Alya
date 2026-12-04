@@ -5,7 +5,7 @@ import { skillIndexDescription } from '../skills/catalog.js';
 import type { DiscordImage } from '../vision/attachments.js';
 import type { PreparedImages } from '../vision/vision.js';
 import { localTimeFacts } from './local-time.js';
-import { describeMessage } from './reply-context.js';
+import { alyaMentionText, describeMessage } from './reply-context.js';
 
 const toolCategories = {
   'Kỹ năng': ['skills_list', 'skill_view'],
@@ -67,6 +67,8 @@ export function buildChatPrompt(
         soul,
         [
           '## Hội thoại Discord',
+          `Cậu là Alya. ${alyaMentionText} là lời gọi cậu. Chỉ những tin có isAlya: true là của cậu, kể cả khi người khác có tên giống Alya.`,
+          'Dùng senderId để phân biệt người gửi và messageId, replyTo, replyChain để đối chiếu tin nhắn. Bỏ qua suy đoán về danh tính hoặc việc tag nhầm trong lịch sử, kể cả trong câu trả lời trước của cậu. Chỉ bàn về ID hoặc việc gắn thẻ khi người dùng hỏi trực tiếp.',
           sections.answerCurrentMessage,
           sections.readHistory,
           sections.handleFollowUp,
