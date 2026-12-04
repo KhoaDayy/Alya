@@ -123,6 +123,11 @@ const sameRoute = (a: RouteFlags, b: RouteFlags) =>
   a.needsWeb === b.needsWeb && a.wantsImage === b.wantsImage && a.uncertain === b.uncertain && a.canSearchHistory === b.canSearchHistory;
 /** The route of ordinary chat, used to start the first model call while a slow input check is still running. */
 const predictedRoute: RouteFlags = { needsWeb: false, wantsImage: false, uncertain: false, canSearchHistory: false };
+/**
+ * How long a ready turn waits for the input check before speculating. A healthy check (about 0.3 s) finishes first, so only a
+ * slow check, such as the model fallback when Jev is down, pays for a possibly discarded model call.
+ */
+const speculateAfterMs = 750;
 
 export function createChatResponder(options: ChatResponseOptions) {
   const { ledger, soul, guard, heartbeat, onError, chatGuidance = loadChatGuidance().guidance } = options;
@@ -219,13 +224,9 @@ export function createChatResponder(options: ChatResponseOptions) {
     let generated: GeneratedImage | undefined;
     let sources: WebSource[] = [];
     let content: string | undefined;
-    // Neither depends on the reply context or the routing verdict, so both start now. A blocked turn discards them.
-    const recalledPromise = !explicit && memory
-      ? timed('memory_search', () => memory.search(scope, text, canReadArchive)).catch(error => {
-        console.warn('Lỗi tìm ký ức:', errorSummary(error));
-        return undefined;
-      })
-      : undefined;
+    // Discord read tools depend on neither the reply context nor the verdict, so they start now. A blocked turn discards them.
+    // Memory recall waits for the verdict: blocked input must never reach the embedding provider.
+    const needsRecall = Boolean(!explicit && memory);
     const discordReadsPromise = options.discordActionPolicy
       ? timed('discord_reads', () => createDiscordReadTools(message, options.discordActionPolicy!, channelAllowed))
       : undefined;
@@ -253,12 +254,12 @@ export function createChatResponder(options: ChatResponseOptions) {
     let routeSettled = false;
     const routePromise = guard && timed('guard_route', () => guard.route(routeInput, turn))
       .finally(() => { routeSettled = true; });
-    const [recalled, discordReads] = await Promise.all([recalledPromise, discordReadsPromise]);
+    let recalled: Awaited<ReturnType<MemoryService['search']>> | undefined;
+    const discordReads = await discordReadsPromise;
     if (!channelAllowed()) return;
     const hasImagesToInspect = [...imagesByMessage.keys()].some(id => id !== message.id && id !== source?.id);
     const canInspectImages = vision.enabled && hasImagesToInspect;
-    let hasUntrustedInput = history.some(entry => entry.author.id !== message.author.id) ||
-      Boolean(preparedImages || recalled?.personal.length || recalled?.shared.length);
+    let hasUntrustedInput = history.some(entry => entry.author.id !== message.author.id) || Boolean(preparedImages);
     const heartbeatTool = heartbeat?.tool(message, () => hasUntrustedInput);
     let blockedTool = false;
     const researchRouter = options.routerTools;
@@ -409,7 +410,11 @@ export function createChatResponder(options: ChatResponseOptions) {
     // When the input check is still running once the turn is ready, start the first model call with the route of ordinary
     // chat. The gate holds every tool call and the answer until the verdict, and a different verdict discards the call.
     let speculative: { prepared: Prepared; result: ReturnType<typeof run>; abort: AbortController } | undefined;
-    if (routePromise && !routeSettled && !request.skills?.length) {
+    const canSpeculate = !needsRecall && !request.skills?.length;
+    if (routePromise && !routeSettled && canSpeculate) {
+      await Promise.race([routePromise.catch(() => {}), new Promise(resolve => setTimeout(resolve, speculateAfterMs).unref())]);
+    }
+    if (routePromise && !routeSettled && canSpeculate && channelAllowed()) {
       const abort = new AbortController();
       const prepared = prepare(predictedRoute);
       const gate = routePromise.then(value => value.status === 'ok' && sameRoute(value, predictedRoute));
@@ -432,6 +437,13 @@ export function createChatResponder(options: ChatResponseOptions) {
       return;
     }
     if (!channelAllowed()) return;
+    if (needsRecall && memory) {
+      recalled = await timed('memory_search', () => memory.search(scope, text, canReadArchive)).catch(error => {
+        console.warn('Lỗi tìm ký ức:', errorSummary(error));
+        return undefined;
+      });
+      if (recalled?.personal.length || recalled?.shared.length) hasUntrustedInput = true;
+    }
     const prepared = speculative?.prepared ?? prepare(route);
     const { research, skills, messages } = prepared;
     if (request.skills?.length) {

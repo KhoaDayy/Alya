@@ -590,7 +590,8 @@ test('chat sends one direct image and describes every secondary image once', { t
     { number: 3, name: 'photo-3.png', status: 'described', caption: 'Đã đọc photo-3.png' },
     { number: 4, name: 'photo-4.png', status: 'described', caption: 'Đã đọc photo-4.png' },
   ]);
-  assert.equal(peakRequests(), 2);
+  // The three secondary captions run together within the process-wide AI request limit (AI_MAX_CONCURRENT_REQUESTS, default 4).
+  assert.equal(peakRequests(), 3);
 
   const renewed = makeMessage('32', 'minh', 'Minh', '<@alya> so lại ảnh đi', { mentioned: true, attachments: imageFiles(4, 'new') });
   await expectReply(renewed);
