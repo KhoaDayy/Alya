@@ -43,7 +43,9 @@ export function createHeartbeatConfirmations(
     if (!canCommit()) return stateToolError('denied', notApplied);
     const proposal = actions.reserveHeartbeat({
       guildId: message.guildId, channelId: message.channelId, actorId: message.author.id,
-      sourceId: message.id, cardMessageId: card.id,
+      // Bind to the message the card replies to, which confirm() checks. For a pick on a reply card that is the card,
+      // not the click that started the turn.
+      sourceId: card.reference?.messageId ?? message.id, cardMessageId: card.id,
       messageId: `heartbeat:${change.current?.id ?? message.id}`,
       heartbeatPayload: JSON.stringify({ input: change.input, revision: change.current?.revision }),
     });

@@ -32,7 +32,7 @@ async function runReplay(fixture: ReplayWorkerData): Promise<ReplayResult> {
   const discord = createReplayDiscord(fixture);
   const result: ReplayResult = {
     fixtureId: id, replies: discord.replies, toolTrace: [], modelRequests: [], blocked: [],
-    fallbackRequests: 0, recallRequests: 0, usage: { promptTokens: 0, completionTokens: 0 },
+    refusedPicks: 0, fallbackRequests: 0, recallRequests: 0, usage: { promptTokens: 0, completionTokens: 0 },
   };
   const remainingHttp = [...adapters.http];
   const modelCalls = adapters.model.flatMap(step => 'calls' in step ? step.calls : []);
@@ -150,10 +150,13 @@ async function runReplay(fixture: ReplayWorkerData): Promise<ReplayResult> {
       router: routerConfig, captionCache: createCaptionCache(db),
       routerTools: createRouterTools({ ...routerConfig, searchModel: 'exa', fetchModel: 'exa' }, ledger, fakeFetch),
       onBlocked: event => { result.blocked.push(event.stage); },
+      // Cards only where a fixture presses buttons; other replays score the same text as before cards existed.
+      interactiveReplies: Boolean(input.picks),
       onError: () => { adapterFailure ??= new Error(`Replay ${id}: chat runtime reported an error`); },
     });
     try {
       await discord.deliver();
+      result.refusedPicks = discord.refusedPicks();
     } finally {
       await closeChat();
     }

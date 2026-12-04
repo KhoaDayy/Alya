@@ -133,10 +133,18 @@ export function buildDiscordReply(content: string, image?: GeneratedImage): Mess
   };
 }
 
-type DisplayComponent = { type: ComponentType; content?: string; components?: readonly DisplayComponent[] };
+type DisplayComponent = {
+  type: ComponentType; content?: string; label?: string | null; components?: readonly DisplayComponent[];
+};
 
+/** Text of a Components V2 reply, including the labels of its buttons so a typed answer can refer to an option. */
 export function componentReplyText(components: readonly DisplayComponent[]): string {
-  return components.flatMap(component => component.type === ComponentType.TextDisplay && component.content
-    ? [component.content]
-    : component.components ? [componentReplyText(component.components)] : []).filter(Boolean).join('\n\n');
+  return components.flatMap(component => {
+    if (component.type === ComponentType.TextDisplay) return component.content ? [component.content] : [];
+    if (component.type === ComponentType.ActionRow) {
+      const labels = (component.components ?? []).flatMap(item => item.type === ComponentType.Button && item.label ? [item.label] : []);
+      if (labels.length) return [`Lựa chọn: ${labels.join(' | ')}`];
+    }
+    return component.components ? [componentReplyText(component.components)] : [];
+  }).filter(Boolean).join('\n\n');
 }

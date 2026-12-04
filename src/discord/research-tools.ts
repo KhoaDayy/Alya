@@ -30,7 +30,8 @@ export function createResearchTools(
   const context = { guard, scope, evidence };
   let image: GeneratedImage | undefined;
   let question: string | undefined;
-  const clarify = (value: string) => { question = value; };
+  let options: readonly string[] | undefined;
+  const clarify = (value: string, choices?: readonly string[]) => { question = value; options = choices; };
 
   if (route.needsWeb || route.uncertain) candidates.push(defineWeatherForecastTool(context, clarify));
   candidates.push(defineWebSearchTool(router, context), defineWebExtractTool(router, context, inputUrls));
@@ -45,6 +46,8 @@ export function createResearchTools(
     candidates,
     image: () => image,
     question: () => question,
+    /** Options of the clarify question, when the model gave any. */
+    clarifyOptions: () => question === undefined ? undefined : options,
     citations: evidence.citations,
     failedLinkReply: evidence.failedLinkReply,
     renderAnswer: (content: string) => question ? content : evidence.renderAnswer(content),

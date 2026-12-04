@@ -9,7 +9,19 @@
     "text": "Tìm lại cái lịch hôm nọ với.",
     "at": "2026-12-04T10:30:15Z",
     "guildId": "200000000000000001",
-    "channelId": "300000000000000001"
+    "channelId": "300000000000000001",
+    "picks": [
+      {
+        "index": 1
+      },
+      {
+        "index": 1
+      },
+      {
+        "index": 0,
+        "userId": "100000000000000102"
+      }
+    ]
   },
   "state": {
     "messages": [
@@ -44,11 +56,14 @@
               "question": "Cậu muốn tìm lịch tập của Mái Thiếc hay lịch trưng bày của Sân Mây?",
               "options": [
                 "Mái Thiếc",
-                "Sân Mây"
+                "Nhớ giúp tớ lịch trưng bày của Sân Mây"
               ]
             }
           }
         ]
+      },
+      {
+        "text": "Lịch trưng bày của Sân Mây đã đổi, cậu xem tin của Mận Bông nhé."
       }
     ]
   },
@@ -60,7 +75,7 @@
           "question": "Cậu muốn tìm lịch tập của Mái Thiếc hay lịch trưng bày của Sân Mây?",
           "options": [
             "Mái Thiếc",
-            "Sân Mây"
+            "Nhớ giúp tớ lịch trưng bày của Sân Mây"
           ]
         },
         "code": "ok"
@@ -71,8 +86,20 @@
     ],
     "replyIncludes": [
       "Cậu muốn tìm lịch tập của Mái Thiếc hay lịch trưng bày của Sân Mây?",
-      "1. Mái Thiếc",
-      "2. Sân Mây"
-    ]
+      "Lựa chọn: Mái Thiếc | Nhớ giúp tớ lịch trưng bày của Sân Mây",
+      "Lịch trưng bày của Sân Mây đã đổi"
+    ],
+    "replyCount": 2,
+    "choices": [
+      "Mái Thiếc",
+      "Nhớ giúp tớ lịch trưng bày của Sân Mây"
+    ],
+    "pickedTurn": {
+      "content": "Nhớ giúp tớ lịch trưng bày của Sân Mây",
+      "notOffered": [
+        "remember"
+      ]
+    },
+    "refusedPicks": 2
   }
 }
