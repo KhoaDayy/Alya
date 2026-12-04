@@ -18,7 +18,7 @@ export function compactSourceLinks(content: string, sources: readonly WebSource[
   ), content);
 }
 
-const discordMessageLimit = 2_000;
+export const discordMessageLimit = 2_000;
 export const webUrlToken = String.raw`https?:\/\/(?:[^\s<>"\x60()\[\]]|\([^\s<>"\x60()]*\)|\[[^\s<>"\x60\[\]]*\])+`;
 const linkToken = String.raw`!?\[[^\[\]\n]*\]\(<?${webUrlToken}>?\)`;
 const inlineMarkdown = new RegExp(
@@ -85,7 +85,11 @@ export function splitDiscordReply(content: string): string[] {
       fallback ||= cut;
       if (cut === content.length) break;
       if (content.slice(cut - 2, cut) === '\n\n') { breaks[0] = cut; break; }
-      if (content[cut - 1] === '\n') breaks[1] ||= cut;
+      if (content[cut - 1] === '\n' && !breaks[1]) {
+        const nextNewline = content.indexOf('\n', cut);
+        const nextLineEnd = nextNewline === -1 ? content.length : nextNewline;
+        if (cut - start >= (max - start) / 2 || nextLineEnd - cut <= discordMessageLimit) breaks[1] = cut;
+      }
       if (sentenceCuts.has(cut)) breaks[2] ||= cut;
       if (cut - start >= (max - start) / 2 && /\s/.test(content[cut - 1] ?? '')) breaks[3] ||= cut;
     }

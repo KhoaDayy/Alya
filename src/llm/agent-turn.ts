@@ -27,22 +27,25 @@ const defaults = {
 const continueReply = 'Viết tiếp đúng chỗ câu trả lời trước bị dừng. Chỉ trả về phần tiếp theo, giữ khoảng trắng hoặc xuống dòng cần thiết ở điểm nối, không nhắc lại phần đã viết.';
 const sentenceEnd = /[.!?…]+["”’»*_)\]]*(?:[ \t]*\[S\d+\])*(?=\s|$)/gi;
 
-function completeReplyPrefix(content: string): string {
+export function completeReplyPrefix(content: string, maxLength = content.length): string {
   let end = 0;
   let offset = 0;
   let fence = 0;
   for (const line of content.split('\n')) {
+    if (offset >= maxLength) break;
     const lineEnd = offset + line.length;
     const ticks = /^\s*(`{3,})/.exec(line)?.[1]?.length;
     if (ticks && !fence) fence = ticks;
     else if (fence && ticks && ticks >= fence && /^\s*`+\s*$/.test(line)) fence = 0;
     else if (!fence) {
       const listMarkerLength = /^\s*(?:>\s*)*(?:[-*+]|\d+[.)])(?:\s+|$)/.exec(line)?.[0].length ?? 0;
-      if (listMarkerLength && lineEnd < content.length && line.slice(listMarkerLength).trim()) {
+      if (listMarkerLength && lineEnd < content.length && lineEnd <= maxLength && line.slice(listMarkerLength).trim()) {
         end = lineEnd;
       } else {
         for (const match of line.matchAll(sentenceEnd)) {
-          if (match.index >= listMarkerLength) end = offset + match.index + match[0].length;
+          const boundary = offset + match.index + match[0].length;
+          if (boundary > maxLength) break;
+          if (match.index >= listMarkerLength) end = boundary;
         }
       }
     }

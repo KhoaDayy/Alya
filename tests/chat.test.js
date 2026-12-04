@@ -598,6 +598,30 @@ test('reply splitting closes and reopens long fenced code blocks', () => {
   assert.equal(chunks.map(chunk => chunk.slice(6, -3)).join(''), code);
 });
 
+test('chat caps delivery at ten messages and ends the last message after a complete bullet', async t => {
+  const firstNine = Array.from({ length: 9 }, (_, index) => `Mục ${index + 1}. ${'a'.repeat(1900)}.\n\n`);
+  const lastBullet = `- ${'a'.repeat(1945)}`;
+  const tenth = `${lastBullet}\n- ${'b'.repeat(45)}`;
+  const content = firstNine.join('') + tenth + '\n\nMục này chưa được gửi.';
+  const { expectReply, makeMessage, followups, requests, stop } = await setup(t, 200, () => ({ content }));
+  const first = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Viết bản tin dài.', { mentioned: true }));
+  await stop();
+  const sent = [first, ...followups].map(message => message.content);
+  assert.equal(requests[0].body.max_tokens, 131_072);
+  assert.equal(sent.length, 10);
+  assert.ok(sent.every(chunk => chunk.length <= 2_000));
+  assert.deepEqual(sent.slice(0, 9), firstNine);
+  assert.equal(sent[9], `${lastBullet}\n\n(còn tiếp, hỏi thêm nếu cần)`);
+});
+
+test('reply splitting keeps a short leading line with the start of a long next line', () => {
+  const first = 'Ghi chú\n';
+  const content = first + 'Bản tin đã được cập nhật. '.repeat(100);
+  const chunks = splitDiscordReply(content);
+  assert.ok(chunks[0].startsWith(first) && chunks[0].length > first.length);
+  assert.equal(chunks.join(''), content);
+});
+
 test('reply splitting keeps a bullet and its source together when they fit in the next message', () => {
   const first = '- Bản tin ngắn đã cập nhật.\n';
   const second = '- ' + 'word '.repeat(392) + '[Nguồn](https://example.org/ban-tin)';
