@@ -170,23 +170,34 @@ export function parsePackageManifest(value: unknown): PackageManifest {
   return manifest;
 }
 
-export function buildPackageManifest(provenance: PackageProvenance, files: readonly PackageFile[]): PackageManifest {
-  checkPathsAndSize(files.map(({ path, bytes }) => ({ path, byteLength: bytes.byteLength })), false);
-  const sorted = files.map(({ path, bytes }) => ({ path: normalizePackagePath(path), bytes })).sort(comparePaths);
+function digestFiles(sorted: readonly PackageFile[]): string {
   const digest = createHash('sha256').update('alya-skill-package-v1\0');
   const lengths = Buffer.alloc(8);
-  const entries = sorted.map(({ path, bytes }) => {
+  for (const { path, bytes } of sorted) {
     const name = Buffer.from(path, 'utf8');
     lengths.writeUInt32BE(name.byteLength, 0);
     lengths.writeUInt32BE(bytes.byteLength, 4);
     digest.update(lengths).update(name).update(bytes);
+  }
+  return digest.digest('hex');
+}
+
+/** The package digest depends only on file paths and bytes, so an installed directory can be checked against it. */
+export function packageContentDigest(files: readonly PackageFile[]): string {
+  return digestFiles(files.map(({ path, bytes }) => ({ path: normalizePackagePath(path), bytes })).sort(comparePaths));
+}
+
+export function buildPackageManifest(provenance: PackageProvenance, files: readonly PackageFile[]): PackageManifest {
+  checkPathsAndSize(files.map(({ path, bytes }) => ({ path, byteLength: bytes.byteLength })), false);
+  const sorted = files.map(({ path, bytes }) => ({ path: normalizePackagePath(path), bytes })).sort(comparePaths);
+  const entries = sorted.map(({ path, bytes }) => {
     if (path === 'SKILL.md' || provenance.noticePaths.includes(path)) decodePackageText(bytes);
     return { path, byteLength: bytes.byteLength, sha256: sha256(bytes) };
   });
   return parsePackageManifest({
     ...provenance,
     schemaVersion: 1,
-    rawManifestSha256: digest.digest('hex'),
+    rawManifestSha256: digestFiles(sorted),
     skillSha256: entries.find(file => file.path === 'SKILL.md')?.sha256,
     files: entries,
   });
