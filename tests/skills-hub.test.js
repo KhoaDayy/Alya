@@ -311,6 +311,19 @@ test('migration adopts a matching copy in place and exposes it as hub content', 
   assert.equal(turn.tainted(), true);
 });
 
+test('migration flags an older legacy pin and preserves the installed filesystem copy', async t => {
+  const storePath = legacyStore(t, [{ name: 'alpha', category: 'research', body: 'Old body' }]);
+  const dir = temp(t);
+  const identifier = 'clawhub:fixture/alpha';
+  const latest = bundle({ identifier, version: '2.0.0', body: '---\nname: alpha\ndescription: Current skill\n---\nNew body\n' });
+  installSkillFiles({ dir, source: 'clawhub', identifier, pin: '2.0.0', category: 'research', files: latest.files });
+  const result = await migrateSkillStore({ dir, storePath });
+  assert.equal(result.status, 'incomplete');
+  assert.equal(result.skills[0].status, 'conflict');
+  assert.equal(readHubLock(dir).installed.alpha.pin, '2.0.0');
+  assert.match(readFileSync(join(dir, 'research', 'alpha', 'SKILL.md'), 'utf8'), /New body/);
+});
+
 test('migration never overwrites a different local skill and retries until complete', async t => {
   const storePath = legacyStore(t, [{ name: 'alpha', category: 'research', body: 'Stored' }]);
   const dir = join(temp(t), 'skills');

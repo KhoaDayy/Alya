@@ -92,9 +92,15 @@ export async function migrateSkillStore(options: {
               status: edited ? 'kept-edited' : 'already-exported' });
             continue;
           }
+          const pin = manifest.commit ?? manifest.resolvedVersion;
+          const sameSource = Object.values(current.installed).find(entry => entry.identifier === identifier);
+          if (sameSource && (sameSource !== existing || sameSource.pin !== pin || sameSource.content_hash !== manifest.rawManifestSha256)) {
+            skills.push({ name: skillName, identifier, contentHash: manifest.rawManifestSha256, status: 'conflict' });
+            continue;
+          }
           const local = existing ? undefined : findSkillByName(dir, skillName);
           const result = install({
-            source: manifest.source, identifier, pin: manifest.commit ?? manifest.resolvedVersion,
+            source: manifest.source, identifier, pin,
             files: packageFiles, installedName: skillName, category: typeof category === 'string' ? category : undefined,
             adoptPath: local === undefined ? undefined : relative(dir, local).split(sep).join('/'),
             license: manifest.checkedLicense,
