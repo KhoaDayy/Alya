@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { dirname, join, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { validateExternalSkillFrontmatter } from './catalog.js';
-import { describeSkill } from './external-store.js';
+import { describeSkill } from './library.js';
 import { findSkillDirectories, listSkillFiles } from './fs-library.js';
 import { decodePackageText, packageContentDigest, sha256, verifyPackageManifest } from './package-manifest.js';
 import type { PackageFile, PackageManifest, SkillPackage } from './package-manifest.js';

@@ -1,6 +1,0 @@
-{
-  "alias": "summarize",
-  "category": "research",
-  "intentProfile": "discord-summarize",
-  "allowedCapabilities": ["web_extract", "clarify"]
-}

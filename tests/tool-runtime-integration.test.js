@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -33,9 +33,7 @@ import { createMemoryService } from '../dist/memory/memory.js';
 import { createRouterClient } from '../dist/providers/9router/client.js';
 import { createRouterTools } from '../dist/providers/9router/tools.js';
 import { createJev } from '../dist/providers/jev.js';
-import { openStoredSkills } from '../dist/skills/external-store.js';
-import { buildPackageManifest } from '../dist/skills/package-manifest.js';
-import { openSkillStore } from '../dist/skills/store.js';
+import { openFileSkills } from '../dist/skills/fs-library.js';
 import { definePinMessageTool, pinMessageAction as pin } from '../dist/tools/discord/pin-message.js';
 import { defineUnpinMessageTool, unpinMessageAction as unpin } from '../dist/tools/discord/unpin-message.js';
 import { createToolRegistry } from '../dist/tools/registry.js';
@@ -473,27 +471,15 @@ test('an ambiguous Discord response is reported once with no retry or second mod
 
 async function storedPilotSkill(t, alias, body) {
   const directory = mkdtempSync(join(tmpdir(), 'alya-pilot-injection-'));
-  const path = join(directory, 'skills.sqlite');
-  const store = openSkillStore(path);
-  let runtime;
-  t.after(() => {
-    runtime?.close();
-    store.close();
-    rmSync(directory, { recursive: true, force: true });
-  });
-  const files = [{ path: 'SKILL.md', bytes: Buffer.from(`---\nname: ${alias}\ndescription: Fixture for the pilot\n---\n${body}\n`) }];
-  const manifest = buildPackageManifest({
-    source: 'clawhub', canonicalId: `clawhub:fixture/${alias}`, resolvedVersion: '1.0.0', repo: null, commit: null,
-    subdir: null, artifactSha256: '1'.repeat(64), author: 'Fixture', checkedLicense: 'MIT', noticePaths: [], registryVerdict: 'clean',
-  }, files);
-  const { canonicalId, rawManifestSha256, resolvedVersion } = manifest;
-  const operator = { alias, intentProfile: alias, allowedCapabilities: ['skill_view'] };
-  const change = store.beginChange('install', canonicalId);
-  assert.equal(store.stage(change, { manifest, files }, operator).status, 'staged');
-  store.activate('install', canonicalId, resolvedVersion, rawManifestSha256, operator);
-  runtime = await openStoredSkills({ path });
-  assert.ok(runtime);
-  return runtime;
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  mkdirSync(join(directory, 'pilot', alias), { recursive: true });
+  writeFileSync(join(directory, 'pilot', alias, 'SKILL.md'), `---
+name: ${alias}
+description: Fixture for the pilot
+---
+${body}
+`);
+  return openFileSkills({ dir: directory, external: [] });
 }
 
 test('Discord chat treats instructions in user and provider data as untrusted even with a live confirmation card', async t => {

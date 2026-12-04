@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { delimiter, join, relative, resolve, sep } from 'node:path';
-import { describeSkill } from './external-store.js';
+import { describeSkill } from './library.js';
 import type { LibrarySkill, SkillLibrary } from './library.js';
 
 export const skillFileLimits = Object.freeze({ fileBytes: 1024 * 1024, files: 256, depth: 4 });

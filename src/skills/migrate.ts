@@ -1,7 +1,7 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve, sep } from 'node:path';
 import { z } from 'zod';
-import { describeSkill } from './external-store.js';
+import { describeSkill } from './library.js';
 import { findSkillDirectories } from './fs-library.js';
 import { directoryDigest, installSkillFiles, readHubLock, SkillHubError } from './hub.js';
 import { decodePackageText, parsePackageManifest, verifyPackageManifest } from './package-manifest.js';
@@ -63,7 +63,7 @@ export async function migrateSkillStore(options: {
         identifier = manifest.canonicalId;
         skillName = describeSkill(decodePackageText(files.get('SKILL.md')!)).name;
         const existing = readHubLock(options.dir).installed[skillName];
-        const local = findSkillDirectories(options.dir).find(found => found.directory.endsWith(skillName));
+        const local = findSkillDirectories(options.dir).find(found => found.directory.endsWith(`${sep}${skillName}`));
         if (!existing && local) {
           const same = directoryDigest(local.directory) === manifest.rawManifestSha256;
           skills.push({ name: skillName, identifier, contentHash: manifest.rawManifestSha256, status: same ? 'already-present' : 'conflict' });
@@ -88,7 +88,6 @@ export async function migrateSkillStore(options: {
   }
   const complete = skills.every(skill => skill.status === 'written' || skill.status === 'already-present');
   if (complete) {
-    const { writeFileSync, mkdirSync } = await import('node:fs');
     mkdirSync(join(options.dir, '.hub'), { recursive: true });
     writeFileSync(migrationMarkerPath(options.dir), `${JSON.stringify({
       from: storePath, migratedAt: (options.now ?? (() => new Date()))().toISOString(), skills,

@@ -1,4 +1,5 @@
 import { isMap, parseDocument } from 'yaml';
+import { validateExternalSkillFrontmatter } from './catalog.js';
 
 /** One installed skill. Skills are guidance for the model and never grant or restrict tools. */
 export type LibrarySkill = {
@@ -122,4 +123,12 @@ export function linkedFiles(files: readonly string[]) {
     (groups[group] ??= []).push(path);
   }
   return groups;
+}
+
+/** Parse and validate the name and description of a SKILL.md. */
+export function describeSkill(markdown: string): { name: string; description: string } {
+  validateExternalSkillFrontmatter(markdown);
+  const [, frontmatter = ''] = frontmatterPattern.exec(markdown) ?? [];
+  const yaml = parseDocument(frontmatter);
+  return { name: String(yaml.get('name')), description: String(yaml.get('description')).trim() };
 }

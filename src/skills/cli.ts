@@ -67,7 +67,7 @@ function skillSource(id: string) {
 
 function safeJson(value: unknown, indent?: number): string {
   // JSON escapes ASCII control characters. Escape the remaining invisible and direction-changing characters too.
-  return JSON.stringify(value, null, indent).replace(/[\p{Cf}\p{Cc}  ]/gu, char => {
+  return JSON.stringify(value, null, indent).replace(/[\p{Cf}\p{Cc}\p{Zl}\p{Zp}]/gu, char => {
     if (char === '\n') return char;
     return char.split('').map(unit => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join('');
   });
