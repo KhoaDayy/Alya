@@ -256,6 +256,7 @@ export function createChatResponder(options: ChatResponseOptions) {
     let routeSettled = false;
     const routePromise = guard && timed('guard_route', () => guard.route(routeInput, turn))
       .finally(() => { routeSettled = true; });
+    routePromise?.catch(() => {});
     let recalled: Awaited<ReturnType<MemoryService['search']>> | undefined;
     const discordReads = await discordReadsPromise;
     if (!channelAllowed()) return;
@@ -419,14 +420,16 @@ export function createChatResponder(options: ChatResponseOptions) {
     if (routePromise && !routeSettled && canSpeculate && channelAllowed()) {
       const abort = new AbortController();
       const prepared = prepare(predictedRoute);
-      const gate = routePromise.then(value => value.status === 'ok' && sameRoute(value, predictedRoute));
-      speculative = { prepared, abort, result: run(prepared, { signal: abort.signal, gate }) };
+      const gate = routePromise.then(value => value.status === 'ok' && sameRoute(value, predictedRoute), () => false);
+      const result = run(prepared, { signal: abort.signal, gate });
+      // The provider can fail before the guard returns. Keep the original promise for the selected route.
+      result.catch(() => {});
+      speculative = { prepared, abort, result };
       timer?.mark('speculative_model', performance.now(), performance.now());
     }
     const route = routePromise && await routePromise;
     if (speculative && (route?.status !== 'ok' || !sameRoute(route, predictedRoute))) {
       speculative.abort.abort();
-      speculative.result.catch(() => {});
       speculative = undefined;
     }
     if (route?.status === 'blocked') return refuse('input');

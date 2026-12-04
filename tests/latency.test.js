@@ -51,9 +51,10 @@ test('chat requests go ahead of background AI work, which takes at most one slot
 });
 
 /** A fake router: route and reply-screen checks answer with the given scores, chat calls follow `model`. */
-async function harness(t, { routeMs = 0, routeScores = {}, model }) {
+async function harness(t, { routeMs = 0, routeScores = {}, model, modelStatus = 200 }) {
   const requests = [];
   const searches = [];
+  const events = [];
   let routeAnsweredAt;
   const server = createServer(async (request, response) => {
     let body = '';
@@ -69,6 +70,11 @@ async function harness(t, { routeMs = 0, routeScores = {}, model }) {
     const message = kind === 'model' ? await model(requests.filter(item => item.kind === 'model').length, parsed)
       : { content: JSON.stringify(screen ? { nsfw: 0 } : { nsfw: 0, needs_search: 0, wants_image: 0, needs_history: 0, ...routeScores }) };
     if (response.destroyed) return;
+    if (kind === 'model' && modelStatus !== 200) {
+      response.writeHead(modelStatus, { 'Content-Type': 'application/json' });
+      response.end(JSON.stringify({ error: { message: 'Provider unavailable' } }));
+      return;
+    }
     response.writeHead(200, { 'Content-Type': 'application/json' });
     response.end(JSON.stringify({ model: 'tencent/Hy4-flash', usage: { prompt_tokens: 10, completion_tokens: 2 }, choices: [{ message }] }));
   });
@@ -86,6 +92,7 @@ async function harness(t, { routeMs = 0, routeScores = {}, model }) {
   const stop = registerChat(client, {
     allowedGuildIds: new Set(['server']), channels, ledger, captionCache: createCaptionCache(db), router, soul: 'Alya',
     guard: createGuard(createRouterClient(router), ledger, deepInfraChatRoute), turnTimings,
+    onError() { events.push({ kind: 'error', at: performance.now() }); },
     routerTools: { canSearch: true, async search(query) { searches.push({ query, at: performance.now() }); return { status: 'ok', value: [] }; } },
   });
   t.after(async () => {
@@ -94,7 +101,6 @@ async function harness(t, { routeMs = 0, routeScores = {}, model }) {
     server.closeAllConnections?.();
     await new Promise(resolve => server.close(resolve));
   });
-  const events = [];
   const channel = {
     id: 'channel', isThread: () => false, permissionsFor: () => ({ has: () => true }),
     async sendTyping() { events.push({ kind: 'typing', at: performance.now() }); },
@@ -111,7 +117,7 @@ async function harness(t, { routeMs = 0, routeScores = {}, model }) {
         system: false, webhookId: null, mentions: { users: new Set([alyaId]), repliedUser: null }, inGuild: () => true,
         async reply(reply) { events.push({ kind: 'reply', at: performance.now(), content: reply.content }); return { createdTimestamp: Date.now() }; },
       });
-      for (let waited = 0; !events.some(event => event.kind === 'reply') && waited < 5_000; waited += 5) await delay(5);
+      for (let waited = 0; !events.some(event => event.kind === 'reply' || event.kind === 'error') && waited < 5_000; waited += 5) await delay(5);
       await delay(20);
       return { sentAt, reply: events.find(event => event.kind === 'reply')?.content };
     },
@@ -147,6 +153,17 @@ test('a slow input check runs alongside the first model call, and tools wait for
   assert.ok(session.searches[0].at >= session.routeAnsweredAt(), 'no tool runs before the verdict');
   assert.equal(session.requests.filter(request => request.kind === 'model').length, 2, 'the speculative call is reused');
   assert.ok(session.turnTimings.recent()[0].stages.some(stage => stage.stage === 'speculative_model'));
+});
+
+test('a speculative provider failure before the verdict reaches the turn error handler', async t => {
+  const session = await harness(t, { routeMs: 1500, model: () => ({}), modelStatus: 503 });
+  const { reply } = await session.send('chào Alya');
+  const [model] = session.requests.filter(request => request.kind === 'model');
+  const [error] = session.events.filter(event => event.kind === 'error');
+  assert.ok(model.at < session.routeAnsweredAt());
+  assert.ok(error.at >= session.routeAnsweredAt());
+  assert.equal(session.turnTimings.recent()[0].outcome, 'error');
+  assert.equal(reply, undefined);
 });
 
 test('a blocking verdict discards the speculative call before any tool runs', async t => {
