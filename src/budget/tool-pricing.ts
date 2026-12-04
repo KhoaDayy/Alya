@@ -26,8 +26,7 @@ export function toolRate(kind: ToolKind, model: string) {
 export function toolReservationPicos(kind: ToolKind, model: string, fallbackPicos?: number, routeKind?: WebRouteKind) {
   const rate = toolRate(kind, model);
   if (kind === 'image' || (routeKind !== 'combo' && rate !== undefined)) return rate;
-  if (fallbackPicos === undefined) return Math.max(...Object.values(toolRates[kind]));
-  if (Number.isSafeInteger(fallbackPicos) && fallbackPicos > 0) return fallbackPicos;
+  if (fallbackPicos !== undefined && Number.isSafeInteger(fallbackPicos) && fallbackPicos > 0) return fallbackPicos;
 }
 
 export function estimateImagePicos(images: number) {

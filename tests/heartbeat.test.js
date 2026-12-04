@@ -219,7 +219,7 @@ test('crossing 80 percent and hitting the AI limit emit no public heartbeat noti
   let time = origin;
   const store = createHeartbeatStore(db, () => time);
   store.create(settings, 'create');
-  const ledger = createUsageLedger(db, () => new Date(time));
+  const ledger = createUsageLedger(db, () => new Date(time), 5_000_000_000_000);
   const { month, limit } = ledger.summary();
   const usage = db.prepare(`
     INSERT INTO usage_ledger (month, created_at, guild_id, status, cost_picos) VALUES (?, ?, ?, 'settled', ?)

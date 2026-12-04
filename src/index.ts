@@ -1,5 +1,5 @@
 import { createUsageLedger } from './budget/ledger.js';
-import { readDiscordConfig, readJevConfig, readRouterConfig, readToolConfig } from './config.js';
+import { readBudgetLimit, readDiscordConfig, readJevConfig, readRouterConfig, readToolConfig } from './config.js';
 import { createChannelIncidents } from './db/channel-incidents.js';
 import { createChannelWhitelist } from './db/channel-whitelist.js';
 import { openDatabase } from './db/database.js';
@@ -78,7 +78,7 @@ async function main(): Promise<void> {
 
   try {
     const channels = createChannelWhitelist(db);
-    const ledger = createUsageLedger(db);
+    const ledger = createUsageLedger(db, undefined, readBudgetLimit());
     const trace = createToolTrace(db);
     const ai = router && createRouterClient(router);
     const jevConfig = ai && readJevConfig();

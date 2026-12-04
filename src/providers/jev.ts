@@ -82,12 +82,11 @@ export function createJev(
       const parsed = result.safeParse(payload);
       if (!parsed.success) return { status: 'unavailable' };
       const { model, usage, answers } = parsed.data;
-      const accounting = ledger.settleChat(hold.id, model, {
+      ledger.settleChat(hold.id, model, {
         prompt_tokens: usage.input_tokens,
         completion_tokens: 0,
         total_tokens: usage.input_tokens,
       });
-      if (accounting !== 'settled') return { status: 'unavailable' };
       if (!scope.isAllowed()) return { status: 'cancelled' };
 
       const values = z.record(z.string(), answer).safeParse(answers);

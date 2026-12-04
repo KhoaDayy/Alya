@@ -1,5 +1,5 @@
 import { createUsageLedger } from '../budget/ledger.js';
-import { readDatabasePath, readRouterConfig } from '../config.js';
+import { readBudgetLimit, readDatabasePath, readRouterConfig } from '../config.js';
 import { openDatabase } from '../db/database.js';
 import { errorSummary } from '../logging.js';
 import { createRouterClient } from '../providers/9router/client.js';
@@ -24,7 +24,7 @@ async function checkRouter(): Promise<void> {
   const client = createRouterClient(connection);
   const db = openDatabase(readDatabasePath());
   try {
-    const result = await completeChat(client, createUsageLedger(db), {
+    const result = await completeChat(client, createUsageLedger(db, undefined, readBudgetLimit()), {
       model,
       messages: [{
         role: 'user',
@@ -39,9 +39,6 @@ async function checkRouter(): Promise<void> {
     });
     if (result.status === 'limit') {
       console.error('Ngân sách tháng không đủ để gọi thử 9router.');
-      process.exitCode = 1;
-    } else if (result.status === 'unpriced') {
-      console.error('Kiểm tra model và bảng giá trong cấu hình 9router.');
       process.exitCode = 1;
     } else if (result.status !== 'ok' || !result.content) {
       console.error(`9router không trả về nội dung cho model ${model}.`);

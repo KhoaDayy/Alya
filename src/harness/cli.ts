@@ -21,6 +21,7 @@ const usage = `Usage: pnpm run harness:lab <command>
   report <run-id> [--store <directory>]
 
 The default store is data/harness-lab. Replays use scripted fixtures.
+Omit --max-usd to run without a dollar cap.
 --live enables 9router for the editor, composer and reflector and requires
 HARNESS_9ROUTER_API_KEY. HARNESS_9ROUTER_BASE_URL defaults to http://127.0.0.1:20128/v1.
 `;
@@ -34,7 +35,8 @@ const allowedFlags = {
 };
 class UsageError extends Error {}
 
-function parseLimit(value = '1') {
+function parseLimit(value: string | undefined) {
+  if (value === undefined) return null;
   const match = /^(\d{1,4})(?:\.(\d{1,12}))?(?![\s\S])/.exec(value);
   if (!match) throw new UsageError('--max-usd requires a positive decimal amount with up to 12 fractional digits');
   const picos = Number(match[1]) * picosPerUsd + Number((match[2] ?? '').padEnd(12, '0'));

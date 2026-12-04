@@ -106,7 +106,7 @@ test('defaults to mock mode even with router credentials and reports the complet
   assert.equal(report.mode, 'mock');
   assert.equal(report.status, 'baseline');
   assert.equal(report.digests.candidate, report.digests.baseline);
-  assert.equal(report.budget.limit, 1_000_000_000_000);
+  assert.equal(report.budget.limit, null);
   assert.equal(report.budget.requests, 0);
   assert.deepEqual(report.completedStages, stages);
   assertDigests(report);

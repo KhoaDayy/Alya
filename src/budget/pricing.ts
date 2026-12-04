@@ -1,7 +1,6 @@
 import type { CompletionUsage } from 'openai/resources/completions';
 
 export const picosPerUsd = 1_000_000_000_000;
-export const monthlyLimitPicos = 5 * picosPerUsd;
 export const internalChatOutputTokens = 512;
 export const deepInfraChatRoute = 'deepinfra/tencent/Hy4-flash';
 export const geminiVisionRoute = 'gemini/gemini-2.5-flash';
@@ -64,7 +63,7 @@ export function reserveAtRate(rate: typeof hy4, outputTokens = rate.maxOutputTok
 
 export const reservationPicos = reserveAtRate(hy4);
 
-export function priceChatUsage(usage: CompletionUsage | undefined, rate: typeof hy4) {
+export function chatTokens(usage: CompletionUsage | undefined) {
   if (!usage) return null;
   const input = usage.prompt_tokens;
   const output = usage.completion_tokens;
@@ -76,6 +75,13 @@ export function priceChatUsage(usage: CompletionUsage | undefined, rate: typeof 
   ) {
     return null;
   }
+  return { input, cached, output };
+}
+
+export function priceChatUsage(usage: CompletionUsage | undefined, rate: typeof hy4) {
+  const tokens = chatTokens(usage);
+  if (!tokens) return null;
+  const { input, cached, output } = tokens;
   if (input > rate.maxInputTokens || output > rate.maxOutputTokens) return 'unpriced';
   return {
     input,

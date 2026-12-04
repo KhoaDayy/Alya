@@ -71,24 +71,24 @@ test('web tools strip endpoint suffixes from route IDs before dispatch and prici
   assert.equal((await api.fetch('https://example.org/', scope)).status, 'ok');
   assert.deepEqual(requests, [
     ['/v1/search', 'brave', 0.005 * picosPerUsd],
-    ['/v1/web/fetch', 'team/fetch-combo', 0.001 * picosPerUsd],
+    ['/v1/web/fetch', 'team/fetch-combo', 0],
   ]);
 });
 
-for (const { kind, response, override, reserved, spent } of [
+for (const { kind, response, override, reserved = 0, spent, unpriced = 0 } of [
   { kind: 'search', response: { provider: 'brave-search', usage: { queries_used: 1, search_cost_usd: 0.001 } },
-    reserved: 0.007, spent: 0.001 },
+    spent: 0.001 },
   { kind: 'search', response: { provider: 'brave-search', usage: { queries_used: 2, search_cost_usd: 0.012 } },
-    reserved: 0.007, spent: 0.012 },
-  { kind: 'search', response: { provider: 'exa' }, reserved: 0.007, spent: 0.007 },
-  { kind: 'search', response: { provider: 'tavily', usage: { search_cost_usd: 0 } }, reserved: 0.007, spent: 0.007 },
-  { kind: 'search', response: { usage: { search_cost_usd: 0 } }, reserved: 0.007, spent: 0.007 },
+    spent: 0.012 },
+  { kind: 'search', response: { provider: 'exa' }, spent: 0.007 },
+  { kind: 'search', response: { provider: 'tavily', usage: { search_cost_usd: 0 } }, spent: 0, unpriced: 1 },
+  { kind: 'search', response: { usage: { search_cost_usd: 0 } }, spent: 0, unpriced: 1 },
   { kind: 'search', response: { provider: 'search-combo' }, override: '0.02', reserved: 0.02, spent: 0.02 },
   { kind: 'fetch', response: { provider: 'exa', usage: { fetch_cost_usd: null } },
     override: '0.003', reserved: 0.003, spent: 0.001 },
   { kind: 'fetch', response: { provider: 'jina-reader', usage: { fetch_cost_usd: 0 } },
-    reserved: 0.001, spent: 0.001 },
-  { kind: 'fetch', response: { usage: { fetch_cost_usd: 0.008 } }, reserved: 0.001, spent: 0.008 },
+    spent: 0, unpriced: 1 },
+  { kind: 'fetch', response: { usage: { fetch_cost_usd: 0.008 } }, spent: 0.008 },
   { kind: 'fetch', response: {}, override: '0.003', reserved: 0.003, spent: 0.003 },
 ]) {
   test(`${kind} combo reserves ${reserved} and settles ${spent} for provider ${response.provider ?? 'missing'}`, async t => {
@@ -112,15 +112,15 @@ for (const { kind, response, override, reserved, spent } of [
     assert.equal(result.status, 'ok');
     assert.equal(ledger.summary().spent, spent * picosPerUsd);
     assert.equal(ledger.summary().reserved, 0);
-    assert.equal(ledger.summary().unpriced, 0);
+    assert.equal(ledger.summary().unpriced, unpriced);
   });
 }
 
 test('a failed combo retains its reservation and settlement above the hold reduces the remaining budget', async t => {
   const db = openDatabase(':memory:');
   t.after(() => db.close());
-  const ledger = createUsageLedger(db);
-  const failed = createRouterTools({ ...config, searchModel: 'search-combo' }, ledger,
+  const ledger = createUsageLedger(db, undefined, 5 * picosPerUsd);
+  const failed = createRouterTools({ ...config, searchModel: 'search-combo', searchPricePicos: 0.007 * picosPerUsd }, ledger,
     async () => new Response(null, { status: 429 }));
   assert.equal((await failed.search('news', scope)).status, 'unavailable');
   assert.equal(ledger.summary().spent, 0);
@@ -157,7 +157,7 @@ test('explicit combo pricing overrides provider-name collisions for search and f
   assert.equal((await api.search('news', scope)).status, 'ok');
   assert.equal((await api.fetch('https://example.org/', scope)).status, 'unavailable');
   assert.deepEqual(requests, [
-    ['brave', 0.007 * picosPerUsd],
+    ['brave', 0],
     ['exa', 0.003 * picosPerUsd],
   ]);
   assert.equal(ledger.summary().spent, 0.005 * picosPerUsd);

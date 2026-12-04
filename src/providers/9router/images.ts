@@ -25,12 +25,13 @@ export function createRouterImageEndpoint(config: { imageModel?: string }, reque
   return function generate(prompt: string, scope: ToolScope) {
     return request('image', config.imageModel, scope, {
       prompt: `Create exactly one image. ${prompt}`, n: 1, size: '1024x1024', response_format: 'b64_json',
-    }, data => {
+    }, (data, directModel) => {
       const parsed = images.safeParse(data);
       if (!parsed.success) return {};
       const count = parsed.data.data.filter(item => item.b64_json).length;
       const first = parsed.data.data[0];
-      return { cost: estimateImagePicos(count), value: count === 1 && first ? decodingImage(first.b64_json) : undefined };
+      return { cost: directModel === undefined ? undefined : estimateImagePicos(count),
+        value: count === 1 && first ? decodingImage(first.b64_json) : undefined };
     });
   };
 }

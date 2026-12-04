@@ -15,7 +15,7 @@ export const harnessRunId = z.uuidv4();
 const inputsSchema = z.strictObject({
   suite: z.literal('pilot-v1'),
   mode: z.enum(['mock', 'live']),
-  limitPicos: z.int().positive(),
+  limitPicos: z.int().positive().nullable(),
   codeSha: z.string().regex(/^[a-f0-9]{40}$/).nullable(),
   digests: z.strictObject({
     baseline: sha256,

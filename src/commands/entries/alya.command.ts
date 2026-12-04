@@ -73,12 +73,12 @@ const command: SlashCommand = {
       const { month, spent, reserved, limit, unpriced } = ledger.summary();
       const usd = (picos: number) => `${(picos / picosPerUsd).toFixed(6)} USD`;
       const lines = [
-        `**Ngân sách chung tháng ${month}** · ${usd(limit)}`,
+        `**Sử dụng AI tháng ${month}**`,
         `Đã tính ${usd(spent)}`,
         `Đang giữ cho các lượt chưa chốt ${usd(reserved)}`,
-        `Còn lại ${usd(Math.max(limit - spent - reserved, 0))}`,
       ];
-      if (unpriced > 0) lines.push('Chat đã tạm dừng trong tháng vì không xác minh được giới hạn chi phí từ 9router.');
+      if (limit !== null) lines.push(`Hạn mức ${usd(limit)} · Còn lại ${usd(Math.max(limit - spent - reserved, 0))}`);
+      if (unpriced > 0) lines.push(`Chưa rõ chi phí của ${unpriced} lượt gọi.`);
       await reply(lines.join('\n'));
       return;
     }

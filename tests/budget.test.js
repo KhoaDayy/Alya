@@ -6,12 +6,13 @@ import { test } from 'node:test';
 import Database from 'better-sqlite3';
 import { APIConnectionTimeoutError } from 'openai';
 import { createHarnessUsageLedger, createUsageLedger } from '../dist/budget/ledger.js';
-import { deepInfraChatRoute, geminiVisionRoute, internalChatOutputTokens, monthlyLimitPicos, rateForRoute,
+import { deepInfraChatRoute, geminiVisionRoute, internalChatOutputTokens, picosPerUsd, rateForRoute,
   reservationPicos, reserveAtRate } from '../dist/budget/pricing.js';
 import { openDatabase } from '../dist/db/database.js';
 import { completeChat, userReplyRequestTokens } from '../dist/llm/completion.js';
 
 const harnessReservationPicos = reserveAtRate(rateForRoute(deepInfraChatRoute), internalChatOutputTokens);
+const monthlyLimitPicos = 5 * picosPerUsd;
 
 test('SQLite reserves across connections, charges actual cache usage and resets at local month start', () => {
   const directory = mkdtempSync(join(tmpdir(), 'alya-budget-'));
@@ -20,8 +21,8 @@ test('SQLite reserves across connections, charges actual cache usage and resets 
   const second = openDatabase(path);
   try {
     let time = new Date('2026-12-31T16:59:59.999Z');
-    const a = createUsageLedger(first, () => time);
-    const b = createUsageLedger(second, () => time);
+    const a = createUsageLedger(first, () => time, monthlyLimitPicos);
+    const b = createUsageLedger(second, () => time, monthlyLimitPicos);
     const possible = Math.floor(monthlyLimitPicos / reservationPicos);
     const reservations = Array.from({ length: possible }, () => a.reserveChat('guild', 'member'));
     assert.ok(reservations.every((entry) => entry.status === 'reserved'));
@@ -54,7 +55,7 @@ test('SQLite reserves across connections, charges actual cache usage and resets 
   }
 });
 
-test('missing usage retains its reservation and an unexpected model blocks further chat', (t) => {
+test('missing usage retains its reservation and an unexpected model does not block further chat', (t) => {
   const db = openDatabase(':memory:');
   t.after(() => db.close());
   const ledger = createUsageLedger(db);
@@ -64,7 +65,29 @@ test('missing usage retains its reservation and an unexpected model blocks furth
   assert.equal(ledger.summary().reserved, 2 * reservationPicos);
   assert.equal(ledger.settleChat(second.id, 'unexpected/model', {}), 'unpriced');
   assert.equal(ledger.summary().unpriced, 1);
-  assert.equal(ledger.reserveChat('guild', 'member').status, 'unpriced');
+  assert.equal(ledger.summary().reserved, reservationPicos);
+  assert.equal(ledger.reserveChat('guild', 'member').status, 'reserved');
+});
+
+test('uncapped chat accepts unlisted routes and records unknown costs and reported usage', async t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  const ledger = createUsageLedger(db);
+  assert.equal(ledger.summary().limit, null);
+  db.prepare("INSERT INTO usage_ledger (month, created_at, status, cost_picos) VALUES (?, 0, 'settled', ?)")
+    .run(ledger.summary().month, 6 * picosPerUsd);
+  const router = { chat: { completions: { async create(body) {
+    assert.equal(body.max_tokens, 4_096);
+    return { model: 'new/model', usage: { prompt_tokens: 100, completion_tokens: 20 },
+      choices: [{ message: { content: 'OK' } }] };
+  } } } };
+  for (const model of ['custom-route', deepInfraChatRoute]) {
+    const reply = await completeChat(router, ledger, { model, guildId: 'guild', userId: 'member', messages: [], userReply: true });
+    assert.equal(reply.content, 'OK');
+  }
+  assert.equal(ledger.summary().spent, 6 * picosPerUsd);
+  assert.equal(ledger.summary().unpriced, 2);
+  assert.deepEqual(db.prepare("SELECT completion_tokens FROM usage_ledger WHERE status = 'unpriced' ORDER BY id").pluck().all(), [20, 20]);
 });
 
 test('vision reserves at the Gemini rate and accepts the documented successor under the same rate', (t) => {

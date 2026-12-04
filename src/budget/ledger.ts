@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import type { CompletionUsage } from 'openai/resources/completions';
 import { createUsageRepository } from '../db/usage-ledger.js';
-import { deepInfraChatRoute, internalChatOutputTokens, monthlyLimitPicos, priceChatUsage, rateForRoute, reserveAtRate } from './pricing.js';
+import { chatTokens, deepInfraChatRoute, internalChatOutputTokens, priceChatUsage, rateForRoute, reserveAtRate } from './pricing.js';
 import { toolReservationPicos } from './tool-pricing.js';
 import type { ToolKind, WebRouteKind } from './tool-pricing.js';
 
@@ -19,33 +19,34 @@ const monthFormat = new Intl.DateTimeFormat('sv-SE', {
 });
 const dayFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short' });
 
-export function createUsageLedger(db: Database.Database, now = () => new Date()) {
+export function createUsageLedger(db: Database.Database, now = () => new Date(), limit: number | null = null) {
   const repository = createUsageRepository(db);
   function summary(timestamp = now()) {
     const month = monthFormat.format(timestamp);
     const totals = repository.totals(month);
     if (!totals) throw new Error('Usage totals missing');
-    return { month, ...totals, limit: monthlyLimitPicos };
+    return { month, ...totals, limit };
   }
 
-  function reserveCost(timestamp: Date, guildId: string | null, userId: string | null, route: string, cost: number) {
-    const { month, spent, reserved, unpriced } = summary(timestamp);
-    if (unpriced > 0) return { status: 'unpriced' as const };
-    if (spent + reserved + cost > monthlyLimitPicos) return { status: 'limit' as const };
-    const id = repository.reserve(month, timestamp.getTime(), guildId, userId, route, cost);
+  function reserveCost(timestamp: Date, guildId: string | null, userId: string | null, route: string, cost?: number) {
+    const month = monthFormat.format(timestamp);
+    if (limit !== null && cost !== undefined) {
+      const { spent, reserved } = summary(timestamp);
+      if (cost > limit - spent - reserved) return { status: 'limit' as const };
+    }
+    const id = repository.reserve(month, timestamp.getTime(), guildId, userId, route, cost ?? 0);
     return { status: 'reserved' as const, id };
   }
   const reserveChat = repository.immediate((guildId: string | null, userId: string | null, route: string = deepInfraChatRoute,
     maxOutputTokens?: number) => {
     const rate = rateForRoute(route);
-    if (!rate) return { status: 'unpriced' as const };
-    const output = maxOutputTokens ?? rate.maxOutputTokens;
-    if (!Number.isSafeInteger(output) || output < 0 || output > rate.maxOutputTokens) return { status: 'unpriced' as const };
-    return reserveCost(now(), guildId, userId, route, reserveAtRate(rate, output));
+    const output = maxOutputTokens ?? rate?.maxOutputTokens ?? 0;
+    const cost = rate && Number.isSafeInteger(output) && output >= 0 && output <= rate.maxOutputTokens
+      ? reserveAtRate(rate, output) : undefined;
+    return reserveCost(now(), guildId, userId, route, cost);
   });
   const reserveTool = repository.immediate((guildId: string, userId: string, kind: ToolKind, model: string, fallbackPicos?: number, routeKind?: WebRouteKind) => {
     const cost = toolReservationPicos(kind, model, fallbackPicos, routeKind);
-    if (cost === undefined) return { status: 'unpriced' as const };
     const timestamp = now();
     const day = dayFormat.format(timestamp);
     const bucket = kind === 'image' ? 'image' : 'web';
@@ -61,10 +62,10 @@ export function createUsageLedger(db: Database.Database, now = () => new Date())
     reserveChat,
     settleChatEstimate: repository.settleEstimate,
     reserveTool,
-    settleTool(id: number | bigint, cost: number) {
+    settleTool(id: number | bigint, cost: number | undefined) {
       const pending = repository.reservation(id);
       if (!pending) return 'settled';
-      if (!Number.isSafeInteger(cost) || cost < 0) {
+      if (cost === undefined || !Number.isSafeInteger(cost) || cost < 0) {
         repository.markUnpriced(id, pending.model);
         return 'unpriced';
       }
@@ -75,8 +76,8 @@ export function createUsageLedger(db: Database.Database, now = () => new Date())
       const pending = repository.reservation(id);
       if (!pending) return 'settled';
       const bill = chatBill(pending.model ?? deepInfraChatRoute, model, usage);
-      if (bill === 'unpriced' || (bill && bill.cost > pending.cost)) {
-        repository.markUnpriced(id, typeof model === 'string' ? model : null);
+      if (bill === 'unpriced') {
+        repository.markUnpriced(id, typeof model === 'string' ? model : pending.model, chatTokens(usage));
         return 'unpriced';
       }
       if (!bill) {
@@ -95,8 +96,8 @@ type HarnessUsageStatus = 'reserved' | 'settled' | 'missing-usage' | 'unpriced';
 type HarnessTotals = { spent: number; reserved: number; requests: number; missingUsage: number; unpriced: number };
 
 /** Open a single run's ledger on its dedicated lab database. Amounts are in pico-USD. */
-export function createHarnessUsageLedger(db: Database.Database, limit: number, now = () => new Date()) {
-  if (!Number.isSafeInteger(limit) || limit <= 0) throw new Error('Invalid harness budget cap');
+export function createHarnessUsageLedger(db: Database.Database, limit: number | null, now = () => new Date()) {
+  if (limit !== null && (!Number.isSafeInteger(limit) || limit <= 0)) throw new Error('Invalid harness budget cap');
   db.exec(`
     CREATE TABLE IF NOT EXISTS harness_budget (
       id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -114,9 +115,11 @@ export function createHarnessUsageLedger(db: Database.Database, limit: number, n
       completion_tokens INTEGER
     );
   `);
-  db.prepare('INSERT OR IGNORE INTO harness_budget VALUES (1, ?)').run(limit);
+  // The original table requires an integer. Zero represents no dollar cap.
+  const savedLimit = limit ?? 0;
+  db.prepare('INSERT OR IGNORE INTO harness_budget VALUES (1, ?)').run(savedLimit);
   const config = db.prepare<[], { limit_picos: number }>('SELECT limit_picos FROM harness_budget WHERE id = 1').get();
-  if (config?.limit_picos !== limit) throw new Error('Harness budget cap differs from the saved run');
+  if (config?.limit_picos !== savedLimit) throw new Error('Harness budget cap differs from the saved run');
 
   const totals = db.prepare<[], HarnessTotals>(`
     SELECT COALESCE(SUM(CASE WHEN status = 'settled' THEN cost_picos END), 0) AS spent,
@@ -148,7 +151,7 @@ export function createHarnessUsageLedger(db: Database.Database, limit: number, n
       if (!rate || unpriced) return { status: 'unpriced' as const };
       if (missingUsage) return { status: 'missing-usage' as const };
       const cost = reserveAtRate(rate, internalChatOutputTokens);
-      if (cost > limit - spent - reserved || requests >= harnessRequestLimit) return { status: 'limit' as const };
+      if ((limit !== null && cost > limit - spent - reserved) || requests >= harnessRequestLimit) return { status: 'limit' as const };
       const id = insert.run(now().getTime(), route, cost).lastInsertRowid;
       return { status: 'reserved' as const, id };
     }).immediate,

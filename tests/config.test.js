@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { readDiscordConfig, readRouterConfig, readToolConfig } from '../dist/config.js';
+import { readBudgetLimit, readDiscordConfig, readRouterConfig, readToolConfig } from '../dist/config.js';
 
 test('Discord config validates and deduplicates guild IDs', () => {
   assert.deepEqual(readDiscordConfig({
@@ -59,10 +59,17 @@ test('router config requires the Alya key and accepts the priced DeepInfra route
     () => readRouterConfig({ AI_API_KEY: 'test-key', AI_BASE_URL: 'file:///v1' }),
     /AI_BASE_URL/,
   );
-  assert.throws(
-    () => readRouterConfig({ AI_API_KEY: 'test-key', AI_CHAT_MODEL: 'alya-chat' }),
-    /AI_CHAT_MODEL/,
-  );
+  const custom = readRouterConfig({ AI_API_KEY: 'test-key', AI_CHAT_MODEL: 'alya-chat', AI_VISION_MODEL: 'custom/vision' });
+  assert.equal(custom.chatModel, 'alya-chat');
+  assert.equal(custom.visionModel, 'custom/vision');
+  assert.equal(readToolConfig({ AI_IMAGE_MODEL: 'custom/image' }).imageModel, 'custom/image');
+});
+
+test('monthly budget configuration is optional and accepts a positive USD cap', () => {
+  assert.equal(readBudgetLimit({}), null);
+  assert.equal(readBudgetLimit({ BUDGET_MONTHLY_USD: '' }), null);
+  assert.equal(readBudgetLimit({ BUDGET_MONTHLY_USD: '2.50' }), 2_500_000_000_000);
+  assert.throws(() => readBudgetLimit({ BUDGET_MONTHLY_USD: '0' }), /BUDGET_MONTHLY_USD/);
 });
 
 test('web tool config accepts 9router combos, provider routes and optional fallback prices', () => {
