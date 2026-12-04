@@ -231,7 +231,7 @@ function installLocked(input: InstallInput): { name: string; entry: HubLockEntry
     source: input.source,
     identifier: input.identifier,
     pin: input.pin,
-    category: installPath.includes('/') ? installPath.split('/')[0]! : 'general',
+    category: current?.category ?? (input.adoptPath && !input.adoptPath.includes('/') ? 'general' : skillCategory.data),
     install_path: installPath,
     upstream_name: upstreamName,
     content_hash: contentHash,

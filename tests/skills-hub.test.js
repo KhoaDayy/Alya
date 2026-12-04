@@ -324,6 +324,21 @@ test('migration adopts a matching copy in place and exposes it as hub content', 
   assert.equal(turn.tainted(), true);
 });
 
+test('migration adopts a matching copy under a mixed-case directory without invalidating the hub lock', async t => {
+  const storePath = legacyStore(t, [{ name: 'alpha', category: 'research', body: 'Stored' }]);
+  const dir = temp(t);
+  const path = join(dir, 'Research', 'alpha', 'SKILL.md');
+  mkdirSync(join(dir, 'Research', 'alpha'), { recursive: true });
+  writeFileSync(path, '---\nname: alpha\ndescription: Mô tả alpha\n---\nStored\n');
+
+  const result = await migrateSkillStore({ dir, storePath });
+  assert.equal(result.status, 'migrated');
+  const entry = readHubLock(dir).installed.alpha;
+  assert.equal(entry.category, 'research');
+  assert.equal(entry.install_path, 'Research/alpha');
+  assert.equal(openFileSkills({ dir, external: [] }).list()[0].source, 'hub');
+});
+
 test('migration flags an older legacy pin and preserves the installed filesystem copy', async t => {
   const storePath = legacyStore(t, [{ name: 'alpha', category: 'research', body: 'Old body' }]);
   const dir = temp(t);
