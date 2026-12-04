@@ -2,10 +2,13 @@ import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
-import { ButtonStyle, ComponentType, DiscordAPIError, Events, MessageFlags, MessageType, PermissionFlagsBits, PermissionsBitField } from 'discord.js';
+import { ButtonStyle, ChannelType, ComponentType, DiscordAPIError, Events, MessageFlags, MessageType, PermissionFlagsBits, PermissionsBitField } from 'discord.js';
 import { createUsageLedger } from '../dist/budget/ledger.js';
 import { deepInfraChatRoute, geminiVisionRoute } from '../dist/budget/pricing.js';
 import { createChannelWhitelist } from '../dist/db/channel-whitelist.js';
+import { createDiscordActionStore } from '../dist/db/discord-actions.js';
+import { createHeartbeatManager } from '../dist/heartbeat/manage.js';
+import { createHeartbeatStore } from '../dist/heartbeat/store.js';
 import { openDatabase } from '../dist/db/database.js';
 import { registerChat } from '../dist/discord/chat.js';
 import { componentReplyText } from '../dist/discord/reply-presentation.js';
@@ -423,4 +426,68 @@ test('a label picked on an untrusted card cannot unlock URL reading or image gen
   assert.equal(offered[1].content, label);
   assert.equal(offered[1].tools.includes('image_generate'), true);
   assert.equal(fetch.mock.callCount(), 1);
+});
+
+test('a reminder proposed in a picked turn can be confirmed by the picker, and only by the picker', async t => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  const channels = createChannelWhitelist(db);
+  channels.add('server', 'channel');
+  const store = createHeartbeatStore(db);
+  const actions = createDiscordActionStore(db);
+  const heartbeat = createHeartbeatManager(store, channels, new Set(['linh', 'minh']), actions);
+  const all = new PermissionsBitField(PermissionsBitField.All);
+  const channel = { id: 'channel', guildId: 'server', type: ChannelType.GuildText, isThread: () => false, isSendable: () => true,
+    permissionsFor: () => all };
+  const guild = { id: 'server', members: { me: { id: 'alya' }, fetch: async options => {
+    const id = typeof options === 'string' ? options : options.user;
+    return { id, displayName: id };
+  } }, channels: { fetch: async () => channel, cache: new Map() } };
+  const proposals = [];
+  const card = { id: '40', guildId: 'server', channelId: 'channel', guild, channel, author: { id: 'alya' }, components: [],
+    inGuild: () => true,
+    async reply(options) {
+      // Discord's reply references the message it was sent to: here, the clarify card.
+      const proposal = { id: String(70 + proposals.length), reference: { messageId: '40' }, ...options,
+        edit: async edit => { proposal.edited = edit; } };
+      proposals.push(proposal);
+      return proposal;
+    } };
+  const ui = createUiStateStore();
+  const results = [];
+  const tasks = [];
+  const interactions = createUiInteractions({
+    store: ui, isAllowed: () => true,
+    respond: async (trigger, _alyaId, _parent, _allowed, request) => {
+      const tool = heartbeat.tool(trigger, () => request.picked.untrusted);
+      const command = tool.prepare(JSON.stringify({ action: 'create', interval_minutes: 60, instruction: 'Nhắc đọc sách.' }));
+      results.push(command.status === 'ok' ? await command.run() : command);
+    },
+    submit: (_turn, task) => { tasks.push(task()); return true; },
+  });
+  const id = ui.create(binding, [{ kind: 'reply', text: 'Nhắc tớ mỗi giờ' }], 'untrusted');
+  ui.bind(id, '40');
+  await interactions.handle({ id: '44', createdTimestamp: Date.now(), customId: uiCustomId(id, 0), guildId: 'server',
+    channelId: 'channel', user: { id: 'linh' }, message: card, memberPermissions: all, inGuild: () => true,
+    update: async () => {}, reply: async () => assert.fail('pick refused') }, 'alya');
+  await Promise.all(tasks);
+  assert.equal(proposals.length, 1, 'the untrusted pick needs confirmation');
+  assert.equal(store.list('server').length, 0);
+  const confirmId = proposals[0].edited.components[0].components[0].custom_id;
+
+  const edits = [];
+  const denied = [];
+  const press = (actor, customId = confirmId) => heartbeat.handleButton({
+    id: `click-${actor}`, customId, guildId: 'server', channelId: 'channel', guild, user: { id: actor },
+    message: { id: proposals[0].id, reference: proposals[0].reference }, inCachedGuild: () => true,
+    deferUpdate: async () => {}, editReply: async value => { edits.push(value); },
+    reply: async value => { denied.push(value); }, followUp: async value => { denied.push(value); },
+  }, new AbortController().signal);
+  await press('minh');
+  await press('linh', confirmId.replace(/[0-9a-f]{8}-/, '00000000-'));
+  assert.equal(denied.length, 2, 'a foreign or forged confirmation is refused');
+  assert.equal(store.list('server').length, 0);
+  await press('linh');
+  assert.equal(store.list('server').length, 1, 'the picker confirms the reminder');
+  assert.match(edits.at(-1).content, /Đã thực hiện/);
 });
