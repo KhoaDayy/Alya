@@ -22,7 +22,6 @@ export function createMemoryService(options: {
   const extract = createMemoryExtractor(router, ledger, model);
   let pending: Promise<unknown> = Promise.resolve();
   const remembering = new Map<string, Promise<boolean>>();
-  const notifying = new Set<string>();
   const mutations = <T>(run: () => Promise<T>): Promise<T> => {
     const task = pending.then(run);
     pending = task.catch(() => {});
@@ -55,12 +54,11 @@ export function createMemoryService(options: {
   async function save(
     rows: ArchiveMessage[],
     isAllowed: () => boolean,
-    savedUsers: Set<string>,
     explicit?: ReturnType<typeof rememberRequest>,
   ) {
     const facts = await extract(rows, () => isAllowed() && rows.every(isLive), explicit);
     const first = rows[0];
-    if (facts.length === 0 || !first) return;
+    if (facts.length === 0 || !first) return false;
     const approved = await guard?.memoryCandidates(facts.map(fact => fact.quote), {
       guildId: first.guildId,
       userId: explicit ? first.userId : null,
@@ -76,22 +74,9 @@ export function createMemoryService(options: {
       const stillAllowed = () => isAllowed() && isLive(source);
       if (await mutations(async () => stillAllowed() && store.add(source, fact.scope, source.messageId, fact.quote, stillAllowed))) {
         written.add(key);
-        savedUsers.add(source.userId);
       }
     }
-  }
-
-  async function notice(scope: MemberScope, send: () => Promise<void>) {
-    const key = `${scope.guildId}:${scope.userId}`;
-    const state = archive.state(scope);
-    if (state.disabled || state.notified || notifying.has(key) || !canAccess(scope)) return;
-    notifying.add(key);
-    try {
-      await send();
-      archive.markNotice(scope);
-    } finally {
-      notifying.delete(key);
-    }
+    return written.size > 0;
   }
 
   return {
@@ -104,15 +89,13 @@ export function createMemoryService(options: {
       if (!explicit || looksSensitive(source.content) || !isAllowed()) return false;
       let attempt = remembering.get(source.messageId);
       if (!attempt) {
-        const savedUsers = new Set<string>();
-        attempt = save([source], isAllowed, savedUsers, explicit)
-          .then(() => savedUsers.size > 0)
+        attempt = save([source], isAllowed, explicit)
           .finally(() => { remembering.delete(source.messageId); });
         remembering.set(source.messageId, attempt);
       }
       return await attempt && isAllowed();
     },
-    async review(review: ReturnType<Archive['due']>[number], notify: (userId: string) => Promise<void>, canRead = () => true) {
+    async review(review: ReturnType<Archive['due']>[number], canRead = () => true) {
       const stillIdle = () => canRead() && canAccess(review) && archive.reviewIsCurrent(review);
       if (!stillIdle()) return;
       const rows = archive.reviewMessages(review).filter(row => !rememberRequest(row.content));
@@ -120,16 +103,7 @@ export function createMemoryService(options: {
       if (guard && !await guard.worthReviewing(rows.map(row => row.content.slice(0, 400)), {
         guildId: review.guildId, userId: null, isAllowed: () => stillIdle() && rows.every(isLive),
       })) return;
-      const savedUsers = new Set<string>();
-      try {
-        await save(rows, stillIdle, savedUsers);
-      } finally {
-        // New chat can end the review while previously committed facts still need a notice.
-        for (const userId of savedUsers) {
-          if (!canRead()) break;
-          await notice({ ...review, userId }, () => notify(userId));
-        }
-      }
+      await save(rows, stillIdle);
     },
     async search(scope: MemberScope, query: string, canRead = () => true) {
       if (!query.trim() || looksSensitive(query)) return;
@@ -152,7 +126,6 @@ export function createMemoryService(options: {
       if (!isAllowed()) return;
       return { personal: relevant(found.personal), shared: relevant(found.shared) };
     },
-    notice,
     list: (scope: Pick<MemberScope, 'guildId' | 'userId'>) => mutations(() => store.list(scope)),
     forget(scope: Pick<MemberScope, 'guildId' | 'userId'>) {
       archive.forget(scope);
