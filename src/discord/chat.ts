@@ -26,6 +26,21 @@ export function registerChat(
     isChannelAllowed: (guildId, channelId) => channels.has(guildId, channelId),
   }) : undefined;
   const respond = createChatResponder({ ...options, discordActionPolicy });
+  /** Tools this deployment can offer, used to apply metadata.hermes conditions to /skill choices. */
+  const configuredTool = (name: string): boolean => {
+    switch (name) {
+      case 'web_search': return Boolean(options.routerTools?.canSearch);
+      case 'web_extract': return Boolean(options.routerTools?.canFetch);
+      case 'image_generate': return Boolean(options.routerTools?.canGenerate);
+      case 'inspect_message_images': return options.router.visionEnabled;
+      case 'remember': case 'search_history': case 'recent_history': return Boolean(options.memory);
+      case 'heartbeat_manage': return Boolean(options.heartbeat);
+      case 'discord_get_server_info': case 'discord_get_member_info': return Boolean(discordActionPolicy);
+      case 'search_recent_messages': case 'clarify': case 'get_calendar_date': case 'weather_forecast':
+      case 'skills_list': case 'skill_view': return true;
+      default: return false;
+    }
+  };
   const queue = createChatQueue();
 
   async function onMessage(message: Message): Promise<void> {
@@ -70,7 +85,7 @@ export function registerChat(
     }
     const name = interaction.options.getString('name', true);
     const request = interaction.options.getString('request')?.trim() ?? '';
-    if (!skillChoices(options.skills, name).some(choice => choice.value === name)) {
+    if (!skillChoices(options.skills, name, { toolAvailable: configuredTool }).some(choice => choice.value === name)) {
       await interaction.reply({ ...privateReply, content: 'Tớ không tìm thấy skill này. Chọn một tên trong danh sách gợi ý nhé.' });
       return;
     }
@@ -102,7 +117,7 @@ ${request}` : ''}`, allowedMentions: { parse: [] },
     if (alyaId && interaction.inGuild() && allowedGuildIds.has(interaction.guildId)) {
       try {
         if (interaction.isAutocomplete() && interaction.commandName === skillCommand.name) {
-          await answerSkillAutocomplete(interaction, options.skills);
+          await answerSkillAutocomplete(interaction, options.skills, { toolAvailable: configuredTool });
           return;
         }
         if (interaction.isChatInputCommand() && interaction.commandName === skillCommand.name) {

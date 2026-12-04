@@ -50,6 +50,7 @@ export function storedSkillLibrary(store: ReadonlySkillStore): SkillLibrary {
           ...described,
           category,
           digest: lock.rawManifestSha256,
+          source: 'hub',
           files: [...files.keys()].filter(path => path !== 'SKILL.md').sort(),
           read: path => path === 'SKILL.md' ? entry : decode(files.get(path)),
         });

@@ -333,3 +333,33 @@ test('a corrupt skill store warns and leaves skills off', async t => {
   assert.equal(await openStoredSkills({ path }), undefined);
   assert.deepEqual(warnings, ['Không mở được kho skill ở chế độ chỉ đọc.']);
 });
+
+test('only hub-installed skill content taints a turn, never the index, skills_list or bundled skills', async () => {
+  const hub = { ...skill({ name: 'hub-skill' }), source: 'hub' };
+  const bundled = { ...skill({ name: 'bundled-skill' }), source: 'bundled' };
+  const turn = createTurnSkills({ library: library(hub, bundled), toolAvailable: () => true, platform: 'linux' });
+  const tool = name => turn.tools.find(entry => entry.definition.function.name === name);
+  await tool('skills_list').execute('{}');
+  assert.equal(turn.tainted(), false);
+  await tool('skill_view').execute(JSON.stringify({ name: 'bundled-skill' }));
+  assert.equal(turn.tainted(), false);
+  await tool('skill_view').execute(JSON.stringify({ name: 'hub-skill' }));
+  assert.equal(turn.tainted(), true);
+  const preloaded = createTurnSkills({ library: library(hub, bundled), toolAvailable: () => true, platform: 'linux' });
+  preloaded.preload(['hub-skill']);
+  assert.equal(preloaded.tainted(), true);
+});
+
+test('/skill choices apply Hermes conditions with the configured tools and reuse one snapshot', () => {
+  const fallback = skill({ name: 'curl-search', frontmatter: 'metadata:\n  hermes:\n    fallback_for_tools: [web_search]\n' });
+  const needsImages = skill({ name: 'draw', frontmatter: 'metadata:\n  hermes:\n    requires_tools: [image_generate]\n' });
+  let reads = 0;
+  const counted = { list: () => { reads++; return [summarize, fallback, needsImages]; } };
+  const withWeb = name => name === 'web_search';
+  assert.deepEqual(skillChoices(counted, '', { toolAvailable: withWeb, now: () => 0 }).map(choice => choice.value), ['summarize']);
+  skillChoices(counted, 'su', { toolAvailable: withWeb, now: () => 1_000 });
+  assert.equal(reads, 1, 'keystrokes within 30 s reuse the snapshot');
+  const later = skillChoices(counted, '', { toolAvailable: () => false, now: () => 31_000 }).map(choice => choice.value);
+  assert.equal(reads, 2);
+  assert.deepEqual(later, ['curl-search', 'summarize']);
+});

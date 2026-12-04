@@ -313,18 +313,17 @@ export function createChatResponder(options: ChatResponseOptions) {
         }
       },
     }) : undefined;
-    if (skills) {
-      // The skill index and any loaded SKILL.md are third-party text.
-      hasUntrustedInput = true;
-      for (const tool of skills.tools) registry.register(tool);
-    }
+    for (const tool of skills?.tools ?? []) registry.register(tool);
     const canContinue = turn.isAllowed;
     const promptTools = registry.definitions.map(tool => withToolDescription(tool, describeTool(tool.function.name)));
     const messages = buildChatPrompt(message, alyaId, soul, history, imagesByMessage, sections, preparedImages, canInspectImages,
       canReadArchive() && recalled ? recalled : undefined, Boolean(memory), Boolean(explicit), route,
       promptTools,
       skills?.index, replyChain.map(entry => entry.id));
-    if (skills && request.skills?.length) messages.push(...skills.preload(request.skills));
+    if (skills && request.skills?.length) {
+      messages.push(...skills.preload(request.skills));
+      if (skills.tainted()) hasUntrustedInput = true;
+    }
     const useVision = Boolean(preparedImages?.primaryUrl);
     const result = await runChatTurn(router, ledger, {
       model: useVision ? options.router.visionModel : options.router.chatModel,
@@ -357,7 +356,11 @@ export function createChatResponder(options: ChatResponseOptions) {
       return { code, message: 'Không thể cung cấp nội dung từ công cụ này.' };
     }, undefined, {
       formatToolResult: input => {
-        if (input.result.status !== 'error' && input.toolName !== 'get_calendar_date') hasUntrustedInput = true;
+        // Skill tools taint the turn only when they load hub-installed content.
+        if (input.result.status !== 'error' && !['get_calendar_date', 'skills_list', 'skill_view'].includes(input.toolName)) {
+          hasUntrustedInput = true;
+        }
+        if (skills?.tainted()) hasUntrustedInput = true;
         const formatted = formatToolResult(input);
         if (input.toolName === 'search_history' && input.result.status === 'ok') archiveHistory?.grantMatches(formatted.content);
         return formatted;

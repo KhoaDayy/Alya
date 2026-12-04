@@ -7,6 +7,11 @@ export type LibrarySkill = {
   readonly category: string;
   /** Digest of the installed bundle, recorded in the tool trace. */
   readonly digest?: string;
+  /**
+   * Where the skill came from. Content installed from a hub is third-party text, so loading it marks the turn as having
+   * untrusted input. Skills shipped with Alya and skills the operator wrote do not.
+   */
+  readonly source: 'hub' | 'bundled' | 'local';
   /** Relative POSIX paths of the files next to SKILL.md. */
   readonly files: readonly string[];
   /** Read SKILL.md or a listed file as UTF-8. Returns undefined for a missing or binary file. */
