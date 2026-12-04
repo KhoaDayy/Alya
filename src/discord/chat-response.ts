@@ -38,6 +38,11 @@ import { buildDiscordReply, compactSourceLinks, discordMessageLimit, isSourceLis
 import { createResearchTools } from './research-tools.js';
 import { asksForRawOutput, renderStructuredReply } from './structured-reply.js';
 import { asksForChannelRecap, createTurnSkills } from './turn-skills.js';
+import { sendUiCard } from './ui-interactions.js';
+import { clarifyUi } from '../ui/schema.js';
+import type { UiMessage } from '../ui/schema.js';
+import type { UiStateStore, UiTrust } from '../ui/state.js';
+import type { PickedTurn } from './ui-interactions.js';
 import { ChannelType, PermissionFlagsBits } from 'discord.js';
 import type { Message, MessageReplyOptions } from 'discord.js';
 
@@ -108,6 +113,8 @@ export type ChatResponseOptions = {
   trace?: ToolTrace;
   discordActionPolicy?: DiscordActionPolicy;
   skills?: SkillLibrary;
+  /** Backs reply cards with buttons. Without it, every reply is plain text. */
+  uiState?: UiStateStore;
 };
 
 /** Extra context for one turn. */
@@ -116,6 +123,8 @@ export type ChatTurnRequest = {
   readonly skills?: readonly string[];
   /** Collects stage timings; the caller stores them. */
   readonly timer?: TurnTimer;
+  /** Set when the user picked an option on a reply card instead of typing. */
+  readonly picked?: PickedTurn;
 };
 
 type RouteFlags = { needsWeb: boolean; wantsImage: boolean; uncertain: boolean; canSearchHistory: boolean };
@@ -177,16 +186,18 @@ export function createChatResponder(options: ChatResponseOptions) {
     const memory = options.memory && canReadArchive() ? options.memory : undefined;
     const archiveHistory = memory && createArchiveHistory(memory.archive, scope, message.createdTimestamp, canReadArchiveHistory);
     const text = memoryText(message, alyaId);
-    const send = async (chunk: string, participated = true, image?: GeneratedImage, followup = false) => {
+    const send = async (
+      chunk: string, participated = true, image?: GeneratedImage, followup = false, card?: { ui: UiMessage; trust: UiTrust },
+    ) => {
       if (!channelAllowed()) return;
-      const payload = {
-        ...buildDiscordReply(chunk, image),
-        allowedMentions: { parse: [], repliedUser: false },
-      } satisfies MessageReplyOptions;
+      const deliver = (body: MessageReplyOptions) => {
+        const payload = { ...body, allowedMentions: { parse: [], repliedUser: false } } satisfies MessageReplyOptions;
+        return followup ? message.channel.send(payload) : message.reply({ ...payload, failIfNotExists: true });
+      };
       const sendStarted = performance.now();
-      const reply = followup
-        ? await message.channel.send(payload)
-        : await message.reply({ ...payload, failIfNotExists: true });
+      const reply = card && options.uiState
+        ? await sendUiCard(options.uiState, card.ui, scope, card.trust, chunk, deliver)
+        : await deliver(buildDiscordReply(chunk, image));
       timer?.mark('send', sendStarted);
       if (participated) memory?.archive.participated(scope, message.createdTimestamp, reply.createdTimestamp);
     };
@@ -198,7 +209,8 @@ export function createChatResponder(options: ChatResponseOptions) {
     if (!heartbeat?.isAdmin(message.author.id) && heartbeatRequest(text)) {
       return send('Lịch heartbeat chỉ admin của Alya mới quản lý được nhé.', false);
     }
-    const explicit = memory && rememberRequest(text);
+    // A picked label is not a typed instruction, so it never asks Alya to remember.
+    const explicit = memory && !request.picked && rememberRequest(text);
     const currentSource = { ...scope, messageId: message.id, createdAt: message.createdTimestamp, content: text };
     const canRemember = () => canReadArchive() && Boolean(memory?.canRemember(currentSource));
     let saved = false;
@@ -251,7 +263,9 @@ export function createChatResponder(options: ChatResponseOptions) {
     if (!channelAllowed()) return;
     const hasImagesToInspect = [...imagesByMessage.keys()].some(id => id !== message.id && id !== source?.id);
     const canInspectImages = vision.enabled && hasImagesToInspect;
-    let hasUntrustedInput = history.some(entry => entry.author.id !== message.author.id) || Boolean(preparedImages);
+    // A pick from a card built on untrusted input stays untrusted.
+    let hasUntrustedInput = history.some(entry => entry.author.id !== message.author.id) || Boolean(preparedImages) ||
+      Boolean(request.picked?.untrusted);
     const heartbeatTool = heartbeat?.tool(message, () => hasUntrustedInput);
     let blockedTool = false;
     const researchRouter = options.routerTools;
@@ -479,10 +493,13 @@ export function createChatResponder(options: ChatResponseOptions) {
       const last = completeReplyPrefix(chunks[maxReplyMessages - 1]!, lastReplyContentLimit);
       chunks[maxReplyMessages - 1] = last ? `${last}\n\n${incompleteReply}` : incompleteReply;
     }
+    // A clarify question with options is shown as a card the user can tap; the screened text stays as its fallback.
+    const ui = chunks.length === 1 && !generated ? clarifyUi(chunks[0]!, research?.clarifyOptions()) : undefined;
+    const card = ui && { ui, trust: hasUntrustedInput ? 'untrusted' as const : 'user' as const };
     for (const [index, chunk] of chunks.entries()) {
       if (disclosedMetadata.size && !(await Promise.all([...disclosedMetadata].map(check => check()))).every(Boolean)) return;
       if (!canContinue()) return;
-      await send(chunk, true, index === 0 ? generated : undefined, index > 0);
+      await send(chunk, true, index === 0 ? generated : undefined, index > 0, card);
     }
   };
 }

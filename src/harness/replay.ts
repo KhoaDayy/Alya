@@ -13,7 +13,9 @@ export type ReplayWorkerData = ReplayInput & { chatGuidance?: ChatGuidance };
 
 export type ReplayResult = {
   fixtureId: string;
-  replies: { targetId: string | null; content: string }[];
+  /** `cardId` and `choices` are set when the reply was a card with buttons. */
+  replies: { targetId: string | null; content: string; cardId?: string; choices?: string[] }[];
+  refusedPicks: number;
   toolTrace: (StoredRun & { call: Call | undefined })[];
   modelRequests: { messages: ChatCompletionMessageParam[]; offered: string[]; tools: ChatCompletionTool[] }[];
   blocked: string[];
@@ -63,6 +65,28 @@ export function checkReplay(fixture: HarnessFixture, result: ReplayResult): stri
     for (const value of excludes) if (actual.includes(value)) issues.push(`${label}: unexpected ${JSON.stringify(value)}`);
   };
   check(result.fixtureId, fixture.id, 'fixture ID');
+  if (expect.choices) check(result.replies[0]?.choices, expect.choices, 'card choices');
+  if (expect.refusedPicks !== undefined) check(result.refusedPicks, expect.refusedPicks, 'refused picks');
+  if (expect.pickedTurn) {
+    const cardId = result.replies[0]?.cardId;
+    const picked = result.modelRequests.find(request => {
+      const content = request.messages[1]?.content;
+      if (!cardId || typeof content !== 'string') return false;
+      try {
+        return (JSON.parse(content) as { replyChain?: string[] }).replyChain?.[0] === cardId;
+      } catch {
+        return false;
+      }
+    });
+    if (!picked) issues.push('picked turn: no model request continued from the card');
+    else {
+      const transcript = JSON.parse(picked.messages[1]!.content as string) as { message?: { content?: string } };
+      check(transcript.message?.content, expect.pickedTurn.content, 'picked turn content');
+      for (const name of expect.pickedTurn.notOffered ?? []) {
+        if (picked.offered.includes(name)) issues.push(`picked turn: unexpected tool offered: ${name}`);
+      }
+    }
+  }
   check(result.replies.length, expect.replyCount, 'reply count');
   if (result.replies.length) check(result.replies[0]?.targetId, fixture.input.id, 'first reply target');
   check(result.modelRequests.length, fixture.adapters.model.length, 'model requests');

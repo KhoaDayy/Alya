@@ -2,7 +2,8 @@ import { EventEmitter } from 'node:events';
 import {
   ChannelType, Collection, DiscordAPIError, Events, MessageType, PermissionFlagsBits, PermissionsBitField, RESTJSONErrorCodes,
 } from 'discord.js';
-import type { Client, Message, MessageCreateOptions, MessageReplyOptions } from 'discord.js';
+import type { APIMessageTopLevelComponent, Client, Message, MessageCreateOptions, MessageReplyOptions } from 'discord.js';
+import { componentReplyText } from '../discord/reply-presentation.js';
 import type { ReplayInput } from './fixtures.js';
 import type { ReplayResult } from './replay.js';
 
@@ -15,6 +16,10 @@ export function createReplayDiscord({ input, state }: ReplayInput) {
   const gateway = Object.assign(new EventEmitter(), { user: { id: alyaId } });
   const sender = { id: input.userId, displayName: input.name };
   const bot = { id: alyaId, displayName: 'Alya' };
+  let card: (Message<true> & { customIds: string[] }) | undefined;
+  let refusedPicks = 0;
+  let replied!: () => void;
+  const firstReply = new Promise<void>(resolve => { replied = resolve; });
   const cachedPermissions = new PermissionsBitField(state.historyAllowed
     ? [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory] : []);
   const freshPermissions = new PermissionsBitField(cachedPermissions.bitfield);
@@ -46,7 +51,10 @@ export function createReplayDiscord({ input, state }: ReplayInput) {
   const freshChannel = { ...channel, permissionsFor: () => freshPermissions };
   const guild = {
     id: guildId,
-    members: { me: bot, fetch: async ({ user }: { user: string }) => user === sender.id ? sender : null },
+    members: {
+      me: bot,
+      fetch: async (options: string | { user: string }) => (typeof options === 'string' ? options : options.user) === sender.id ? sender : null,
+    },
     channels: { fetch: async (id: string) => id === channelId ? freshChannel : null },
   };
 
@@ -68,15 +76,44 @@ export function createReplayDiscord({ input, state }: ReplayInput) {
       attachments: new Map(),
       inGuild: () => true,
       async reply(options: MessageReplyOptions) {
-        if (!trigger || typeof options.content !== 'string' || options.files?.length) {
-          throw new Error('Replay recorded an unexpected Discord reply');
-        }
+        if (!trigger || options.files?.length) throw new Error('Replay recorded an unexpected Discord reply');
+        // Signal after the sender has recorded the card's message ID, which happens once this reply resolves.
+        setTimeout(replied, 0);
+        if (typeof options.content !== 'string') return recordCard(row, options);
         replies.push({ targetId: row.id, content: options.content });
         return { createdTimestamp: Date.parse(row.at) + replies.length };
       },
     };
     // The gateway and REST stand-ins implement only the Message surface used by chat.
     return message as unknown as Message<true>;
+  }
+
+  /** Records a Components V2 card as its history text and button labels, and returns it as a message that can be replied to. */
+  function recordCard(row: { id: string; at: string }, options: MessageReplyOptions) {
+    if (card || !options.components?.length) throw new Error('Replay recorded an unexpected Discord reply');
+    const raw = options.components.map(component =>
+      ('toJSON' in component ? component.toJSON() : component) as APIMessageTopLevelComponent);
+    const buttons = raw.flatMap((component): readonly object[] => 'components' in component ? component.components : [])
+      .flatMap(item => {
+        const { custom_id: customId, label } = item as { custom_id?: string; label?: string };
+        return customId && label ? [{ id: customId, label }] : [];
+      });
+    const id = String(BigInt(row.id) + 1n);
+    const createdTimestamp = Date.parse(row.at) + 1;
+    replies.push({ targetId: row.id, content: componentReplyText(raw), cardId: id, choices: buttons.map(button => button.label) });
+    const sent = Object.assign(messageFor({ id, userId: alyaId, name: 'Alya', text: '', at: new Date(createdTimestamp).toISOString(),
+      replyTo: row.id, storedIn: 'discord' }, false), {
+      components: raw.map(component => ({ ...component, toJSON: () => component })),
+      customIds: buttons.map(button => button.id),
+      async reply(answer: MessageReplyOptions) {
+        if (typeof answer.content !== 'string' || answer.files?.length) throw new Error('Replay recorded an unexpected Discord reply');
+        replies.push({ targetId: id, content: answer.content });
+        return { createdTimestamp: createdTimestamp + replies.length };
+      },
+    });
+    card = sent;
+    messages.set(id, sent);
+    return sent;
   }
 
   for (const row of state.messages) {
@@ -88,10 +125,33 @@ export function createReplayDiscord({ input, state }: ReplayInput) {
     client: gateway as unknown as Client,
     replies,
     revokeHistory: () => { freshPermissions.remove(PermissionFlagsBits.ReadMessageHistory); },
+    refusedPicks: () => refusedPicks,
     async deliver() {
       const message = messageFor(input, true);
       // Await the event listener so queue.close can drain the submitted turn, even after fetchParent awaits.
       for (const listener of gateway.listeners(Events.MessageCreate)) await listener(message);
+      if (input.picks) {
+        // The turn runs in the chat queue; press buttons only once Alya has answered the trigger.
+        const timeout = new Promise<void>(resolve => { setTimeout(resolve, 5_000).unref(); });
+        await Promise.race([firstReply, timeout]);
+      }
+      for (const { index, userId = input.userId } of input.picks ?? []) {
+        const pressed = card;
+        const customId = pressed?.customIds[index];
+        if (!pressed || !customId) {
+          throw new Error(`Replay pick ${index} has no matching button; first reply: ${JSON.stringify(replies[0]?.content.slice(0, 120))}`);
+        }
+        const interaction = {
+          customId, guildId, channelId, user: { id: userId }, message: pressed,
+          memberPermissions: new PermissionsBitField([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages]),
+          inGuild: () => true, isButton: () => true, isAutocomplete: () => false, isChatInputCommand: () => false,
+          isUserContextMenuCommand: () => false,
+          update: async () => {},
+          reply: async () => { refusedPicks++; },
+          followUp: async () => { refusedPicks++; },
+        };
+        for (const listener of gateway.listeners(Events.InteractionCreate)) await listener(interaction);
+      }
     },
   };
 }

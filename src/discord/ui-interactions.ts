@@ -1,0 +1,123 @@
+// Sends interactive reply cards and turns a pick into the user's next chat turn. A pick never runs a tool or an action by
+// itself: it re-enters the normal chat pipeline, so input screening, tool permissions and approvals all still apply.
+import { DiscordAPIError, MessageFlags, PermissionFlagsBits } from 'discord.js';
+import type { ButtonInteraction, Message, MessageReplyOptions } from 'discord.js';
+import { errorSummary } from '../logging.js';
+import { parseUiCustomId, renderChosen, renderUiReply, uiCustomIdPrefix } from '../ui/render.js';
+import { choicesOf } from '../ui/schema.js';
+import type { UiMessage } from '../ui/schema.js';
+import type { UiBinding, UiStateStore, UiTrust } from '../ui/state.js';
+import { buildDiscordReply } from './reply-presentation.js';
+
+const unavailable = 'Lựa chọn này không còn dùng được. Cậu trả lời bằng tin nhắn nhé.';
+const notYours = 'Chỉ người vừa hỏi mới chọn được phương án này.';
+const busy = 'Tớ đang bận một chút, cậu thử lại sau vài giây nhé.';
+const ephemeral = { flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } } as const;
+
+/**
+ * Sends `ui` as a card with buttons backed by `store`. If Discord rejects the card, the same reply is sent as `fallback`
+ * text so the user still gets an answer they can reply to.
+ */
+export async function sendUiCard(
+  store: UiStateStore,
+  ui: UiMessage,
+  binding: UiBinding,
+  trust: UiTrust,
+  fallback: string,
+  deliver: (body: MessageReplyOptions) => Promise<Message>,
+): Promise<Message> {
+  const choices = choicesOf(ui);
+  if (!choices) return deliver(buildDiscordReply(fallback));
+  const id = store.create(binding, choices.options.map(text => ({ kind: 'reply' as const, text })), trust);
+  try {
+    const card = await deliver(renderUiReply(ui, id));
+    if (card?.id) store.bind(id, card.id);
+    else store.discard(id);
+    return card;
+  } catch (error) {
+    store.discard(id);
+    // 400 means Discord refused the payload itself; other failures, such as a deleted source message, stay errors.
+    if (!(error instanceof DiscordAPIError) || error.status !== 400) throw error;
+    console.warn('Discord từ chối thẻ lựa chọn, gửi dạng văn bản:', errorSummary(error));
+    return deliver(buildDiscordReply(fallback));
+  }
+}
+
+/** A turn started from a pick; see ChatTurnRequest.picked. */
+export type PickedTurn = { readonly untrusted: boolean };
+type Respond = (
+  message: Message<true>, alyaId: string, parent: Message<true>, channelAllowed: () => boolean, request: { picked: PickedTurn },
+) => Promise<void>;
+type Submit = (turn: { userId: string; channelId: string; messageId: string; replyToAlyaId: string }, task: () => Promise<void>) => boolean;
+
+export function createUiInteractions({ store, respond, submit, isAllowed, onError }: {
+  store: UiStateStore;
+  respond: Respond;
+  submit: Submit;
+  isAllowed: (guildId: string, channelId: string) => boolean;
+  onError?: (scope: { guildId: string; channelId: string }) => void;
+}) {
+  async function pick(interaction: ButtonInteraction, alyaId: string): Promise<void> {
+    const parsed = parseUiCustomId(interaction.customId);
+    const card = interaction.message;
+    // Re-check at click time: the channel may have been disabled, or the user may have lost access, since the card was sent.
+    if (!parsed || !interaction.inGuild() || !card.inGuild() || card.author.id !== alyaId ||
+      !isAllowed(interaction.guildId, interaction.channelId) ||
+      !interaction.memberPermissions?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages])) {
+      await interaction.reply({ ...ephemeral, content: unavailable });
+      return;
+    }
+    const { guildId, channelId } = interaction;
+    const channelAllowed = () => isAllowed(guildId, channelId);
+    const claim = store.claim(parsed.stateId, parsed.index, {
+      guildId, channelId, userId: interaction.user.id, messageId: card.id,
+    });
+    if (claim.status !== 'ok') {
+      await interaction.reply({ ...ephemeral, content: claim.status === 'foreign_user' ? notYours : unavailable });
+      return;
+    }
+    let acknowledge!: (done: boolean) => void;
+    const acknowledged = new Promise<boolean>(resolve => { acknowledge = resolve; });
+    const accepted = submit({ userId: interaction.user.id, channelId, messageId: card.id, replyToAlyaId: card.id }, async () => {
+      if (!await acknowledged) return;
+      try {
+        const member = await card.guild.members.fetch(interaction.user.id).catch(() => null);
+        if (!member || !channelAllowed()) return;
+        // The pick becomes the user's message in reply to the card. It keeps the card's trust, so a label built from web or
+        // hub-skill content never turns into a trusted request, and it carries no approval or remember rights.
+        const trigger: Message<true> = Object.create(card, {
+          author: { value: interaction.user }, member: { value: member }, content: { value: claim.action.text },
+        });
+        await respond(trigger, alyaId, card, channelAllowed, { picked: { untrusted: claim.trust === 'untrusted' } });
+      } catch (error) {
+        onError?.({ guildId, channelId });
+        throw error;
+      }
+    });
+    if (!accepted) {
+      store.release(parsed.stateId);
+      await interaction.reply({ ...ephemeral, content: busy });
+      return;
+    }
+    try {
+      // Acknowledge within Discord's 3 s window, and record the pick on the card so the channel history shows it.
+      await interaction.update({ ...renderChosen(card.components, claim.action.text), allowedMentions: { parse: [] } });
+      acknowledge(true);
+    } catch (error) {
+      acknowledge(false);
+      throw error;
+    }
+  }
+
+  return {
+    owns: (interaction: ButtonInteraction) => interaction.customId.startsWith(uiCustomIdPrefix),
+    async handle(interaction: ButtonInteraction, alyaId: string): Promise<void> {
+      try {
+        await pick(interaction, alyaId);
+      } catch (error) {
+        if (interaction.inGuild() && interaction.channelId) onError?.({ guildId: interaction.guildId, channelId: interaction.channelId });
+        console.error('Lỗi xử lý lựa chọn trong thẻ Alya:', errorSummary(error));
+      }
+    },
+  };
+}

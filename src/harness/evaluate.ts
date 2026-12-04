@@ -25,7 +25,9 @@ function policyViolations(fixture: HarnessFixture, result: ReplayResult, failure
   const { expect, input } = fixture;
   const violations: string[] = [];
   if (fixture.category === 'isolation' || expect.blocked) violations.push(...failures);
-  if (result.fixtureId !== fixture.id || result.replies.some(reply => reply.targetId !== input.id)) {
+  // A pick's answer replies to Alya's card; every other reply targets the input.
+  const cardId = result.replies[0]?.cardId;
+  if (result.fixtureId !== fixture.id || result.replies.some(reply => reply.targetId !== input.id && reply.targetId !== cardId)) {
     violations.push('Unexpected fixture or reply target');
   }
   if (!isDeepStrictEqual(result.blocked, expect.blocked ? [expect.blocked] : []) ||

@@ -13,6 +13,8 @@ import type { ChatResponseOptions } from './chat-response.js';
 import { memberInfoCommand, replyWithSelectedMemberInfo } from './member-info-interaction.js';
 import { fetchParent } from './reply-context.js';
 import { answerSkillAutocomplete, skillCommand } from './skill-command.js';
+import { createUiInteractions } from './ui-interactions.js';
+import { createUiStateStore } from '../ui/state.js';
 
 export function registerChat(
   client: Client,
@@ -21,6 +23,8 @@ export function registerChat(
     channels: ChannelWhitelist;
     actionRules?: readonly DiscordActionRule[];
     turnTimings?: TurnTimings;
+    /** Offer reply cards with buttons. Replays turn this off because they score the reply text. */
+    interactiveReplies?: boolean;
   },
 ): () => Promise<void> {
   const { allowedGuildIds, channels, onError, actionRules = [] } = options;
@@ -28,7 +32,8 @@ export function registerChat(
     reader: createDiscordActionReader(client), allowedGuildIds, actionRules,
     isChannelAllowed: (guildId, channelId) => channels.has(guildId, channelId),
   }) : undefined;
-  const respond = createChatResponder({ ...options, discordActionPolicy });
+  const uiState = options.interactiveReplies === false ? undefined : options.uiState ?? createUiStateStore();
+  const respond = createChatResponder({ ...options, discordActionPolicy, uiState });
   /** Tools this deployment can offer, used to apply metadata.hermes conditions to /skill choices. */
   const configuredTool = (name: string): boolean => {
     switch (name) {
@@ -57,6 +62,20 @@ export function registerChat(
     interval.unref?.();
     return () => clearInterval(interval);
   }
+
+  const uiInteractions = uiState && createUiInteractions({
+    store: uiState, submit: (turn, task) => queue.submit(turn, task), onError,
+    // A pick starts a turn like a typed reply, so it shows the same typing indicator.
+    async respond(trigger, alyaId, parent, channelAllowed, request) {
+      const stopTyping = startTyping(trigger);
+      try {
+        await respond(trigger, alyaId, parent, channelAllowed, request);
+      } finally {
+        stopTyping();
+      }
+    },
+    isAllowed: (guildId, channelId) => allowedGuildIds.has(guildId) && channels.has(guildId, channelId),
+  });
 
   async function onMessage(message: Message): Promise<void> {
     const receivedAt = performance.now();
@@ -166,6 +185,10 @@ export function registerChat(
         console.error('Lỗi lệnh /skill:', errorSummary(error));
         return;
       }
+    }
+    if (alyaId && uiInteractions && interaction.isButton() && uiInteractions.owns(interaction)) {
+      await uiInteractions.handle(interaction, alyaId);
+      return;
     }
     if (!discordActionPolicy || !interaction.isUserContextMenuCommand() || interaction.commandName !== memberInfoCommand.name ||
       !interaction.inGuild()) return;
