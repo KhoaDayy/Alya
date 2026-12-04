@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve, sep } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import Database from 'better-sqlite3';
 import { z } from 'zod';
 import { validateExternalSkillFrontmatter } from './catalog.js';
 import { describeSkill } from './library.js';
-import { findSkillByName, listSkillFiles } from './fs-library.js';
-import { decodePackageText, packageContentDigest, sha256, verifyPackageManifest } from './package-manifest.js';
+import { findSkillByName } from './fs-library.js';
+import { decodePackageText, normalizePackagePath, PACKAGE_LIMITS, packageContentDigest, sha256, verifyPackageManifest } from './package-manifest.js';
 import type { PackageFile, PackageManifest, SkillPackage } from './package-manifest.js';
 import { scanSkillPackage, scannerVersion, skillCapabilities } from './static-scan.js';
 import type { ScanFinding } from './static-scan.js';
@@ -69,9 +69,30 @@ export function writeHubLock(dir: string, lock: HubLock): void {
   writeAtomic(hubLockPath(dir), `${JSON.stringify({ ...lock, installed: sorted, migrated: [...new Set(lock.migrated)].sort() }, null, 2)}\n`);
 }
 
-/** Read the files of a skill directory as package files. */
+/** Read the package inventory independently of the runtime linked-file discovery limits. */
 export function readSkillDirectory(directory: string): PackageFile[] {
-  return listSkillFiles(directory, { includeHidden: true }).map(path => ({ path, bytes: readFileSync(join(directory, ...path.split('/'))) }));
+  const files: PackageFile[] = [];
+  let totalBytes = 0;
+  function walk(current: string) {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      if (!entry.isDirectory() && !entry.isFile()) continue;
+      const target = join(current, entry.name);
+      const path = normalizePackagePath(relative(directory, target).split(sep).join('/'));
+      if (entry.isDirectory()) {
+        walk(target);
+        continue;
+      }
+      const size = statSync(target).size;
+      if (files.length >= PACKAGE_LIMITS.fileCount || size > PACKAGE_LIMITS.fileBytes || totalBytes + size > PACKAGE_LIMITS.totalBytes) {
+        throw new SkillHubError('Skill directory exceeds package limits.');
+      }
+      const bytes = readFileSync(target);
+      totalBytes += bytes.byteLength;
+      files.push({ path, bytes });
+    }
+  }
+  walk(directory);
+  return files;
 }
 
 export function directoryDigest(directory: string): string {

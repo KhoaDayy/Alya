@@ -342,6 +342,25 @@ test('uninstalling a hub skill that is also bundled stays uninstalled after the 
   assert.equal(existsSync(join(session.dir, 'translation', 'translate')), false);
 });
 
+test('hub install and SQLite migration verify files deeper than the runtime discovery limit', async t => {
+  const path = 'references/one/two/three/four/five/six/deep.md';
+  const extra = [{ path, bytes: Buffer.from('Deep reference') }];
+  const pkg = bundle({ extra });
+  const session = cli(t, async () => pkg);
+  const installed = await session.run('install', id, '--version', '1.0.0');
+  assert.equal(installed.code, 0, installed.stderr);
+  assert.equal(directoryDigest(join(session.dir, 'general', 'translate')), pkg.manifest.rawManifestSha256);
+  assert.deepEqual((await session.run('check', '--json')).json().map(item => item.status), ['ok']);
+  assert.ok(!openFileSkills({ dir: session.dir, external: [] }).list()[0].files.includes(path));
+
+  const storePath = legacyStore(t, [{ name: 'deep', category: 'research', body: 'Migrated body', extra }]);
+  const dir = temp(t);
+  assert.equal((await migrateSkillStore({ dir, storePath })).status, 'migrated');
+  const migrated = readHubLock(dir).installed.deep;
+  assert.equal(directoryDigest(join(dir, migrated.install_path)), migrated.content_hash);
+  assert.equal(readFileSync(join(dir, migrated.install_path, path), 'utf8'), 'Deep reference');
+});
+
 test('a package with a dotfile installs and checks clean, and a local folder with the same frontmatter name blocks it', async t => {
   const withDotfile = cli(t, async request => bundle({ version: request.version, extra: [{ path: '.editorconfig', bytes: Buffer.from('root = true') }] }));
   const installed = await withDotfile.run('install', id, '--version', '1.0.0');

@@ -31,12 +31,8 @@ export function readSkillText(path: string): string | undefined {
   }
 }
 
-/** Relative POSIX paths of the regular files inside a skill directory, skipping hidden entries and links. */
-/**
- * Relative POSIX paths of the regular files inside a skill directory, skipping links. The runtime hides dotfiles; digests
- * include them so an installed package that ships one still matches its manifest.
- */
-export function listSkillFiles(directory: string, options: { includeHidden?: boolean } = {}): string[] {
+/** Runtime linked files, skipping hidden entries and links and limiting discovery depth. */
+export function listSkillFiles(directory: string): string[] {
   const files: string[] = [];
   const walk = (current: string, depth: number) => {
     let entries;
@@ -46,7 +42,7 @@ export function listSkillFiles(directory: string, options: { includeHidden?: boo
       return;
     }
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      if ((hidden(entry.name) && !(options.includeHidden && entry.name !== '.git')) || files.length >= skillFileLimits.files) continue;
+      if (hidden(entry.name) || files.length >= skillFileLimits.files) continue;
       const path = join(current, entry.name);
       if (entry.isDirectory() && depth < skillFileLimits.depth) walk(path, depth + 1);
       else if (entry.isFile()) files.push(relative(directory, path).split(sep).join('/'));
