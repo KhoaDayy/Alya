@@ -972,6 +972,12 @@ test('both 9router HTTP paths receive abort signals and Discord sends a fallback
   const { db, ledger, trace } = setup(t);
   const webStarted = deferred();
   const synthesisStarted = deferred();
+  const estimateSettled = deferred();
+  const settleEstimate = ledger.settleChatEstimate;
+  t.mock.method(ledger, 'settleChatEstimate', id => {
+    settleEstimate(id);
+    estimateSettled.resolve();
+  });
   const timeout = new AbortController();
   const nativeTimeout = AbortSignal.timeout;
   t.mock.method(AbortSignal, 'timeout', ms => ms === 15_000 ? timeout.signal : nativeTimeout(ms));
@@ -1006,14 +1012,17 @@ test('both 9router HTTP paths receive abort signals and Discord sends a fallback
   assert.equal(modelSignal.aborted, false);
   const pendingModels = db.prepare("SELECT model FROM usage_ledger WHERE status = 'reserved' ORDER BY id").pluck();
   assert.deepEqual(pendingModels.all(), ['search:brave', deepInfraChatRoute]);
+  const inFlightEstimate = db.prepare("SELECT cost_picos FROM usage_ledger WHERE status = 'reserved' AND model = ?").pluck().get(deepInfraChatRoute);
+  const spentBeforeTimeout = ledger.summary().spent;
   t.mock.timers.tick(userReplyTimeoutMs);
   await running;
   assert.equal(modelSignal.aborted, true);
   assert.equal(send.mock.callCount(), 3);
   assert.deepEqual(replies.map(reply => reply.content), ['Tớ chưa trả lời được lúc này.']);
   assert.deepEqual(traceCodes(trace), [['web_search', 'timeout', 1, false]]);
-  assert.ok(ledger.summary().spent > 0);
-  assert.deepEqual(pendingModels.all(), ['search:brave', deepInfraChatRoute]);
+  await estimateSettled.promise;
+  assert.equal(ledger.summary().spent, spentBeforeTimeout + inFlightEstimate);
+  assert.deepEqual(pendingModels.all(), ['search:brave']);
 });
 
 test('Discord permits repeat heartbeat reads and stops a timed-out write before late channel verification', { timeout: 5_000 }, async t => {

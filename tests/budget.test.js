@@ -148,7 +148,7 @@ test('completion reserves the requested output and settles actual usage above 51
   }
 });
 
-test('user reply accounting retains dispatched requests with unknown usage', async t => {
+test('user reply accounting settles dispatched requests at the estimate when usage is missing', async t => {
   const db = openDatabase(':memory:');
   t.after(() => db.close());
   const ledger = createUsageLedger(db);
@@ -162,7 +162,8 @@ test('user reply accounting retains dispatched requests with unknown usage', asy
   assert.equal(create.mock.callCount(), 0);
   assert.equal(ledger.summary().reserved, 0);
   await assert.rejects(completeChat(router, ledger, request), error => error === timeout);
-  assert.equal(ledger.summary().reserved, cost);
+  assert.equal(ledger.summary().spent, cost);
+  assert.equal(ledger.summary().reserved, 0);
 
   const controller = new AbortController();
   create.mock.mockImplementationOnce(async (_body, { signal }) => {
@@ -170,7 +171,12 @@ test('user reply accounting retains dispatched requests with unknown usage', asy
     signal.throwIfAborted();
   });
   await assert.rejects(completeChat(router, ledger, { ...request, signal: controller.signal }), { name: 'AbortError' });
-  assert.equal(ledger.summary().reserved, 2 * cost);
+  assert.equal(ledger.summary().spent, 2 * cost);
+  assert.equal(ledger.summary().reserved, 0);
+
+  create.mock.mockImplementationOnce(async () => ({ model: request.model, choices: [{ message: { content: 'OK' } }] }));
+  assert.equal((await completeChat(router, ledger, request)).status, 'ok');
+  assert.equal(ledger.summary().spent, 3 * cost);
 
   const late = new AbortController();
   create.mock.mockImplementationOnce(async () => {
@@ -179,6 +185,7 @@ test('user reply accounting retains dispatched requests with unknown usage', asy
       choices: [{ message: { content: 'Late reply.' } }] };
   });
   assert.deepEqual(await completeChat(router, ledger, { ...request, signal: late.signal }), { status: 'cancelled' });
-  assert.equal(ledger.summary().reserved, 2 * cost);
-  assert.equal(ledger.summary().spent, 12_620_000);
+  assert.equal(ledger.summary().reserved, 0);
+  assert.equal(ledger.summary().spent, 3 * cost + 12_620_000);
+  assert.deepEqual(db.prepare('SELECT completion_tokens FROM usage_ledger ORDER BY id').pluck().all(), [null, null, null, 20]);
 });

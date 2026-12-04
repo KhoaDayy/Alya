@@ -59,6 +59,7 @@ export function createUsageLedger(db: Database.Database, now = () => new Date())
   return {
     summary,
     reserveChat,
+    settleChatEstimate: repository.settleEstimate,
     reserveTool,
     settleTool(id: number | bigint, cost: number) {
       const pending = repository.reservation(id);
