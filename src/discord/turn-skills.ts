@@ -50,7 +50,6 @@ export function createTurnSkills(input: {
     '</available_skills>'].join('\n');
   const loaded = new Set<string>();
   let lastDigest: string | undefined;
-  let tainted = false;
 
   function open(name: string, filePath?: string): ToolResult {
     const skill = byName.get(name);
@@ -68,7 +67,6 @@ export function createTurnSkills(input: {
     if (content === undefined) return stateToolError('unavailable', 'Không đọc được tệp này dưới dạng văn bản.');
     loaded.add(name);
     lastDigest = skill.digest;
-    if (skill.source === 'hub') tainted = true;
     if (filePath !== undefined) return { status: 'ok', data: { name, file_path: filePath, content } };
     const files = linkedFiles(skill.files);
     return {
@@ -98,23 +96,26 @@ export function createTurnSkills(input: {
     names,
     has: (name: string) => byName.has(name),
     loaded: (): ReadonlySet<string> => loaded,
-    /** True once hub-installed skill content entered the turn. The index and skills_list never do this. */
-    tainted: () => tainted,
+    /** The index sends hub-installed descriptions to the model before it opens any skill. */
+    hasUntrustedIndex: skills.some(skill => skill.source === 'hub'),
     /** Digest of the skill opened by the latest successful skill_view call. */
     get lastDigest() { return lastDigest; },
     /** Messages that record skill_view calls the user asked for before the model starts, as /skill does. */
-    preload(requested: readonly string[]): ChatCompletionMessageParam[] {
-      return requested.filter(name => byName.has(name)).flatMap((name, position) => {
+    preload(requested: readonly string[]): ChatCompletionMessageParam[] | undefined {
+      const messages: ChatCompletionMessageParam[] = [];
+      for (const [position, name] of requested.entries()) {
         const id = `skill-preload-${position + 1}`;
         const result = open(name);
+        if (result.status !== 'ok') return;
         const { content } = formatToolResult({
           toolName: 'skill_view', result, resultLimitBytes: 24 * 1024, remainingTurnBytes: 24 * 1024,
         });
-        return [
+        messages.push(
           { role: 'assistant', content: null, tool_calls: [{ id, type: 'function', function: { name: 'skill_view', arguments: JSON.stringify({ name }) } }] },
           { role: 'tool', tool_call_id: id, content },
-        ] satisfies ChatCompletionMessageParam[];
-      });
+        );
+      }
+      return messages;
     },
   };
 }

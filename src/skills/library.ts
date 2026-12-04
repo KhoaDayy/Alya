@@ -95,7 +95,7 @@ export function isSkillVisible(
   toolAvailable: (name: string) => boolean,
   platform = currentSkillPlatform(),
 ): boolean {
-  const toolsetAvailable = (name: string) => (skillToolsets[name] ?? []).some(toolAvailable);
+  const toolsetAvailable = (name: string) => Object.hasOwn(skillToolsets, name) && skillToolsets[name]!.some(toolAvailable);
   if (conditions.platforms.length && !conditions.platforms.includes(platform)) return false;
   if (!conditions.requiresTools.every(toolAvailable)) return false;
   if (!conditions.requiresToolsets.every(toolsetAvailable)) return false;

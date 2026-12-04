@@ -255,6 +255,14 @@ test('/skill preloads the named skill as a completed skill_view before the model
   assert.equal(await session.send('Hello', { skills: ['translate-agent'] }), 'Bản dịch: Xin chào.');
 });
 
+test('/skill reports an unavailable selection before calling the model', async t => {
+  const needsTerminal = skill({ name: 'shell', frontmatter: 'metadata:\n  hermes:\n    requires_toolsets: [terminal]\n' });
+  const session = chat(t, library(summarize, needsTerminal), []);
+  const missing = await session.send('Chạy lệnh.', { skills: ['shell'] });
+  assert.match(missing, /Skill đã chọn không dùng được/);
+  assert.deepEqual(session.requests, []);
+});
+
 test('Hermes conditions hide skills by platform, required tools and fallback tools', async () => {
   const available = new Set(['web_search', 'web_extract', 'clarify']);
   const has = name => available.has(name);
@@ -268,6 +276,8 @@ test('Hermes conditions hide skills by platform, required tools and fallback too
   assert.ok(!visible('metadata:\n  hermes:\n    requires_tools: [image_generate]\n'));
   assert.ok(!visible('metadata:\n  hermes:\n    fallback_for_toolsets: [web]\n'));
   assert.ok(visible('metadata:\n  hermes:\n    fallback_for_toolsets: [browser]\n'));
+  assert.ok(!visible('metadata:\n  hermes:\n    requires_toolsets: [constructor]\n'));
+  assert.ok(visible('metadata:\n  hermes:\n    fallback_for_toolsets: [__proto__, toString]\n'));
   assert.ok(!visible('metadata:\n  hermes:\n    fallback_for_tools: [web_search]\n'));
 
   const fallback = skill({ name: 'curl-search', frontmatter: 'metadata:\n  hermes:\n    fallback_for_tools: [web_search]\n' });
@@ -319,6 +329,10 @@ test('the stored library lists every active skill without operator profiles', as
   ]);
   assert.equal(listed[0].read('references/notes.md'), 'Ghi chú');
   assert.match(listed[1].read('SKILL.md'), /Body beta/);
+  store.remove('clawhub:fixture/alpha', false);
+  store.remove('clawhub:fixture/beta', true);
+  assert.equal(listed[0].read('references/notes.md'), undefined);
+  assert.equal(listed[1].read('SKILL.md'), undefined);
   assert.equal(await openStoredSkills({ path: join(directory, 'missing.sqlite') }), undefined);
 });
 
@@ -333,20 +347,13 @@ test('a corrupt skill store warns and leaves skills off', async t => {
   assert.deepEqual(warnings, ['Không mở được kho skill ở chế độ chỉ đọc.']);
 });
 
-test('only hub-installed skill content taints a turn, never the index, skills_list or bundled skills', async () => {
+test('a skill index carries untrusted input only when it includes a visible hub skill', () => {
   const hub = { ...skill({ name: 'hub-skill' }), source: 'hub' };
   const bundled = { ...skill({ name: 'bundled-skill' }), source: 'bundled' };
-  const turn = createTurnSkills({ library: library(hub, bundled), toolAvailable: () => true, platform: 'linux' });
-  const tool = name => turn.tools.find(entry => entry.definition.function.name === name);
-  await tool('skills_list').execute('{}');
-  assert.equal(turn.tainted(), false);
-  await tool('skill_view').execute(JSON.stringify({ name: 'bundled-skill' }));
-  assert.equal(turn.tainted(), false);
-  await tool('skill_view').execute(JSON.stringify({ name: 'hub-skill' }));
-  assert.equal(turn.tainted(), true);
-  const preloaded = createTurnSkills({ library: library(hub, bundled), toolAvailable: () => true, platform: 'linux' });
-  preloaded.preload(['hub-skill']);
-  assert.equal(preloaded.tainted(), true);
+  const hiddenHub = { ...skill({ name: 'hidden-hub', frontmatter: 'platforms: [windows]\n' }), source: 'hub' };
+  const turn = (...skills) => createTurnSkills({ library: library(...skills), toolAvailable: () => true, platform: 'linux' });
+  assert.equal(turn(bundled, hiddenHub).hasUntrustedIndex, false);
+  assert.equal(turn(hub, bundled).hasUntrustedIndex, true);
 });
 
 test('/skill choices apply Hermes conditions with the configured tools and reuse one snapshot', () => {

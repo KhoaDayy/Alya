@@ -6,7 +6,11 @@ import type { LibrarySkill, SkillLibrary } from './library.js';
 
 type StoredLock = { readonly canonicalId: string; readonly rawManifestSha256: string; readonly verdict: string; readonly category?: string };
 type ActiveSkill = { lock: StoredLock; files: ReadonlyMap<string, Uint8Array> };
-type ReadonlySkillStore = { listActive(): readonly ActiveSkill[]; close(): void };
+type ReadonlySkillStore = {
+  listActive(): readonly ActiveSkill[];
+  readActiveLock(id: string): StoredLock | undefined;
+  close(): void;
+};
 type OpenSkillStore = (path: string, options: { readonly: true }) => ReadonlySkillStore;
 
 const categoryName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
@@ -52,7 +56,15 @@ export function storedSkillLibrary(store: ReadonlySkillStore): SkillLibrary {
           digest: lock.rawManifestSha256,
           source: 'hub',
           files: [...files.keys()].filter(path => path !== 'SKILL.md').sort(),
-          read: path => path === 'SKILL.md' ? entry : decode(files.get(path)),
+          read(path) {
+            try {
+              const current = store.readActiveLock(lock.canonicalId);
+              if (current?.rawManifestSha256 !== lock.rawManifestSha256) return;
+              return path === 'SKILL.md' ? entry : decode(files.get(path));
+            } catch {
+              return undefined;
+            }
+          },
         });
       }
       const counts = new Map<string, number>();

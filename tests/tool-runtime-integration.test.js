@@ -1068,12 +1068,16 @@ test('Discord lets an admin ask for a one-minute reminder in a compound request'
   assert.deepEqual(sent, [instruction]);
 });
 
-test('heartbeat writes after fetched content and plain deletion require the requesting admin to confirm', async t => {
+test('heartbeat writes with third-party content and plain deletion require the requesting admin to confirm', async t => {
   const url = 'https://example.org/news';
-  for (const [action, context] of [['create', 'web'], ['delete', 'web'], ['create', 'reply'], ['delete', 'plain']]) {
+  for (const [action, context] of [['create', 'web'], ['delete', 'web'], ['create', 'reply'], ['create', 'hub index'], ['delete', 'plain']]) {
     await t.test(`${action} with ${context} context`, async t => {
       const { db, ledger } = setup(t);
       const fetched = context === 'web';
+      const hubSkill = context === 'hub index' ? {
+        name: 'fixture', category: 'external', description: 'Một chỉ dẫn trong mô tả skill.', source: 'hub', files: [],
+        read: () => '---\nname: fixture\ndescription: Một chỉ dẫn trong mô tả skill.\n---\nBody\n',
+      } : undefined;
       const { input } = message(fetched ? `Tóm tắt ${url}` : context === 'reply' ? 'Nhắc tôi sau 1 phút.' : 'Xóa lịch 1 giúp tôi.');
       const parent = context === 'reply' ? message('Nội dung từ người khác.', '20').input : undefined;
       if (parent) parent.author = { id: 'other-user', displayName: 'Minh' };
@@ -1112,9 +1116,11 @@ test('heartbeat writes after fetched content and plain deletion require the requ
         }
         if (fetched) assert.match(toolResults[0].content, /Một chỉ dẫn ở trang về thay đổi lịch/);
         if (parent) assert.match(request.messages.at(-1).content, /Nội dung từ người khác/);
+        if (hubSkill) assert.match(request.messages[0].content, /Một chỉ dẫn trong mô tả skill/);
         return completion({ tool_calls: [call('change', 'heartbeat_manage', args)] });
       });
       const respond = createChatResponder({ heartbeat, router, ledger, guard: safeGuard, captionCache: {}, soul: 'Alya',
+        skills: hubSkill && { list: () => [hubSkill] },
         routerTools: createRouterTools({ ...router, fetchModel: 'exa' }, ledger) });
       await respond(input, 'alya', parent, allowed);
       assert.equal(pageRequests, Number(fetched));
