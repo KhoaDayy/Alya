@@ -567,6 +567,41 @@ test('a kind card without buttons renders dividers and needs no interaction stat
   assert.equal(json(reply.components[1]).divider, true);
 });
 
+test('summary cards link citations from their own turn and drop unmatched markers', async t => {
+  const routerTools = {
+    canSearch: true, canFetch: false, canGenerate: false,
+    search: t.mock.fn(async () => ({ status: 'ok', value: [{ title: 'Nguồn mẫu', url: 'https://example.com/tin/[S2]' }] })),
+  };
+  const { makeMessage, nextReply, post } = await setupChat(t, ({ message }, request) => {
+    if (message.content.includes('Hỏi tiếp')) {
+      return { content: 'Tớ chưa có nguồn mới [S1].\n\nCậu có thể gửi link.\n[[ui kind=summary]]' };
+    }
+    if (request.messages.at(-1).role === 'tool') {
+      return { content: 'Thị trường có báo cáo mới [S1]. [S3]\n\nChưa có số liệu khác.\n[[ui kind=summary]]' };
+    }
+    return { tool_calls: [
+      { id: 'search', type: 'function', function: { name: 'web_search', arguments: '{"query":"thị trường AI"}' } },
+    ] };
+  }, { routerTools });
+
+  const sourced = await nextReply(() => post(makeMessage('30', 'linh', '<@alya> Tìm tin thị trường AI.')));
+  assert.equal(sourced.data.flags, MessageFlags.IsComponentsV2);
+  assert.deepEqual(sourced.sent.components.map(({ type, content }) => [type, content]), [
+    [ComponentType.TextDisplay, 'Thị trường có báo cáo mới [Nguồn mẫu](https://example.com/tin/[S2]).'],
+    [ComponentType.Separator, undefined],
+    [ComponentType.TextDisplay, 'Chưa có số liệu khác.'],
+  ]);
+
+  const followup = await nextReply(() => post(makeMessage('41', 'linh', 'Hỏi tiếp', { parent: sourced.sent })));
+  assert.equal(followup.data.flags, MessageFlags.IsComponentsV2);
+  assert.deepEqual(followup.sent.components.map(({ type, content }) => [type, content]), [
+    [ComponentType.TextDisplay, 'Tớ chưa có nguồn mới.'],
+    [ComponentType.Separator, undefined],
+    [ComponentType.TextDisplay, 'Cậu có thể gửi link.'],
+  ]);
+  assert.equal(routerTools.search.mock.callCount(), 1);
+});
+
 test('follow-up cards: labels are screened, the directive never shows, and ordinary chat is unchanged', async t => {
   let step = 0;
   const { makeMessage, nextReply, press, post, requests } = await setupChat(t, () => {

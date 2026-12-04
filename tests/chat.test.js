@@ -469,6 +469,28 @@ test('chat replies to the triggering message with clarify and skips later tools 
   assert.equal(requests.filter(({ body }) => !body.response_format).length, 1);
 });
 
+for (const [mode, routerTools] of [
+  ['without research tools', undefined],
+  ['with web search disabled', { canSearch: false, canFetch: false, canGenerate: false }],
+]) {
+  test(`chat drops citations from replies ${mode}`, async t => {
+    const { makeMessage, expectReply, requests } = await setup(t, 200, (_index, body) => {
+      if (body.response_format) {
+        const { questions } = JSON.parse(body.messages[1].content);
+        return { content: JSON.stringify(Object.fromEntries(Object.keys(questions)
+          .map(key => [key, key === 'needs_search' ? 0.95 : 0.01]))) };
+      }
+      return { content: 'Tớ chưa xác minh được tin mới nhất về thị trường AI [S1]. Nếu cậu dán link, tớ sẽ đọc giúp.' };
+    }, true, true, routerTools);
+    const trigger = makeMessage('30', 'linh', 'Linh', '<@alya> bạn hãy search giúp tôi thông tin về thị trường ai gần đây đi', { mentioned: true });
+    const reply = await expectReply(trigger);
+    assert.equal(reply.content, 'Tớ chưa xác minh được tin mới nhất về thị trường AI. Nếu cậu dán link, tớ sẽ đọc giúp.');
+    const model = requests.filter(({ body }) => !body.response_format);
+    assert.equal(model.length, 1);
+    assert.ok(!model[0].body.tools.some(tool => tool.function.name === 'web_search'));
+  });
+}
+
 test('the model looks up an unfamiliar term without a web intent flag and cites verified search evidence', async t => {
   const routerTools = {
     canSearch: true, canFetch: true, canGenerate: false,
@@ -493,11 +515,12 @@ test('the model looks up an unfamiliar term without a web intent flag and cites 
     }
     if (results.length === 1) return call('web_extract', { urls: ['https://example.com/tin'] });
     assert.equal(JSON.parse(results[1].content).status, 'error');
-    return { content: 'Lumivector là công cụ dựng biểu đồ [S1]. [S99]' };
+    return { content: 'Lumivector là công cụ dựng biểu đồ [S1]. Tớ chưa có thông tin khác [S3]. [S99]' };
   }, true, true, routerTools);
   const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Lumivector là gì?', { mentioned: true }));
   assert.match(reply.content, /dựng biểu đồ.*\[Tài liệu mẫu\]\(https:\/\/example.com\/tin\)/);
   assert.doesNotMatch(reply.content, /S99/);
+  assert.equal(reply.content, 'Lumivector là công cụ dựng biểu đồ [Tài liệu mẫu](https://example.com/tin). Tớ chưa có thông tin khác.');
   assert.equal(routerTools.search.mock.callCount(), 1);
   const toolNames = requests.find(item => item.body.tools).body.tools.map(tool => tool.function.name);
   assert.ok(toolNames.includes('web_search'));

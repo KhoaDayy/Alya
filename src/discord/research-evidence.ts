@@ -8,6 +8,13 @@ type Evidence = WebSource & { source_id: string };
 const markdownLink = new RegExp(String.raw`\[([^\]\n]+)\]\(<?(${webUrlToken})>?\)`, 'gi');
 const bareUrl = new RegExp(`<?(${webUrlToken})>?`, 'gi');
 const noSources = 'Tớ chưa lấy được nguồn để xác minh câu này.';
+const citationMarker = /\[(S\d+)\]/gi;
+const unresolvedCitation = new RegExp(`(${webUrlToken})|[ \\t]${citationMarker.source}(?=[\\s.,!?;:…]|$)|${citationMarker.source}`, 'gi');
+
+export function stripUnresolvedCitations(content: string): string {
+  // Keep URLs intact, even when a source's path contains brackets.
+  return content.replace(unresolvedCitation, (_match, url: string | undefined) => url ?? '');
+}
 
 export function createResearchEvidence() {
   const sources = new Map<string, Evidence>();
@@ -52,12 +59,13 @@ export function createResearchEvidence() {
           return markerForUrl(url) || markerForUrl(address) + url.slice(address.length);
         });
       const used = new Map<string, Evidence>();
-      const rendered = text.replace(/\[(S\d+)\]/gi, (_, id: string) => {
+      const linked = text.replace(citationMarker, (marker, id: string) => {
         const source = byId.get(id.toUpperCase());
-        if (!source) return '';
+        if (!source) return marker;
         used.set(source.url, source);
         return sourceLink(source);
-      }).trim();
+      });
+      const rendered = stripUnresolvedCitations(linked).trim();
       citedSources = used.size ? [...used.values()] : [...sources.values()].slice(0, 3);
       if (!sources.size) return rendered || noSources;
       if (used.size) return rendered;
