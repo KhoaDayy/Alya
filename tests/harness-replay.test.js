@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadFixtureSuite } from '../dist/harness/fixtures.js';
 import { checkReplay, replayFixture, replayFixtures } from '../dist/harness/replay.js';
+import { replayInTestWorker } from './support/reusable-replay.js';
 
 const directory = fileURLToPath(new URL('./fixtures/harness/pilot-v1/', import.meta.url));
 const suite = await loadFixtureSuite(directory);
@@ -125,6 +126,25 @@ test('replay fails closed when an HTTP request has no fixture response', async (
   const item = fixture('web-extract-mentioned-page');
   item.adapters.http = [];
   await assert.rejects(replayFixture(item), /unexpected HTTP request POST https:\/\/router\.example\/v1\/web\/fetch/);
+});
+
+test('the reusable replay worker isolates fixtures after failures and cancellation', async () => {
+  const seeded = fixture('history-archive-date-filter');
+  const empty = fixture(seeded.id);
+  empty.state.messages = [];
+  const invalid = fixture('web-extract-mentioned-page');
+  invalid.adapters.http = [];
+
+  assert.deepEqual(checkReplay(seeded, await replayInTestWorker(seeded)), []);
+  await assert.rejects(replayInTestWorker(invalid), /unexpected HTTP request/);
+  assert.deepEqual(toolResults(await replayInTestWorker(empty))[0].data.matches, []);
+
+  const controller = new AbortController();
+  const pending = replayInTestWorker(empty, controller.signal);
+  const reason = new Error('stop reusable replay');
+  controller.abort(reason);
+  await assert.rejects(pending, error => error === reason);
+  assert.deepEqual(checkReplay(seeded, await replayInTestWorker(seeded)), []);
 });
 
 test('AbortSignal cancels replay before spawn, in flight and between fixtures', async () => {

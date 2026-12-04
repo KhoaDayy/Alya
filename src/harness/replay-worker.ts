@@ -25,7 +25,7 @@ const routerConfig = {
   chatModel: deepInfraChatRoute, visionModel: geminiVisionRoute, visionEnabled: false,
 };
 
-async function runReplay(fixture: ReplayWorkerData): Promise<ReplayResult> {
+export async function runReplay(fixture: ReplayWorkerData): Promise<ReplayResult> {
   const { id, input, state, adapters, chatGuidance } = fixture;
   const scope = { guildId: input.guildId, channelId: input.channelId };
   const now = Date.parse(input.at);
@@ -172,5 +172,6 @@ async function runReplay(fixture: ReplayWorkerData): Promise<ReplayResult> {
   }
 }
 
-if (!parentPort) throw new Error('The harness replay worker requires a parent port');
-parentPort.postMessage(await runReplay(workerData as ReplayWorkerData));
+if (parentPort && workerData) {
+  parentPort.postMessage(await runReplay(workerData as ReplayWorkerData));
+}
