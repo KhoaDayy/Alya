@@ -66,7 +66,8 @@ function inside(root: string, path: string) {
 
 /** Write files into a staging directory, verify them on disk, then swap the staged copy into place. */
 export function writeSkillDirectory(
-  dir: string, target: string, files: readonly PackageFile[], expectedDigest: string, beforePublish?: () => void,
+  dir: string, target: string, files: readonly PackageFile[], expectedDigest: string,
+  publication?: { before: () => void; backup: string },
 ): void {
   if (!inside(dir, target)) throw new SkillHubError('The skill path leaves the skills directory.');
   const staging = join(dir, '.hub', 'staging', randomUUID());
@@ -79,8 +80,8 @@ export function writeSkillDirectory(
     }
     if (directoryDigest(staging) !== expectedDigest) throw new SkillHubError('Written skill files do not match the verified digest.');
     mkdirSync(dirname(target), { recursive: true });
-    beforePublish?.();
-    const previous = existsSync(target) ? join(dir, '.hub', 'staging', `${randomUUID()}.old`) : undefined;
+    publication?.before();
+    const previous = existsSync(target) ? publication?.backup ?? `${staging}.old` : undefined;
     if (previous) renameSync(target, previous);
     try {
       renameSync(staging, target);
@@ -88,10 +89,14 @@ export function writeSkillDirectory(
       if (previous) renameSync(previous, target);
       throw error;
     }
-    if (previous) rmSync(previous, { recursive: true, force: true });
+    if (previous && !publication) rmSync(previous, { recursive: true, force: true });
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }
+}
+
+function installationBackup(dir: string, installPath: string): string {
+  return join(dir, '.hub', 'staging', `${sha256(Buffer.from(installPath))}.old`);
 }
 
 function packageName(files: readonly PackageFile[], directoryName?: string): string {
@@ -186,8 +191,8 @@ function installLocked(input: InstallInput): { name: string; entry: HubLockEntry
   const target = join(dir, ...installPath.split('/'));
   if (!inside(dir, target)) throw new SkillHubError('The skill path leaves the skills directory.');
   const pending = lock.publishing[installPath];
-  if (pending && pending.identifier !== input.identifier) {
-    throw new SkillHubError(`Skill ${skillName} is already installed from ${pending.identifier}.`);
+  if (pending && (pending.identifier !== input.identifier || pending.content_hash !== contentHash)) {
+    throw new SkillHubError(`Skill ${skillName} has an unfinished install. Retry that package and pin first.`);
   }
   const existing = findSkillByName(dir, skillName);
   if (!current && existing && (!(pending || input.adoptPath) || resolve(existing) !== resolve(target))) {
@@ -205,9 +210,17 @@ function installLocked(input: InstallInput): { name: string; entry: HubLockEntry
     throw new SkillModifiedError(`Skill ${skillName} was edited after install. Keep the edit, or pass --force to replace it.`);
   }
   if (changed) {
-    writeSkillDirectory(dir, target, files, contentHash, () => writeHubLock(dir, {
-      ...lock, publishing: { ...lock.publishing, [installPath]: { identifier: input.identifier, content_hash: contentHash } },
-    }));
+    const backup = installationBackup(dir, installPath);
+    if (!pending) rmSync(backup, { recursive: true, force: true });
+    else if (onDisk !== undefined && existsSync(backup)) {
+      throw new SkillHubError(`Skill ${skillName} changed during publication. Keep the backup and resolve the edited copy before retrying.`);
+    }
+    writeSkillDirectory(dir, target, files, contentHash, {
+      backup,
+      before: () => writeHubLock(dir, {
+        ...lock, publishing: { ...lock.publishing, [installPath]: { identifier: input.identifier, content_hash: contentHash } },
+      }),
+    });
   }
   const now = (input.now ?? (() => new Date()))().toISOString();
   const entry: HubLockEntry = {
@@ -233,6 +246,7 @@ function installLocked(input: InstallInput): { name: string; entry: HubLockEntry
   const { [installPath]: _published, ...publishing } = lock.publishing;
   const uninstalled = lock.uninstalled.filter(name => name !== skillName && name !== upstreamName);
   writeHubLock(dir, { ...lock, installed: { ...lock.installed, [skillName]: entry }, migrated, publishing, uninstalled });
+  rmSync(installationBackup(dir, installPath), { recursive: true, force: true });
   return { name: skillName, entry, changed };
 }
 
@@ -270,6 +284,7 @@ function uninstallLocked(dir: string, skillName: string): HubLockEntry {
   writeHubLock(dir, { ...lock, migrated, uninstalled });
   rmSync(target, { recursive: true, force: true });
   writeHubLock(dir, { ...lock, installed, migrated, publishing, uninstalled });
+  rmSync(installationBackup(dir, entry.install_path), { recursive: true, force: true });
   return entry;
 }
 

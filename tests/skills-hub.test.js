@@ -3,7 +3,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -424,6 +424,37 @@ test('a failed final hub lock write leaves published bytes hidden until the inst
   assert.deepEqual(readHubLock(dir).publishing, {});
   assert.equal(library.list()[0].source, 'hub');
   assert.match(library.list()[0].read('SKILL.md'), /Preserve formatting/);
+});
+
+test('a failed update retains the previous package until a retry commits provenance', t => {
+  const dir = temp(t);
+  const input = { dir, source: 'clawhub', identifier: id };
+  installSkillFiles({ ...input, pin: '1.0.0', files: bundle().files });
+  const update = { ...input, pin: '2.0.0', operation: 'update', files: bundle({
+    body: entrypoint.replace('Preserve formatting.', 'Updated body.'),
+  }).files };
+  const rename = fs.renameSync;
+  let lockWrites = 0;
+  const mock = t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === hubLockPath(dir) && ++lockWrites === 2) throw new Error('Injected final lock write failure');
+    return rename(from, to);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(() => installSkillFiles(update), /Injected final lock write failure/);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+  const staging = join(dir, '.hub', 'staging');
+  const [backup] = readdirSync(staging);
+  assert.match(backup, /\.old$/);
+  assert.equal(readFileSync(join(staging, backup, 'SKILL.md'), 'utf8'), entrypoint);
+  assert.equal(readHubLock(dir).installed.translate.pin, '1.0.0');
+  assert.deepEqual(openFileSkills({ dir, external: [] }).list(), []);
+  installSkillFiles(update);
+  assert.equal(readHubLock(dir).installed.translate.pin, '2.0.0');
+  assert.deepEqual(readdirSync(staging), []);
 });
 
 test('an overlapping external root respects pending and committed hub provenance', t => {
