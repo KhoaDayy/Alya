@@ -43,7 +43,7 @@
   "adapters": {
     "model": [
       {
-        "text": "Ừ, lấy màu tím khoai nhé.\n[[ui kind=table next=]]"
+        "text": "Ừ, lấy màu tím khoai nhé.\n[[ui kind=table next=Màu khác|Pha màu]]"
       }
     ]
   },

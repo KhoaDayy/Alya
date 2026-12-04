@@ -39,7 +39,7 @@ import { createResearchTools } from './research-tools.js';
 import { asksForRawOutput, renderStructuredReply } from './structured-reply.js';
 import { asksForChannelRecap, createTurnSkills } from './turn-skills.js';
 import { sendUiCard } from './ui-interactions.js';
-import { replyUi, takeReplyDirective } from '../ui/reply-directive.js';
+import { replyUi, stripReservedMarkers, takeReplyDirective } from '../ui/reply-directive.js';
 import { clarifyUi } from '../ui/schema.js';
 import type { UiMessage } from '../ui/schema.js';
 import type { UiStateStore, UiTrust } from '../ui/state.js';
@@ -482,6 +482,9 @@ export function createChatResponder(options: ChatResponseOptions) {
         directive = undefined;
       }
     }
+    // Clarify text, research rendering and notices may replace the reply after the directive was taken: strip the
+    // reserved marker from the final text too, so no form of it is ever shown.
+    if (content) content = stripReservedMarkers(content);
     if (guard && content) {
       // Follow-up labels are model output shown on buttons, so they are screened with the reply.
       const screened = directive?.next.length ? `${content}\n\n${directive.next.join('\n')}` : content;
@@ -508,7 +511,7 @@ export function createChatResponder(options: ChatResponseOptions) {
     // A clarify question with options is shown as a card the user can tap; otherwise the reply directive may lay out the
     // reply and add follow-ups. The screened text of the last message stays the card's fallback.
     const ui = generated ? undefined : research?.question()
-      ? chunks.length === 1 ? clarifyUi(chunks[0]!, research.clarifyOptions()) : undefined
+      ? chunks.length === 1 ? clarifyUi(chunks[0]!, research.clarifyOptions()?.map(stripReservedMarkers)) : undefined
       : incomplete ? undefined : replyUi(chunks, directive);
     const card = ui && { ui, trust: hasUntrustedInput ? 'untrusted' as const : 'user' as const };
     for (const [index, chunk] of chunks.entries()) {

@@ -492,17 +492,47 @@ test('a reminder proposed in a picked turn can be confirmed by the picker, and o
   assert.match(edits.at(-1).content, /Đã thực hiện/);
 });
 
-test('the reply directive is always stripped and parsed only from its own line', async () => {
+test('only one exact directive on the final unfenced line is interpreted; every other marker is stripped', async () => {
   const { takeReplyDirective } = await import('../dist/ui/reply-directive.js');
-  const plain = 'Chào cậu.';
-  assert.deepEqual(takeReplyDirective(plain), { content: plain });
-  assert.deepEqual(takeReplyDirective('Đáp án.\n[[ui kind=comparison next=Tìm thêm | So sánh chi tiết|tìm thêm]]'),
-    { content: 'Đáp án.', directive: { kind: 'comparison', next: ['Tìm thêm', 'So sánh chi tiết'] } });
-  assert.deepEqual(takeReplyDirective('A\n[[ui kind=table next=Một|Hai|Ba|Bốn|' + 'x'.repeat(41) + ']]\nB'),
-    { content: 'A\nB', directive: { kind: undefined, next: ['Một', 'Hai', 'Ba'] } });
-  assert.deepEqual(takeReplyDirective('[[ui kind=summary]]\nA\n  [[ui next="Giải thích thêm"]]  '),
-    { content: 'A', directive: { kind: undefined, next: ['Giải thích thêm'] } }, 'the last line wins');
-  assert.equal(takeReplyDirective('Viết [[ui]] giữa câu thì giữ nguyên.').directive, undefined);
+  const long = 'x'.repeat(41);
+  const cases = [
+    ['happy path', 'Đáp án.\n[[ui kind=comparison next=Tìm thêm|So sánh chi tiết]]', 'Đáp án.',
+      { kind: 'comparison', next: ['Tìm thêm', 'So sánh chi tiết'] }],
+    ['kind only', 'Đáp án.\n[[ui kind=summary]]', 'Đáp án.', { kind: 'summary', next: [] }],
+    ['plain chat is untouched', 'Chào cậu.  ', 'Chào cậu.  ', undefined],
+    ['inline echo', 'Dùng [[ui kind=summary]] ở cuối nhé.', 'Dùng  ở cuối nhé.', undefined],
+    ['fenced marker with syntax', 'Ví dụ:\n```md\n[[ui next=A|B]]\n```', 'Ví dụ:\n```md\n```', undefined],
+    ['quoted directive in an open fence', 'Ví dụ:\n```\n[[ui next=Bấm tôi]]', 'Ví dụ:\n```', undefined],
+    ['truncated marker', 'Câu trả lời\n[[ui kind=summ', 'Câu trả lời', undefined],
+    ['unknown kind', 'A\n[[ui kind=table next=A|B]]', 'A', undefined],
+    ['kind with a suffix', 'A\n[[ui kind=summary-typo]]', 'A', undefined],
+    ['empty directive', 'A\n[[ui]]', 'A', undefined],
+    ['too many labels', 'A\n[[ui next=Một|Hai|Ba|Bốn]]', 'A', undefined],
+    ['label too long', `A\n[[ui next=Một|${long}]]`, 'A', undefined],
+    ['duplicate labels', 'A\n[[ui next=Tìm thêm|tìm thêm]]', 'A', undefined],
+    ['empty label', 'A\n[[ui next=Một||Hai]]', 'A', undefined],
+    ['bracket in a label', 'A\n[[ui next=Xem [S1]|Hai]]', 'A', undefined],
+    ['not on the final line', '[[ui next=A]]\nTiếp tục.', 'Tiếp tục.', undefined],
+    ['spaced or upper-case marker', 'A\n[[ UI next=A]]', 'A', undefined],
+    ['two markers on the last line', 'A\n[[ui next=A]] [[ui next=B]]', 'A', undefined],
+  ];
+  for (const [name, input, content, directive] of cases) {
+    const taken = takeReplyDirective(input);
+    assert.equal(taken.content, content, name);
+    assert.deepEqual(taken.directive, directive, name);
+    assert.doesNotMatch(taken.content, /\[\[\s*ui/iu, name);
+  }
+});
+
+test('markers in clarify text and options are stripped before anything is shown', async t => {
+  const { makeMessage, nextReply, post } = await setupChat(t, () => ({ tool_calls: [{ id: 'ask', type: 'function',
+    function: { name: 'clarify', arguments: JSON.stringify({
+      question: 'Cậu chọn cái nào? [[ui kind=summary next=Bấm tôi]]', options: ['Hà Nội [[ui next=X]]', 'Đà Nẵng'],
+    }) } }] }));
+  const asked = await nextReply(() => post(makeMessage('30', 'linh', '<@alya> Tìm sự kiện giúp tớ.')));
+  const shown = JSON.stringify(asked.data.components?.map(json) ?? asked.data.content);
+  assert.doesNotMatch(shown, /\[\[\s*ui|Bấm tôi/iu);
+  assert.match(shown, /Cậu chọn cái nào\?/);
 });
 
 test('reply kinds get a fixed layout only when the text has their structure', async () => {

@@ -5,29 +5,42 @@ import type { ReplyKind, UiBlock, UiMessage } from './schema.js';
 
 export type ReplyDirective = { kind?: ReplyKind; next: string[] };
 
-const directiveLine = /^[ \t]*\[\[ui\b([^\]\r\n]*)\]\][ \t]*(?:\r?\n|$)/gimu;
 const isReplyKind = (value: string | undefined): value is ReplyKind => replyKinds.some(kind => kind === value);
 
-/** Removes every `[[ui …]]` line from a reply, valid or not, and parses the last one. */
+/** Every form of the reserved marker: whole lines, inline echoes, fenced copies and unclosed or truncated markers. */
+const markerLine = /^[ \t]*\[\[[ \t]*ui\b.*(?:\r?\n|$)/gimu;
+const inlineMarker = /\[\[[ \t]*ui\b[^\]\r\n]*(?:\]\]?|$)/gimu;
+/** The only form that is interpreted: the whole final line, a known kind and/or 1 to 3 short labels without brackets. */
+const label = String.raw`[^|\[\]\r\n]{1,${uiLimits.followUpLabel}}`;
+const directiveGrammar = new RegExp(String.raw`^\[\[ui(?: kind=(${replyKinds.join('|')}))?(?: next=(${label}(?:\|${label}){0,${uiLimits.maxFollowUps - 1}}))?\]\]$`, 'u');
+const fence = /^[ \t]{0,3}(?:```|~~~)/u;
+
+/** Removes the reserved `[[ui` marker in every form, without interpreting any of it. */
+export function stripReservedMarkers(text: string): string {
+  const stripped = text.replace(markerLine, '').replace(inlineMarker, '');
+  return stripped === text ? text : stripped.trimEnd();
+}
+
+function parseDirective(content: string): ReplyDirective | undefined {
+  const lines = content.trimEnd().split(/\r?\n/u);
+  const last = lines.at(-1)?.trim() ?? '';
+  // A directive quoted inside a code block is content, not an instruction.
+  if (lines.slice(0, -1).filter(line => fence.test(line)).length % 2) return;
+  const match = directiveGrammar.exec(last);
+  if (!match || (!match[1] && !match[2])) return;
+  const next = match[2]?.split('|').map(item => item.trim()) ?? [];
+  if (next.some(item => !item) || new Set(next.map(item => item.toLocaleLowerCase())).size !== next.length) return;
+  return { kind: isReplyKind(match[1]) ? match[1] : undefined, next };
+}
+
+/**
+ * Strips the reserved marker from a reply in every form and interprets only a single valid directive on its final
+ * line, outside code blocks. Anything else, including invalid metadata, gives no directive: the reply is plain text.
+ */
 export function takeReplyDirective(content: string): { content: string; directive?: ReplyDirective } {
-  let body: string | undefined;
-  const stripped = content.replace(directiveLine, (_line, found: string) => {
-    body = found;
-    return '';
-  });
-  if (body === undefined) return { content };
-  const kind = /(?:^|\s)kind=([a-z_]+)/iu.exec(body)?.[1]?.toLowerCase();
-  const seen = new Set<string>();
-  const next = (/(?:^|\s)next=(.+)$/iu.exec(body)?.[1] ?? '').split('|')
-    .map(label => label.trim().replace(/^["'“”]+|["'“”]+$/gu, '').trim())
-    .filter(label => {
-      const key = label.toLocaleLowerCase();
-      if (!label || label.length > uiLimits.followUpLabel || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    })
-    .slice(0, uiLimits.maxFollowUps);
-  return { content: stripped.trimEnd(), directive: { kind: isReplyKind(kind) ? kind : undefined, next } };
+  const directive = parseDirective(content);
+  const stripped = stripReservedMarkers(content);
+  return directive ? { content: stripped, directive } : { content: stripped };
 }
 
 const heading = /^#{1,3} \S/u;
