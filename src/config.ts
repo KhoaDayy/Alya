@@ -16,6 +16,11 @@ const databaseSchema = z.object({
   SQLITE_PATH: nonempty.default('./data/alya.sqlite'),
 });
 
+const deploymentSchema = z.discriminatedUnion('ALYA_ENV', [
+  z.object({ ALYA_ENV: z.literal('production') }),
+  z.object({ ALYA_ENV: z.literal('staging'), DISCORD_APPLICATION_ID: snowflake }),
+]);
+
 const discordSchema = databaseSchema.extend({
   DISCORD_TOKEN: nonempty,
   BOT_ADMIN_IDS: z.string().default('')
@@ -92,6 +97,14 @@ export function readDiscordConfig(env = process.env) {
     })),
     botAdminIds: new Set(config.BOT_ADMIN_IDS),
     sqlitePath: config.SQLITE_PATH,
+  };
+}
+
+export function readDeploymentConfig(env = process.env) {
+  const config = parseConfig(deploymentSchema, { ...env, ALYA_ENV: env.ALYA_ENV ?? 'production' });
+  return {
+    environment: config.ALYA_ENV,
+    stagingApplicationId: config.ALYA_ENV === 'staging' ? config.DISCORD_APPLICATION_ID : undefined,
   };
 }
 

@@ -1,5 +1,6 @@
 # Vận hành Alya
 
+- [Staging trên Windows](staging.md)
 - [9router và kiểm tra provider](#9router-và-kiểm-tra-provider)
 - [Ngân sách và giới hạn runtime](#ngân-sách-và-giới-hạn-runtime)
 - [Pilot Harness²](#pilot-harness)

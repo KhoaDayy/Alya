@@ -21,8 +21,9 @@ export function registerGateway(
   trace?: ToolTrace,
   actionRules?: readonly DiscordActionRule[],
   actionInteractions?: DiscordActionInteractions,
+  leaveOtherGuilds = true,
 ): void {
-  registerGuildEvents(client, allowedGuildIds, actionRules, actionInteractions?.enabled);
+  registerGuildEvents(client, allowedGuildIds, actionRules, actionInteractions?.enabled, leaveOtherGuilds);
   registerChannelEvents(client, allowedGuildIds, channels, memory);
 
   client.on(Events.InteractionCreate, async (interaction) => {

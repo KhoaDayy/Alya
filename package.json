@@ -8,7 +8,7 @@
     "node": "^22.13.0"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node scripts/stamp-build.mjs",
     "harness:lab": "node dist/harness/cli.js",
     "skills": "node dist/skills/cli.js",
     "start": "node --env-file-if-exists=.env dist/index.js",

@@ -6,6 +6,7 @@ import { formatMessageTime } from '../../discord/local-time.js';
 import { buildChannelGroup, handleChannelCommand } from '../alya-channel.js';
 import type { SlashCommand } from '../commands.js';
 import { privateReply } from '../private-reply.js';
+import { runningVersion } from '../../version.js';
 
 type TraceRow = ReturnType<ToolTrace['recent']>[number];
 const legacyStatuses = { ok: 'xong', error: 'lỗi', denied: 'bị từ chối' };
@@ -48,6 +49,9 @@ const alya = new SlashCommandBuilder()
   .setDescription('Cấu hình và thống kê của Alya')
   .addSubcommandGroup(buildChannelGroup)
   .addSubcommand((sub) => sub
+    .setName('version')
+    .setDescription('Xem môi trường, commit và thời gian build đang chạy'))
+  .addSubcommand((sub) => sub
     .setName('usage')
     .setDescription('Xem chi phí của Alya'))
   .addSubcommand((sub) => sub
@@ -61,6 +65,11 @@ const command: SlashCommand = {
 
     const action = interaction.options.getSubcommand();
     const group = interaction.options.getSubcommandGroup(false);
+    if (action === 'version' && group === null) {
+      const { environment, commit, builtAt } = runningVersion();
+      await reply(`**Alya ${environment}**\nCommit: \`${commit ?? 'không rõ'}\`\nBuild: ${builtAt ?? 'không rõ'}`);
+      return;
+    }
     const showUsage = action === 'usage' && group === null;
     const showTrace = action === 'trace' && group === null;
     if (group !== 'channel' && !showUsage && !showTrace) return;

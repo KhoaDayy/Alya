@@ -1,5 +1,5 @@
 import { createUsageLedger } from './budget/ledger.js';
-import { readBudgetLimit, readDiscordConfig, readJevConfig, readRouterConfig, readToolConfig } from './config.js';
+import { ConfigurationError, readBudgetLimit, readDeploymentConfig, readDiscordConfig, readJevConfig, readRouterConfig, readToolConfig } from './config.js';
 import { createChannelIncidents } from './db/channel-incidents.js';
 import { createChannelWhitelist } from './db/channel-whitelist.js';
 import { openDatabase } from './db/database.js';
@@ -27,14 +27,33 @@ import { createRouterTools } from './providers/9router/tools.js';
 import { createJev } from './providers/jev.js';
 import { prepareSkills } from './skills/startup.js';
 import { createCaptionCache } from './vision/caption-cache.js';
-import { Client, Events, GatewayIntentBits, Partials, RESTEvents } from 'discord.js';
+import { ActivityType, Client, Events, GatewayIntentBits, Partials, RESTEvents, Routes } from 'discord.js';
 import { readFileSync } from 'node:fs';
 import { createTurnTimings } from './db/turn-timings.js';
 import { startLoopLagSampler } from './llm/turn-timing.js';
+import { runningVersion } from './version.js';
 
 async function main(): Promise<void> {
   const config = readDiscordConfig();
+  const { stagingApplicationId } = readDeploymentConfig();
+  const version = runningVersion();
+  console.info(`Alya ${version.environment} · SHA ${version.commit ?? 'không rõ'} · build ${version.builtAt ?? 'không rõ'}`);
   const router = process.env.AI_API_KEY?.trim() ? readRouterConfig() : undefined;
+  if (stagingApplicationId) {
+    if (config.allowedGuildIds.size !== 1) {
+      throw new ConfigurationError('Staging yêu cầu đúng một server thử trong ALLOWED_GUILD_IDS.');
+    }
+    const response = await fetch(`https://discord.com/api/v10${Routes.currentApplication()}`, {
+      headers: { Authorization: `Bot ${config.token}` },
+      redirect: 'error',
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) throw new ConfigurationError(`Không xác minh được ứng dụng Discord staging (HTTP ${response.status}).`);
+    const application = await response.json() as { id?: string };
+    if (application.id !== stagingApplicationId) {
+      throw new ConfigurationError('DISCORD_TOKEN không khớp DISCORD_APPLICATION_ID của staging.');
+    }
+  }
   const client = new Client({
     intents: [
       GatewayIntentBits.Guilds,
@@ -42,6 +61,7 @@ async function main(): Promise<void> {
       GatewayIntentBits.MessageContent,
     ],
     partials: [Partials.Message],
+    ...(stagingApplicationId && { presence: { activities: [{ name: version.status, type: ActivityType.Playing }] } }),
   });
   const db = openDatabase(config.sqlitePath);
   let shutdown: Promise<void> | undefined;
@@ -66,7 +86,9 @@ async function main(): Promise<void> {
   }
 
   function stopOnSignal(): void {
-    void stop().catch((error: unknown) => {
+    void stop().then(() => {
+      if (stagingApplicationId && process.connected) process.disconnect?.();
+    }).catch((error: unknown) => {
       console.error('Không thể dừng Alya:', errorSummary(error));
       process.exitCode = 1;
     });
@@ -113,7 +135,7 @@ async function main(): Promise<void> {
       ai: ai && router ? { router: ai, model: router.chatModel } : undefined, ledger, trace, heartbeatButton: heartbeat.handleButton });
     stopActionInteractions = actionInteractions.close;
     client.once(Events.ClientReady, actionInteractions.startRecovery);
-    registerGateway(client, config.allowedGuildIds, channels, ledger, memory, trace, actionRules, actionInteractions);
+    registerGateway(client, config.allowedGuildIds, channels, ledger, memory, trace, actionRules, actionInteractions, !stagingApplicationId);
     if (router && ai && guard && memory) {
       const routerTools = createRouterTools({ ...router, ...readToolConfig() }, ledger);
       const incidents = createChannelIncidents(db);
@@ -151,6 +173,23 @@ async function main(): Promise<void> {
     }
     process.once('SIGINT', stopOnSignal);
     process.once('SIGTERM', stopOnSignal);
+    if (stagingApplicationId && process.send) {
+      if (!process.connected) throw new ConfigurationError('Supervisor staging đã ngắt kết nối.');
+      process.once('message', message => { if (message === 'stop') stopOnSignal(); });
+      process.once('disconnect', () => {
+        setTimeout(() => process.exit(1), 10_000).unref();
+        stopOnSignal();
+      });
+      client.once(Events.ClientReady, (readyClient) => {
+        if (!readyClient.guilds.cache.some(guild => config.allowedGuildIds.has(guild.id))) {
+          console.error('Bot staging chưa được mời vào server thử trong ALLOWED_GUILD_IDS.');
+          process.exitCode = 1;
+          stopOnSignal();
+          return;
+        }
+        if (process.connected) process.send?.({ ready: version.commit }, () => {});
+      });
+    }
     await client.login(config.token);
   } catch (error) {
     await stop();
