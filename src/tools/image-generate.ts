@@ -42,7 +42,7 @@ export function defineImageGenerateTool(options: {
     if (checked.blocked) onBlocked();
     const caption = checked.images[0]?.caption;
     if (!caption) return { error: unavailable };
-    const captionVerdict = await guard.screen(caption, 'tool result', scope);
+    const captionVerdict = await guard.screen(caption, 'generated image caption', scope);
     if (captionVerdict === 'blocked') onBlocked();
     if (captionVerdict !== 'safe' || !scope.isAllowed()) return { error: unavailable };
     save({ ...result.value, altText: caption });
