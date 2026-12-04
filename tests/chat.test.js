@@ -28,11 +28,12 @@ async function setup(t, status = 200, modelMessage = () => ({ content: 'Tớ nh�
     const parsed = JSON.parse(body);
     requests.push({ path: request.url, headers: request.headers, body: parsed });
     if (Array.isArray(parsed.messages[1]?.content)) await delay(15);
-    const { finishReason = 'stop', ...message } = modelMessage(requests.length, parsed);
+    const { finishReason = 'stop', usage = { prompt_tokens: 100, completion_tokens: 20 }, ...message } =
+      modelMessage(requests.length, parsed);
     response.writeHead(status, { 'Content-Type': 'application/json' });
     response.end(JSON.stringify({
       model: parsed.model === geminiVisionRoute ? 'gemini-2.5-flash' : 'tencent/Hy4-flash',
-      usage: { prompt_tokens: 100, completion_tokens: 20 },
+      usage,
       choices: [{ message, finish_reason: finishReason }],
     }));
   });
@@ -275,6 +276,26 @@ test('chat drops the unfinished sentence when a continuation makes no progress',
   const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tin hiện tại là gì?', { mentioned: true }));
   assert.equal(requests.length, 2);
   assert.equal(reply.content, 'Bản tin đã cập nhật.\n\n(còn tiếp, hỏi thêm nếu cần)');
+});
+
+test('chat sends the limit reply when budget prevents screening an incomplete reply', async t => {
+  const { db, ledger, requests, makeMessage, expectReply, followups } = await setup(t, 200, (_index, request) => {
+    if (!request.response_format) {
+      return {
+        content: 'Bản tin đã cập nhật. Câu này chưa', finishReason: 'length',
+        usage: { prompt_tokens: 1_048_576, completion_tokens: 131_072 },
+      };
+    }
+    const { questions } = JSON.parse(request.messages[1].content);
+    return { content: JSON.stringify(Object.fromEntries(Object.keys(questions).map(key => [key, 0]))) };
+  }, true, true);
+  db.prepare("INSERT INTO usage_ledger (month, created_at, status, cost_picos) VALUES (?, 0, 'settled', ?)")
+    .run(ledger.summary().month, monthlyLimitPicos - reservationPicos - 12_620_000);
+  const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Tin hiện tại là gì?', { mentioned: true }));
+  assert.equal(reply.content, 'Tớ chưa trả lời được lúc này.');
+  assert.deepEqual(followups, []);
+  assert.equal(requests.length, 2);
+  assert.equal(ledger.summary().spent, monthlyLimitPicos);
 });
 
 test('chat continues until all seven Vietnamese summary bullets are complete', async t => {

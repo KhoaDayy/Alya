@@ -395,7 +395,7 @@ export function createChatResponder(options: ChatResponseOptions) {
       const outcome = await guard.screen(content, 'reply', turn);
       if (!canContinue()) return;
       if (outcome === 'blocked') return refuse('reply');
-      if (outcome === 'limit') return send(incomplete ? incompleteReply : limitReply, false);
+      if (outcome === 'limit') return send(limitReply, false);
       if (outcome !== 'safe') {
         if (outcome === 'unavailable') {
           onError?.(scope);
