@@ -491,3 +491,73 @@ test('a reminder proposed in a picked turn can be confirmed by the picker, and o
   assert.equal(store.list('server').length, 1, 'the picker confirms the reminder');
   assert.match(edits.at(-1).content, /Đã thực hiện/);
 });
+
+test('the reply directive is always stripped and parsed only from its own line', async () => {
+  const { takeReplyDirective } = await import('../dist/ui/reply-directive.js');
+  const plain = 'Chào cậu.';
+  assert.deepEqual(takeReplyDirective(plain), { content: plain });
+  assert.deepEqual(takeReplyDirective('Đáp án.\n[[ui kind=comparison next=Tìm thêm | So sánh chi tiết|tìm thêm]]'),
+    { content: 'Đáp án.', directive: { kind: 'comparison', next: ['Tìm thêm', 'So sánh chi tiết'] } });
+  assert.deepEqual(takeReplyDirective('A\n[[ui kind=table next=Một|Hai|Ba|Bốn|' + 'x'.repeat(41) + ']]\nB'),
+    { content: 'A\nB', directive: { kind: undefined, next: ['Một', 'Hai', 'Ba'] } });
+  assert.deepEqual(takeReplyDirective('[[ui kind=summary]]\nA\n  [[ui next="Giải thích thêm"]]  '),
+    { content: 'A', directive: { kind: undefined, next: ['Giải thích thêm'] } }, 'the last line wins');
+  assert.equal(takeReplyDirective('Viết [[ui]] giữa câu thì giữ nguyên.').directive, undefined);
+});
+
+test('reply kinds get a fixed layout only when the text has their structure', async () => {
+  const { replyUi } = await import('../dist/ui/reply-directive.js');
+  const next = ['So sánh giá'];
+  const comparison = 'Hai lựa chọn:\n### Go\nNhanh, gọn.\n### Rust\nAn toàn bộ nhớ [Rust](https://www.rust-lang.org).';
+  assert.deepEqual(replyUi([comparison], { kind: 'comparison', next }), { kind: 'comparison', blocks: [
+    { kind: 'text', text: 'Hai lựa chọn:' }, { kind: 'divider' }, { kind: 'text', text: '### Go\nNhanh, gọn.' }, { kind: 'divider' },
+    { kind: 'text', text: '### Rust\nAn toàn bộ nhớ [Rust](https://www.rust-lang.org).' }, { kind: 'choices', options: next },
+  ] }, 'links stay intact inside sections');
+  assert.deepEqual(replyUi(['- [ ] Mua vé\n- [x] Đặt phòng'], { kind: 'checklist', next: [] }),
+    { kind: 'checklist', blocks: [{ kind: 'text', text: '☐ Mua vé\n☑ Đặt phòng' }] });
+  assert.deepEqual(replyUi(['Ý chính.\n\nChi tiết.'], { kind: 'summary', next: [] }),
+    { kind: 'summary', blocks: [{ kind: 'text', text: 'Ý chính.' }, { kind: 'divider' }, { kind: 'text', text: 'Chi tiết.' }] });
+  // Without the structure, or with code, the kind is ignored; follow-ups still apply to the last message.
+  assert.deepEqual(replyUi(['Chỉ một đoạn.'], { kind: 'summary', next }),
+    { kind: 'followups', blocks: [{ kind: 'text', text: 'Chỉ một đoạn.' }, { kind: 'choices', options: next }] });
+  assert.equal(replyUi(['```js\n# a\n```\n### b'], { kind: 'comparison', next: [] }), undefined);
+  assert.deepEqual(replyUi(['Phần 1', '### A\nx\n### B\ny'], { kind: 'comparison', next }),
+    { kind: 'followups', blocks: [{ kind: 'text', text: '### A\nx\n### B\ny' }, { kind: 'choices', options: next }] },
+    'a reply split over several messages keeps plain text and puts follow-ups on the last one');
+  assert.equal(replyUi(['Chào.'], { kind: undefined, next: [] }), undefined);
+});
+
+test('a kind card without buttons renders dividers and needs no interaction state', () => {
+  const reply = renderUiReply({ kind: 'summary', blocks: [{ kind: 'text', text: 'A' }, { kind: 'divider' }, { kind: 'text', text: 'B' }] });
+  assert.deepEqual(reply.components.map(json).map(component => component.type),
+    [ComponentType.TextDisplay, ComponentType.Separator, ComponentType.TextDisplay]);
+  assert.equal(json(reply.components[1]).divider, true);
+});
+
+test('follow-up cards: labels are screened, the directive never shows, and ordinary chat is unchanged', async t => {
+  let step = 0;
+  const { makeMessage, nextReply, press, post, requests } = await setupChat(t, () => {
+    step++;
+    if (step === 1) return { content: 'Chào cậu!' };
+    if (step === 2) return { content: 'Go gọn, Rust an toàn.\n\nTuỳ dự án nhé.\n[[ui kind=summary next=So sánh hiệu năng|Ví dụ code]]' };
+    return { content: 'Rust thường nhanh hơn một chút.' };
+  });
+  const plain = await nextReply(() => post(makeMessage('30', 'linh', '<@alya> chào')));
+  assert.deepEqual(plain.data, { content: 'Chào cậu!', allowedMentions: { parse: [], repliedUser: false }, failIfNotExists: true });
+  const transcriptPrompt = requests.find(body => !body.response_format).messages[0].content;
+  assert.match(transcriptPrompt, /\[\[ui kind=K next=A\|B\]\]/, 'cards are on, so the model may use the directive');
+
+  const asked = await nextReply(() => post(makeMessage('31', 'minh', '<@alya> Go hay Rust?')));
+  assert.equal(asked.data.flags, MessageFlags.IsComponentsV2);
+  assert.doesNotMatch(JSON.stringify(asked.data.components.map(json)), /\[\[ui/);
+  const [lead, divider, body, row] = asked.sent.components;
+  assert.deepEqual([lead.content, divider.type, body.content], ['Go gọn, Rust an toàn.', ComponentType.Separator, 'Tuỳ dự án nhé.']);
+  assert.deepEqual(row.components.map(button => button.label), ['So sánh hiệu năng', 'Ví dụ code']);
+  const screens = requests.filter(body => body.response_format).map(body => body.messages[1].content);
+  assert.ok(screens.some(state => state.includes('So sánh hiệu năng') && state.includes('Go gọn')), 'labels are screened with the reply');
+
+  const answered = await nextReply(press(asked.sent, row.components[0].custom_id, 'minh').run);
+  assert.equal(answered.to.id, asked.sent.id);
+  const picked = requests.filter(body => !body.response_format).at(-1);
+  assert.equal(JSON.parse(picked.messages[1].content).message.content, 'So sánh hiệu năng');
+});
