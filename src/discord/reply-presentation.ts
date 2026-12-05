@@ -6,58 +6,12 @@ import {
   TextDisplayBuilder,
 } from 'discord.js';
 import type { MessageReplyOptions } from 'discord.js';
-import { publicWebUrl } from '../providers/9router/tools.js';
 import type { GeneratedImage, WebSource } from '../providers/9router/tools.js';
 
 export const sourceListIntro = 'Tớ tìm được các nguồn sau để cậu đối chiếu.';
 export const isSourceList = (content: string) => content.startsWith(`${sourceListIntro}\n`);
 export const sourceLink = ({ url, title }: WebSource) =>
   `[${title.replace(/[\[\]\\`<>\n\r]/g, ' ')}](${url.replace(/[()]/g, char => char === '(' ? '%28' : '%29')})`;
-/** At most this many sources are listed; Discord readers rarely open more. */
-const maxListedSources = 5;
-const sourceHeading = /^[ \t]*(?:#{1,3}[ \t]+)?(?:\*\*|__)?(?:nguồn(?: tham khảo)?|tham khảo|sources?|references?)(?:\*\*|__)?[ \t]*:?[ \t]*(?:\*\*|__)?[ \t]*$/iu;
-const emptyItem = /^[ \t]*(?:[-*•][ \t]*|\d+[.)][ \t]*)?(?:\(\d+\)[ \t]*)*$/u;
-const englishLabels: Record<string, string> = {
-  'tl;dr': 'Tóm tắt', tldr: 'Tóm tắt', summary: 'Tóm tắt', 'key points': 'Ý chính', 'key takeaways': 'Ý chính',
-  sources: 'Nguồn', source: 'Nguồn', references: 'Nguồn',
-};
-const englishLabel = /^([ \t]*(?:#{1,3}[ \t]+)?(?:[-*][ \t]+)?(?:\*\*|__)?)(tl;?dr|summary|key points|key takeaways|sources?|references)(?=(?:\*\*|__)?[ \t]*(?::|$))/gimu;
-const vietnamese = /[ăâđêôơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/iu;
-const shortTitle = (title: string) => title.length > 80 ? `${title.slice(0, 79).trimEnd()}…` : title;
-const host = (url: string) => URL.parse(url)?.hostname.replace(/^www\./u, '') ?? url;
-
-/**
- * Shows each cited source once. With one source, its inline links are removed; with several, each becomes a short
- * `(n)` marker. The sources then follow as one quiet line at the end, so a summary never repeats the same link per
- * bullet. A source section the reply wrote itself is dropped once its links are gone. For a Vietnamese question,
- * common English section labels are written in Vietnamese.
- */
-export function presentSources(content: string, sources: readonly WebSource[], question = ''): string {
-  if (!sources.length || isSourceList(content)) return content;
-  const listed = sources.slice(0, maxListedSources);
-  // Any link to a cited source counts, whatever its label: rendered citations and kept [S1](url) links alike.
-  const address = (url: string) => publicWebUrl(url.replace(/%28/giu, '(').replace(/%29/giu, ')')) ?? url;
-  const indexes = new Map(sources.map((source, index) => [address(source.url), index]));
-  const link = new RegExp(String.raw`\[(?:[^\[\]\r\n]|\[[^\[\]\r\n]*\])*\]\(<?(${webUrlToken})>?\)`, 'giu');
-  const lines = content.split('\n').flatMap(line => {
-    const replaced = line.replace(link, (token: string, url: string) => {
-      const index = indexes.get(address(url));
-      return index === undefined ? token : sources.length === 1 || index >= maxListedSources ? '' : `(${index + 1})`;
-    });
-    if (replaced === line) return [line];
-    let shown = replaced;
-    shown = shown.replace(/(\(\d+\))(?:[ \t]*\1)+/gu, '$1').replace(/[ \t]+([.,;:!?…])/gu, '$1').replace(/[ \t]{2,}/gu, ' ').trimEnd();
-    return emptyItem.test(shown) ? [] : [shown];
-  });
-  while (lines.length && (!lines.at(-1)!.trim() || sourceHeading.test(lines.at(-1)!))) lines.pop();
-  let body = lines.join('\n');
-  if (vietnamese.test(question)) body = body.replace(englishLabel, (_, prefix: string, label: string) => prefix + englishLabels[label.toLowerCase()]);
-  const footer = listed.length === 1
-    ? sourceLink({ ...listed[0]!, title: shortTitle(listed[0]!.title) })
-    : listed.map((source, index) => `(${index + 1}) ${sourceLink({ ...source, title: host(source.url) })}`).join(' · ');
-  return `${body}\n\n-# Nguồn: ${footer}`;
-}
-
 export const discordMessageLimit = 2_000;
 export const webUrlToken = String.raw`https?:\/\/(?:[^\s<>"\x60()\[\]]|\([^\s<>"\x60()]*\)|\[[^\s<>"\x60\[\]]*\])+`;
 const linkToken = String.raw`!?\[[^\[\]\n]*\]\(<?${webUrlToken}>?\)`;

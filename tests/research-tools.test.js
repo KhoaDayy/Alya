@@ -9,7 +9,8 @@ import { openDatabase } from '../dist/db/database.js';
 import { createToolRegistry } from '../dist/tools/registry.js';
 import { defineHistoryTool } from '../dist/tools/search-history.js';
 import { createResearchTools } from '../dist/discord/research-tools.js';
-import { buildDiscordReply, presentSources } from '../dist/discord/reply-presentation.js';
+import { buildDiscordReply } from '../dist/discord/reply-presentation.js';
+import { presentSources } from '../dist/discord/research-evidence.js';
 import { lookupWeather } from '../dist/providers/weather.js';
 import { createRouterTools, publicWebUrl } from '../dist/providers/9router/tools.js';
 
@@ -304,6 +305,21 @@ test('sources are shown once at the end, and replies without sources are untouch
     'a kept [S1](url) link to the source is deduplicated too');
   const many = [1, 2, 3, 4, 5, 6].map(source);
   const shown = presentSources(many.map(item => `Ý ${sourceLink(item)}.`).join(' '), many);
-  assert.equal(shown.split('\n')[0], 'Ý (1). Ý (2). Ý (3). Ý (4). Ý (5). Ý.');
-  assert.equal(shown.match(/\[s\d\.example\]/g).length, 5, 'at most five sources are listed');
+  assert.equal(shown.split('\n')[0], 'Ý (1). Ý (2). Ý (3). Ý (4). Ý (5). Ý (6).');
+  assert.equal(shown.match(/\[s\d\.example\]/g).length, 6, 'every cited source is listed once');
+  // A link written as literal text, in code or quotes, keeps its URL and numbering.
+  const literal = [`Lệnh: \`curl ${sourceLink(one)}\``, `Trích: "xem ${sourceLink(one)}"`, '```', sourceLink(one), '```',
+    `Ý chính ${sourceLink(one)}.`].join('\n');
+  assert.equal(presentSources(literal, [one]), [`Lệnh: \`curl ${sourceLink(one)}\``, `Trích: "xem ${sourceLink(one)}"`, '```',
+    sourceLink(one), '```', 'Ý chính.', '', `-# Nguồn: ${sourceLink(one)}`].join('\n'));
+});
+
+test('a long sourced reply keeps its source footer within the message cap', async t => {
+  const { presentSourceParts } = await import('../dist/discord/research-evidence.js');
+  const { sourceLink } = await import('../dist/discord/reply-presentation.js');
+  const one = { url: 'https://s1.example/a', title: 'Bài 1' };
+  const long = Array.from({ length: 40 }, (_, index) => `Đoạn ${index + 1}: ${'chi tiết '.repeat(80)}${sourceLink(one)}.`).join('\n\n');
+  const { body, footer } = presentSourceParts(long, [one]);
+  assert.equal(footer, `-# Nguồn: ${sourceLink(one)}`);
+  assert.doesNotMatch(body, /s1\.example/, 'inline links are gone, so the footer is the only place the source appears');
 });
