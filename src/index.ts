@@ -166,7 +166,8 @@ async function main(): Promise<void> {
         trace,
         turnTimings,
         onBlocked: incidents.recordBlock,
-        onUiOutcome: ({ kind, directive, rendered }) => console.info(`Generative UI: kind=${kind} directive=${directive} rendered=${rendered}`),
+        onUiOutcome: ({ kind, directive, rendered, dropped }) => console.info(
+          `Generative UI: kind=${kind} directive=${directive} rendered=${rendered}${dropped?.length ? ` dropped=${dropped.join(',')}` : ''}`),
         onError: incidents.recordError,
       });
     } else {

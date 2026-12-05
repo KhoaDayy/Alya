@@ -49,6 +49,7 @@ export function createResearchTools(
     /** Options of the clarify question, when the model gave any. */
     clarifyOptions: () => question === undefined ? undefined : options,
     citations: evidence.citations,
+    sourcesById: evidence.sourcesById,
     failedLinkReply: evidence.failedLinkReply,
     renderAnswer: (content: string) => question ? content : evidence.renderAnswer(content),
   };

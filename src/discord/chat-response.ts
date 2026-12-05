@@ -39,8 +39,13 @@ import { presentSourceParts, presentSources, stripUnresolvedCitations } from './
 import { createResearchTools } from './research-tools.js';
 import { asksForRawOutput, renderStructuredReply } from './structured-reply.js';
 import { asksForChannelRecap, createTurnSkills, hasJsonSkillAction } from './turn-skills.js';
-import { sendUiCard } from './ui-interactions.js';
-import { deriveKind, inputMarkers, planReplyUi, reservedMarkers, stripReservedMarkers, takeReplyDirective } from '../ui/reply-directive.js';
+import { sendComposedCard, sendUiCard } from './ui-interactions.js';
+import { deriveKind, hasCodeFence, inputMarkers, minStructuredLength, planReplyUi, reservedMarkers, stripReservedMarkers, takeReplyDirective } from '../ui/reply-directive.js';
+import { composedLabels, composedSegments, extractComposed, hasContent, parseComposed, renderComposed, segmentBreak, validateComposed } from '../ui/composed.js';
+import type { Composed, ComposedNode } from '../ui/composed.js';
+
+/** A composed card ready to send: its renderer and the follow-up labels that need state. */
+type ComposedCard = { render: (stateId?: string) => MessageReplyOptions; labels: readonly string[] };
 import { clarifyUi } from '../ui/schema.js';
 import type { UiMessage } from '../ui/schema.js';
 import type { UiStateStore, UiTrust } from '../ui/state.js';
@@ -111,7 +116,9 @@ export type ChatResponseOptions = {
   onBlocked?: (event: ModerationEvent) => void;
   onError?: (scope: { guildId: string; channelId: string }) => void;
   /** Receives the UI outcome of each reply, without any content. */
-  onUiOutcome?: (outcome: { kind: string; directive: string; rendered: string }) => void;
+  onUiOutcome?: (outcome: { kind: string; directive: string; rendered: string; dropped?: readonly string[] }) => void;
+  /** Reads model-composed ```alya-ui cards. Off until the prompt asks for them, so nothing changes while it is off. */
+  composedUi?: boolean;
   heartbeat?: HeartbeatManager;
   routerTools?: RouterTools;
   trace?: ToolTrace;
@@ -191,7 +198,8 @@ export function createChatResponder(options: ChatResponseOptions) {
     const archiveHistory = memory && createArchiveHistory(memory.archive, scope, message.createdTimestamp, canReadArchiveHistory);
     const text = memoryText(message, alyaId);
     const send = async (
-      chunk: string, participated = true, image?: GeneratedImage, followup = false, card?: { ui: UiMessage; trust: UiTrust },
+      chunk: string, participated = true, image?: GeneratedImage, followup = false,
+      card?: { ui: UiMessage; trust: UiTrust } | { composed: ComposedCard; trust: UiTrust },
     ) => {
       if (!channelAllowed()) return;
       const deliver = (body: MessageReplyOptions) => {
@@ -200,7 +208,9 @@ export function createChatResponder(options: ChatResponseOptions) {
       };
       const sendStarted = performance.now();
       const reply = card && options.uiState
-        ? await sendUiCard(options.uiState, card.ui, scope, card.trust, chunk, deliver)
+        ? 'composed' in card
+          ? await sendComposedCard(options.uiState, card.composed.render, card.composed.labels, scope, card.trust, chunk, deliver)
+          : await sendUiCard(options.uiState, card.ui, scope, card.trust, chunk, deliver)
         : await deliver(buildDiscordReply(chunk, image));
       timer?.mark('send', sendStarted);
       if (participated) memory?.archive.participated(scope, message.createdTimestamp, reply.createdTimestamp);
@@ -459,6 +469,20 @@ export function createChatResponder(options: ChatResponseOptions) {
     if (result?.status === 'limit' || result?.status === 'timeout') return send(limitReply, false);
     let incomplete = result?.status === 'ok' && 'incomplete' in result && result.incomplete;
     content = result?.status === 'ok' ? result.content : undefined;
+    // A composed card (```alya-ui) passes through the rest of the pipeline as plain text segments, so citations, sources,
+    // marker stripping and screening treat it like any reply; the card is rebuilt from the final segments at the end.
+    let composed: Composed | undefined;
+    const block = options.composedUi && content ? extractComposed(content) : undefined;
+    if (block) {
+      const parsed = validateComposed(parseComposed(block.block), research?.sourcesById() ?? new Map());
+      const nodes: ComposedNode[] = [...block.before ? [{ t: 'text' as const, md: block.before }] : [], ...parsed.nodes,
+        ...block.after ? [{ t: 'text' as const, md: block.after }] : []];
+      composed = hasContent(parsed) ? { ...parsed, nodes } : undefined;
+      // A linked section cites its source, so the source is counted and listed like any citation.
+      const segments = (composed ?? parsed).nodes.flatMap(node => node.t === 'text' ? [node.md]
+        : node.t === 'section' ? [node.link ? `${node.md} [${node.link}]` : node.md] : []);
+      content = composed ? segments.join(segmentBreak) : [block.before, ...segments, block.after].filter(Boolean).join('\n\n');
+    }
     // The optional [[ui …]] line only describes the reply; it never reaches the user, valid or not.
     const taken = content ? takeReplyDirective(content, externalMarkers) : undefined;
     if (taken) content = taken.content;
@@ -484,6 +508,7 @@ export function createChatResponder(options: ChatResponseOptions) {
           content = 'Ừ, tớ nhớ rồi.';
           incomplete = false;
           directive = undefined;
+          composed = undefined;
         }
       }
       if (rememberInterrupted || !saved) {
@@ -493,13 +518,16 @@ export function createChatResponder(options: ChatResponseOptions) {
         content = result.status === 'clarified' && content ? `${content}\n\n${notice}` : notice;
         incomplete = false;
         directive = undefined;
+        composed = undefined;
       }
     }
     // Reply text can bypass research rendering. Resolved citations are already links at this point.
     if (content) content = stripUnresolvedCitations(stripReservedMarkers(content));
     if (guard && content) {
       // Follow-up labels are model output shown on buttons, so they are screened with the reply.
-      const screened = directive?.next.length ? `${content}\n\n${directive.next.join('\n')}` : content;
+      const labels = [...directive?.next ?? [], ...composed ? composedLabels(composed) : []];
+      const plain = content.split(segmentBreak).join('\n\n');
+      const screened = labels.length ? `${plain}\n\n${labels.join('\n')}` : plain;
       const outcome = await timed('reply_guard', () => guard.screen(screened, 'reply', turn));
       if (!canContinue()) return;
       if (outcome === 'blocked') return refuse('reply');
@@ -514,7 +542,9 @@ export function createChatResponder(options: ChatResponseOptions) {
     }
     if (incomplete) content = content ? `${content}\n\n${incompleteReply}` : incompleteReply;
     if (!content) return;
-    const { body, footer } = presentSourceParts(content, sources, text);
+    const { body: composedBody, footer } = presentSourceParts(content, sources, text);
+    // Without a card, the segments read as ordinary paragraphs.
+    const body = composedBody.split(segmentBreak).join('\n\n');
     let chunks = splitDiscordReply(footer ? `${body}\n\n${footer}` : body).filter(chunk => chunk.trim());
     if (chunks.length > maxReplyMessages) {
       // Inline source links are gone by now, so the last message is kept for the sources.
@@ -531,6 +561,7 @@ export function createChatResponder(options: ChatResponseOptions) {
     // directive or derived from its own structure, may lay it out, and directive follow-ups go on the last message. The
     // screened text of the last message stays the card's fallback.
     let ui: UiMessage | undefined;
+    let composedCard: ComposedCard | undefined;
     let rendered = 'plain';
     let kindSource = 'none';
     if (generated) rendered = 'plain:image';
@@ -538,13 +569,29 @@ export function createChatResponder(options: ChatResponseOptions) {
       ui = chunks.length === 1 ? clarifyUi(chunks[0]!, research.clarifyOptions()?.map(stripReservedMarkers)) : undefined;
       rendered = ui ? 'card:clarify' : 'plain';
     } else if (incomplete) rendered = 'plain:incomplete';
-    else if (options.uiState) {
+    else if (composed && options.uiState) {
+      // The same gates as every card: short replies, code and replies over one message stay plain.
+      const segments = composedBody.split(segmentBreak);
+      kindSource = 'composed';
+      if (body.length < minStructuredLength) rendered = 'plain:short';
+      else if (hasCodeFence(body)) rendered = 'plain:code';
+      else if (chunks.length !== 1) rendered = 'plain:multi-message';
+      else if (segments.length !== composedSegments(composed).length) rendered = 'plain:layout';
+      else {
+        const card = composed;
+        composedCard = { render: id => renderComposed(card, segments, footer, research?.sourcesById() ?? new Map(), id),
+          labels: composedLabels(card) };
+        rendered = 'card:composed';
+      }
+    } else if (options.uiState) {
       // Classify and gate the answer itself; the source footer is laid out with it but never makes it qualify.
       const derived = chunks.length === 1 ? deriveKind(body, text, sources.length > 0) : undefined;
       ({ ui, rendered, kindSource } = planReplyUi(chunks, directive, derived, body));
     }
-    options.onUiOutcome?.({ kind: kindSource, directive: taken?.status ?? 'none', rendered });
-    const card = ui && { ui, trust: hasUntrustedInput ? 'untrusted' as const : 'user' as const };
+    options.onUiOutcome?.({ kind: kindSource, directive: taken?.status ?? 'none', rendered,
+      ...composed?.dropped.length ? { dropped: composed.dropped } : {} });
+    const trust = hasUntrustedInput ? 'untrusted' as const : 'user' as const;
+    const card = composedCard ? { composed: composedCard, trust } : ui && { ui, trust };
     for (const [index, chunk] of chunks.entries()) {
       if (disclosedMetadata.size && !(await Promise.all([...disclosedMetadata].map(check => check()))).every(Boolean)) return;
       if (!canContinue()) return;
