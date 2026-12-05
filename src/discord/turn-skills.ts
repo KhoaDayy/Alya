@@ -13,10 +13,22 @@ export function asksForChannelRecap(text: string): boolean {
 
 const explicitTranslation = /^(?:(?:vui lòng|xin|hãy|(?:bạn|cậu)(?: có thể)?|(?:giúp|nhờ) (?:tôi|mình|tớ|em|cậu)|please|(?:can|could|would) you)\s+)*(?:dịch(?!\s+(?:vụ|bệnh)(?![\p{L}\p{N}]))|translate)(?=$|[\s:：])/iu;
 
+const vietnameseLanguage = '(?:Anh|Việt|Trung(?: Quốc)?|Hoa|Nhật|Hàn(?: Quốc)?|Pháp|Đức|Nga|Thái|Lào|Khmer|Tây Ban Nha|Bồ Đào Nha|Ý|Ả Rập|Hindi|Indonesia|Mã Lai)';
+const englishLanguage = '(?:English|Vietnamese|Chinese|Mandarin|Cantonese|Japanese|Korean|French|German|Russian|Thai|Lao|Khmer|Spanish|Portuguese|Italian|Arabic|Hindi|Indonesian|Malay|Dutch|Greek|Hebrew|Polish|Swedish|Tagalog|Turkish|Ukrainian)';
+const targetTranslation = new RegExp(String.raw`(?<![\p{L}\p{N}])(?:dịch\s+(?:(?:sang|qua)\s+(?:tiếng\s+\p{L}+|${vietnameseLanguage}|${englishLanguage})|ra\s+tiếng\s+\p{L}+)|translate\s+(?:to|into)\s+${englishLanguage})(?![\p{L}\p{N}])`, 'iu');
+const translatedPhrase = new RegExp(String.raw`^[ \t]*\S[^\r\n]*?\s+tiếng\s+${vietnameseLanguage}\s+là\s+gì(?![\p{L}\p{N}])`, 'imu');
+const jsonFence = /^\x60{3}(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n\x60{3}$/i;
+
+function asksForTranslation(text: string): boolean {
+  return explicitTranslation.test(text) || targetTranslation.test(text) || translatedPhrase.test(text);
+}
+
 export function hasJsonSkillAction(text: string): boolean {
-  if (!text.startsWith('{')) return false;
+  const input = text.trim();
+  const payload = jsonFence.exec(input)?.[1]?.trim() ?? input;
+  if (!payload.startsWith('{')) return false;
   try {
-    const value: unknown = JSON.parse(text);
+    const value: unknown = JSON.parse(payload);
     return value !== null && typeof value === 'object' && Object.hasOwn(value, 'action');
   } catch {
     return false;
@@ -53,7 +65,7 @@ export function createTurnSkills(input: {
 }) {
   const skills = visibleSkills(input.library, input.toolAvailable, input.platform).filter(skill =>
     skill.source !== 'bundled' || skill.name !== 'translate-agent' || input.requestText === undefined ||
-    input.requestedSkills?.includes(skill.name) || explicitTranslation.test(input.requestText) || hasJsonSkillAction(input.requestText));
+    input.requestedSkills?.includes(skill.name) || asksForTranslation(input.requestText) || hasJsonSkillAction(input.requestText));
   if (!skills.length) return;
   const byName = new Map(skills.map(skill => [skill.name, skill]));
   function metadata({ category, name, description, source }: LibrarySkill, includeDescriptions = false) {

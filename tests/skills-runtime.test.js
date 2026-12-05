@@ -96,15 +96,31 @@ test('bundled translate-agent is eligible for explicit translation and JSON acti
     assert.equal(skillIndexDescription(entry.description, 160), entry.description);
     return entry;
   });
-  for (const [text, eligible] of [
+  for (const [text, eligible, action = false] of [
     ['tóm tắt bài này https://example.com/article', false],
     ['tổng hợp bài này giúp tôi https://example.com/article', false],
     ['dịch vụ này có tốt không?', false],
     ['dịch sang tiếng Anh: Chào cậu.', true],
-    ['{"action":"summarize","content":"Một đoạn văn."}', true],
+    ['Câu này dịch sang tiếng Anh thế nào: Chào cậu?', true],
+    ['Câu này dịch qua tiếng Pháp giúp mình.', true],
+    ['Câu này dịch ra tiếng Nhật thế nào?', true],
+    ['How would you translate this? Please translate into French: Hello.', true],
+    ['Can you show how this would translate to English?', true],
+    ['“Chào cậu” tiếng Anh là gì?', true],
+    ['Tóm tắt bài tiếng Anh này giúp tôi.', false],
+    ['Mình đang học tiếng Anh và tiếng Pháp.', false],
+    ['Does that translate into better results?', false],
+    ['{"action":"summarize","content":"Một đoạn văn."}', true, true],
+    ['\x60\x60\x60json\n{"action":"heartbeat"}\n\x60\x60\x60', true, true],
+    ['\x60\x60\x60\r\n{"action":"heartbeat"}\r\n\x60\x60\x60', true, true],
+    ['Ví dụ\n\x60\x60\x60json\n{"action":"heartbeat"}\n\x60\x60\x60', false],
+    ['\x60\x60\x60json\n{"action":"heartbeat"}\n\x60\x60\x60\nVí dụ', false],
+    ['\x60\x60\x60json\n{"action":"heartbeat"}\n\x60\x60\x60\n\x60\x60\x60json\n{}\n\x60\x60\x60', false],
+    ['\x60\x60\x60json\n[{"action":"heartbeat"}]\n\x60\x60\x60', false],
+    ['\x60\x60\x60json\n{"content":"Không có action"}\n\x60\x60\x60', false],
   ]) {
     await t.test(text, async sub => {
-      const answer = text.startsWith('{') ? '{"result":{"summary":"Một đoạn văn."}}' : 'Đã nhận.';
+      const answer = action ? '{"result":{"summary":"Một đoạn văn."}}' : 'Đã nhận.';
       const steps = [request => {
         const names = request.tools.find(tool => tool.function.name === 'skill_view').function.parameters.properties.name.enum;
         assert.deepEqual(names, eligible ? ['summarize', 'translate-agent'] : ['summarize']);
