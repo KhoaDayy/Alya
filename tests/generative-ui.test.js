@@ -475,7 +475,10 @@ test('a reminder proposed in a picked turn can be confirmed by the picker, and o
   await Promise.all(tasks);
   assert.equal(proposals.length, 1, 'the untrusted pick needs confirmation');
   assert.equal(store.list('server').length, 0);
-  const confirmId = proposals[0].edited.components[0].components[0].custom_id;
+  const row = proposals[0].edited.components.find(component => component.type === ComponentType.ActionRow);
+  const confirmId = row.components[0].custom_id;
+  assert.equal(proposals[0].edited.flags, MessageFlags.IsComponentsV2, 'the proposal uses the shared approval card');
+  assert.match(proposals[0].edited.components[1].content, /Yêu cầu bởi <@linh>/);
 
   const edits = [];
   const denied = [];

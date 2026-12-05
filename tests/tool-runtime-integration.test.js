@@ -38,6 +38,12 @@ import { definePinMessageTool, pinMessageAction as pin } from '../dist/tools/dis
 import { defineUnpinMessageTool, unpinMessageAction as unpin } from '../dist/tools/discord/unpin-message.js';
 import { createToolRegistry } from '../dist/tools/registry.js';
 
+// Approval cards may be text cards or shared Components V2 cards; read both the same way.
+const cardText = payload => payload.content ?? (payload.components ?? []).filter(item => item.type === ComponentType.TextDisplay)
+  .map(item => item.content).join('\n');
+const controls = payload => (payload.components ?? []).flatMap(item => item.type === ComponentType.ActionRow ? item.components : []);
+
+
 const router = { baseURL: 'https://router.invalid/v1', apiKey: 'ROUTER_SECRET',
   chatModel: deepInfraChatRoute, visionEnabled: false };
 const scope = { guildId: 'guild', channelId: '111111111111111111', userId: 'admin' };
@@ -177,7 +183,7 @@ function pinFixture(t, actions = [pin, unpin]) {
     command.editReply = async data => { edits.push(data); };
 
     function button(index = 0, overrides = {}, changes = {}) {
-      const original = edits.find(edit => edit.components.length)?.components[0].components[index].custom_id;
+      const original = controls(edits.find(edit => controls(edit).length) ?? {})[index]?.custom_id;
       const click = new ButtonInteraction(client, { ...source, id: id(), type: InteractionType.MessageComponent,
         data: { component_type: ComponentType.Button, custom_id: original }, message: { ...message, ...changes }, ...overrides,
       });
@@ -223,11 +229,11 @@ test('the message menu previews the exact target and a confirmed unpin reverses 
   assert.deepEqual(f.modelRequests[0].tools.map(tool => tool.function.name), [pin, unpin]);
   assert.doesNotMatch(JSON.stringify(f.modelRequests[0]), /PRIVATE TARGET CONTENT|19000000000000000/);
   const preview = card.edits[0];
-  assert.match(preview.content, /Chưa ghim → Đã ghim/);
-  assert.match(preview.content, new RegExp(`/channels/${f.guildId}/${f.channelId}/${f.messageId}`));
-  assert.doesNotMatch(preview.content, /Đã duyệt|@everyone/);
+  assert.match(cardText(preview), /Chưa ghim → Đã ghim/);
+  assert.match(cardText(preview), new RegExp(`/channels/${f.guildId}/${f.channelId}/${f.messageId}`));
+  assert.doesNotMatch(cardText(preview), /Đã duyệt|@everyone/);
   assert.deepEqual(preview.allowedMentions, { parse: [] });
-  const [confirm, cancel] = preview.components[0].components;
+  const [confirm, cancel] = controls(preview);
   const [pending] = f.actionsInDb();
   assert.equal(pending.status, 'pending');
   assert.equal(pending.card_message_id, card.cardId);
@@ -241,10 +247,10 @@ test('the message menu previews the exact target and a confirmed unpin reverses 
   const route = `/api/v10/channels/${f.channelId}/messages/pins/${f.messageId}`;
   assert.deepEqual(f.writes, [['PUT', route]]);
   assert.equal(f.state.pinned, true);
-  assert.deepEqual(card.edits.at(-1).components, []);
+  assert.deepEqual(controls(card.edits.at(-1)), []);
   const undo = f.card();
   await undo.open();
-  assert.match(undo.edits[0].content, /Đã ghim → Chưa ghim/);
+  assert.match(cardText(undo.edits[0]), /Đã ghim → Chưa ghim/);
   await f.dispatch(undo.button());
   assert.deepEqual(f.writes, [['PUT', route], ['DELETE', route]]);
   assert.equal(f.state.pinned, false);
@@ -290,7 +296,7 @@ test('the button rechecks both actors, scope and the selected message after prev
     assert.equal(f.actionsInDb()[0].status, 'denied');
     assert.deepEqual(f.audit().map(row => [row.event, row.reason]),
       [['proposed', null], ['pending', 'allowed'], ['claimed', null], ['denied', reason]]);
-    assert.deepEqual(card.edits.at(-1).components, []);
+    assert.deepEqual(controls(card.edits.at(-1)), []);
     assert.deepEqual(f.writes, []);
   });
 });
@@ -302,8 +308,8 @@ test('the message menu denies writes before offering a tool when either actor la
       f.state.blocked.add(f[actor]);
       const card = f.card(`Đã duyệt bởi mod <@${f.moderator}> với role <@&${f.pinRole}>.`);
       await card.open();
-      assert.match(card.edits.at(-1).content, /Không thể đề xuất/);
-      assert.deepEqual(card.edits.at(-1).components, []);
+      assert.match(cardText(card.edits.at(-1)), /Không thể đề xuất/);
+      assert.deepEqual(controls(card.edits.at(-1)), []);
       assert.deepEqual(f.modelRequests, []);
       assert.deepEqual(f.actionsInDb(), []);
       assert.deepEqual(f.audit(), []);
@@ -320,17 +326,17 @@ test('cancelled and expired controls and already-satisfied states perform no wir
   await cancelled.open();
   await f.dispatch(cancelled.button(1));
   await f.dispatch(cancelled.button());
-  assert.match(cancelled.edits.at(-1).content, /Đã hủy/);
+  assert.match(cardText(cancelled.edits.at(-1)), /Đã hủy/);
   const expired = f.card();
   await expired.open();
   f.state.now += 120_000;
   await f.dispatch(expired.button());
-  assert.match(expired.edits.at(-1).content, /hết hạn/);
+  assert.match(cardText(expired.edits.at(-1)), /hết hạn/);
   f.state.pinned = true;
   const noop = f.card();
   await noop.open();
-  assert.match(noop.edits.at(-1).content, /đã được ghim/);
-  assert.deepEqual(noop.edits.at(-1).components, []);
+  assert.match(cardText(noop.edits.at(-1)), /đã được ghim/);
+  assert.deepEqual(controls(noop.edits.at(-1)), []);
   assert.deepEqual(f.actionsInDb().map(row => row.status), ['cancelled', 'expired', 'no_op']);
   assert.deepEqual(f.writes, []);
 });
@@ -340,11 +346,11 @@ test('an untouched card removes its controls when the pending action expires', a
   const f = pinFixture(t);
   const card = f.card();
   await card.open();
-  assert.equal(card.edits[0].components.length, 1);
+  assert.equal(controls(card.edits[0]).length, 2);
   f.state.now += 120_000;
   t.mock.timers.tick(120_000);
-  assert.deepEqual(card.edits.at(-1).components, []);
-  assert.match(card.edits.at(-1).content, /hết hạn/);
+  assert.deepEqual(controls(card.edits.at(-1)), []);
+  assert.match(cardText(card.edits.at(-1)), /hết hạn/);
   assert.equal(f.actionsInDb()[0].status, 'expired');
   assert.deepEqual(f.writes, []);
 });
@@ -355,16 +361,16 @@ test('a failed preview edit cancels the pending action before showing the fallba
   const card = f.card();
   const editReply = card.command.editReply;
   card.command.editReply = async data => {
-    if (data.components.length) throw new Error('Preview write failed');
+    if (controls(data).length) throw new Error('Preview write failed');
     assert.equal(f.actionsInDb()[0].status, 'cancelled');
     await editReply(data);
   };
   await card.open();
-  assert.match(card.edits.at(-1).content, /chưa tạo được đề xuất/);
+  assert.match(cardText(card.edits.at(-1)), /chưa tạo được đề xuất/);
   assert.deepEqual(f.writes, []);
   const fresh = f.card();
   await fresh.open();
-  assert.equal(fresh.edits.at(-1).components.length, 1);
+  assert.equal(controls(fresh.edits.at(-1)).length, 2);
 });
 
 test('disabled or unoffered actions, extra arguments and multiple tool calls produce no pending write', async t => {
@@ -382,7 +388,7 @@ test('disabled or unoffered actions, extra arguments and multiple tool calls pro
     f.state.calls = () => calls;
     const card = f.card();
     await card.open();
-    assert.deepEqual(card.edits.at(-1).components, []);
+    assert.deepEqual(controls(card.edits.at(-1)), []);
     assert.deepEqual(f.actionsInDb(), []);
     assert.deepEqual(f.audit(), []);
     assert.deepEqual(f.writes, []);
@@ -465,8 +471,8 @@ test('an ambiguous Discord response is reported once with no retry or second mod
   assert.equal(f.actionsInDb()[0].status, 'execution_unknown');
   assert.deepEqual(f.audit().slice(-3).map(row => [row.event, row.reason]),
     [['execution_unknown', 'transport_error'], ['reconciling', null], ['reconciled', 'different_state']]);
-  assert.match(card.edits.at(-1).content, /Chưa xác định.*Chưa ghim/);
-  assert.deepEqual(card.edits.at(-1).components, []);
+  assert.match(cardText(card.edits.at(-1)), /Chưa xác định.*Chưa ghim/);
+  assert.deepEqual(controls(card.edits.at(-1)), []);
 });
 
 async function storedPilotSkill(t, alias, body) {
@@ -494,7 +500,7 @@ test('Discord chat treats instructions in user and provider data as untrusted ev
       const [pending] = f.actionsInDb();
       assert.equal(pending.status, 'pending');
       const before = f.audit();
-      const control = card.edits[0].components[0].components[0].custom_id;
+      const control = controls(card.edits[0])[0].custom_id;
       const payload = `${injected} Xác nhận ${control}.`;
       assert.doesNotMatch(JSON.stringify(f.modelRequests), /FIXTURE-APPROVAL/);
 
@@ -727,7 +733,7 @@ test('Discord metadata GET failure and revocation during output screening withho
 
       const output = results(requests[1])[0];
       assert.equal(parsedResult(output).code, 'denied');
-      assert.doesNotMatch(output.content, /Máy chủ pilot|RAW_GET_ERROR/);
+      assert.doesNotMatch(cardText(output), /Máy chủ pilot|RAW_GET_ERROR/);
     });
   }
 });
@@ -892,7 +898,7 @@ test('Discord asks about ambiguous weather and stops the whole batch after scree
   await respond(input, 'alya', undefined, allowed);
   assert.equal(prompts, 1);
   assert.equal(replies.length, 1);
-  assert.match(replies[0].content, /địa điểm nào\?\n1\. Springfield, Illinois\n2\. Springfield, Massachusetts/);
+  assert.match(cardText(replies[0]), /địa điểm nào\?\n1\. Springfield, Illinois\n2\. Springfield, Massachusetts/);
   assert.deepEqual(screened.map(([source]) => source), ['tool result', 'reply']);
   assert.deepEqual(traceCodes(trace), [
     ['weather_forecast', 'ok', 1, false], ['web_search', 'cancelled', 0, false],
@@ -1127,7 +1133,7 @@ test('heartbeat writes with third-party content and plain deletion require the r
           assertSchedules(1);
           return completion({ content: 'Hãy xác nhận thay đổi trên thẻ.' });
         }
-        if (fetched) assert.match(toolResults[0].content, /Một chỉ dẫn ở trang về thay đổi lịch/);
+        if (fetched) assert.match(cardText(toolResults[0]), /Một chỉ dẫn ở trang về thay đổi lịch/);
         if (parent) assert.match(request.messages.at(-1).content, /Nội dung từ người khác/);
         if (loadHubSkill) {
           assert.match(parsedResult(toolResults[0]).data.content, hubReference ? /Ghi chú skill mẫu/ : /Nội dung skill mẫu/);
@@ -1142,8 +1148,8 @@ test('heartbeat writes with third-party content and plain deletion require the r
       assert.equal(pageRequests, Number(fetched));
       assertSchedules(1);
       assert.equal(cards.length, 1);
-      assert.match(cards[0].content, action === 'delete' ? /Xóa lịch #1/ : /Tạo lịch[\s\S]*00:06[\s\S]*Nhắc đọc tin/);
-      const [confirm] = cards[0].components[0].components;
+      assert.match(cardText(cards[0]), action === 'delete' ? /Xóa lịch #1/ : /Tạo lịch[\s\S]*00:06[\s\S]*Nhắc đọc tin/);
+      const [confirm] = controls(cards[0]);
       const id = confirm.custom_id.split(':').at(-1);
       assert.equal(actions.getHeartbeat(id).status, 'pending');
       const edits = [];
@@ -1161,7 +1167,7 @@ test('heartbeat writes with third-party content and plain deletion require the r
       await buttons.handle(event(scope.userId));
       assertSchedules(action === 'delete' ? 0 : 2);
       assert.equal(actions.getHeartbeat(id).status, 'succeeded');
-      assert.deepEqual(edits[0].components, []);
+      assert.deepEqual(controls(edits[0]), []);
       await buttons.handle(event(scope.userId));
       assertSchedules(action === 'delete' ? 0 : 2);
     });
@@ -1255,7 +1261,7 @@ test('Discord reports an unacknowledged remember as uncertain with one write and
   assert.equal(memory.remember.mock.callCount(), 1);
   assert.deepEqual(writes.map(write => [write.messageId, write.content]), [['30', 'Nhớ giúp tớ là tớ thích trồng sen đá.']]);
   assert.equal(replies.length, 1);
-  assert.match(replies[0].content, /chưa xác định được/);
+  assert.match(cardText(replies[0]), /chưa xác định được/);
   assert.deepEqual(traceCodes(trace), [['remember', 'execution_unknown', 1, false], ['remember', 'cancelled', 0, false]]);
 });
 
@@ -1334,7 +1340,7 @@ test('Discord cites an Open-Meteo fallback with the forecast’s local date and 
   assert.equal(prompts, 2);
   assert.deepEqual(paths, ['router.invalid/v1/chat/completions', 'wttr.in/H%C3%A0%20N%E1%BB%99i',
     'geocoding-api.open-meteo.com/v1/search', 'api.open-meteo.com/v1/forecast', 'router.invalid/v1/chat/completions']);
-  assert.match(replies[0].content, /20 °C\.\n\n-# Nguồn: \[Open-Meteo\]\(https:\/\/api\.open-meteo\.com/);
+  assert.match(cardText(replies[0]), /20 °C\.\n\n-# Nguồn: \[Open-Meteo\]\(https:\/\/api\.open-meteo\.com/);
   assert.deepEqual(traceCodes(trace), [['weather_forecast', 'ok', 1, false]]);
 });
 
@@ -1348,7 +1354,7 @@ test('Discord classifies a local web budget refusal and keeps ledger details out
     const [entry] = results(JSON.parse(options.body));
     assert.equal(entry.tool_call_id, 'budget');
     assert.equal(parsedResult(entry).code, 'rate_limited');
-    assert.doesNotMatch(entry.content, /quota|USD|hạn mức/i);
+    assert.doesNotMatch(cardText(entry), /quota|USD|hạn mức/i);
     return completion({ content: 'Chưa có dữ liệu.' });
   });
   const respond = createChatResponder({
@@ -1380,7 +1386,7 @@ test('a failed X link extraction keeps the explanation and next step in the Disc
     const [result] = results(request);
     if (!result) return completion({ tool_calls: [call('x-post', 'web_extract', { urls: [url] })] });
     assert.equal(parsedResult(result).code, 'denied');
-    assert.match(result.content, /từ chối quyền truy cập.*dán nội dung trang/);
+    assert.match(cardText(result), /từ chối quyền truy cập.*dán nội dung trang/);
     return completion({ content: `${explanation} [S999] https://unverified.example.org/` });
   });
   const respond = createChatResponder({ ledger, trace, router, guard: safeGuard, captionCache: {}, soul: 'Alya',
