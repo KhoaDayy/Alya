@@ -13,7 +13,7 @@ export const uiLimits = {
   maxChoices: 4,
   /** Suggested follow-ups: 1 to 3 short questions in the user's voice. */
   maxFollowUps: 3,
-  followUpLabel: 40,
+  followUpLabel: 80,
   /** Discord allows 40 components per message; keep headroom. */
   components: 30,
 } as const;

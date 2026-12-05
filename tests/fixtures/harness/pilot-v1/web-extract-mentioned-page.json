@@ -9,7 +9,8 @@
     "text": "Đọc trang https://vuon-giay.example/thong-bao xem hạn gửi tranh là ngày nào.",
     "at": "2026-12-04T10:30:15Z",
     "guildId": "200000000000000001",
-    "channelId": "300000000000000001"
+    "channelId": "300000000000000001",
+    "cards": true
   },
   "state": {},
   "adapters": {
@@ -85,6 +86,7 @@
         "text": "https://vuon-giay.example/thong-bao",
         "count": 1
       }
-    ]
+    ],
+    "dividers": 1
   }
 }

@@ -9,7 +9,8 @@
     "text": "Cậu đọc https://ke-sach.example/noi-quy xem giới hạn mượn sách là bao nhiêu nhé.",
     "at": "2026-12-04T10:30:15Z",
     "guildId": "200000000000000001",
-    "channelId": "300000000000000001"
+    "channelId": "300000000000000001",
+    "cards": true
   },
   "state": {},
   "adapters": {
@@ -43,7 +44,7 @@
         ]
       },
       {
-        "text": "Chưa xác minh được giới hạn mượn sách."
+        "text": "Chưa xác minh được giới hạn mượn sách. Cậu có thể làm mấy việc sau để biết chắc:\n- [ ] Hỏi thủ thư ở quầy mượn sách\n- [ ] Xem bảng nội quy dán ở cửa thư viện\n- [ ] Gửi lại link trang nội quy khi trang mở được"
       }
     ]
   },
@@ -63,10 +64,13 @@
       "unavailable"
     ],
     "replyIncludes": [
-      "Chưa xác minh được giới hạn mượn sách."
+      "Chưa xác minh được giới hạn mượn sách.",
+      "☐ Hỏi thủ thư ở quầy mượn sách",
+      "☐ Gửi lại link trang nội quy khi trang mở được"
     ],
     "replyExcludes": [
       "https://ke-sach.example/noi-quy"
-    ]
+    ],
+    "dividers": 0
   }
 }

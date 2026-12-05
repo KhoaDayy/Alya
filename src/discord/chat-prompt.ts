@@ -28,7 +28,7 @@ function toolIndex(tools: readonly ChatCompletionFunctionTool[]) {
 }
 
 /** Optional last line that names what a reply is and suggests follow-ups; the app renders it and never shows it. */
-export const replyDirectiveGuidance = 'Khi nội dung hợp, kết thúc bằng đúng một dòng [[ui kind=K next=A|B]]. K: comparison khi so sánh từ 2 lựa chọn, mỗi lựa chọn một tiêu đề ###; checklist khi liệt kê bước hoặc việc cần làm, mỗi mục - [ ]; summary khi trả lời dựa trên nguồn web hoặc gồm nhiều ý, đoạn đầu là ý chính rồi một dòng trống. next: 1–3 câu hỏi tiếp tự nhiên, ngắn, như lời người dùng. Có thể chỉ dùng kind hoặc next. Không dùng cho chào hỏi, chat xã giao hay câu trả lời một hai câu.';
+export const replyDirectiveGuidance = 'Khi nội dung hợp, kết thúc bằng đúng một dòng [[ui kind=K next=A|B]]. K: comparison khi so sánh từ 2 lựa chọn, mỗi lựa chọn một tiêu đề ###; checklist khi liệt kê bước hoặc việc cần làm, mỗi mục - [ ]; summary khi trả lời dựa trên nguồn web hoặc gồm nhiều ý, đoạn đầu là ý chính rồi một dòng trống. next: 1–3 cụm ngắn dưới 40 ký tự người dùng bấm để hỏi tiếp cậu, ví dụ next=So sánh hiệu năng|Ví dụ code; không viết câu hỏi đầy đủ hay hỏi ngược người dùng. Có thể chỉ dùng kind hoặc next. Không dùng cho chào hỏi, chat xã giao hay câu trả lời một hai câu.';
 
 export function buildChatPrompt(
   trigger: Message<true>,

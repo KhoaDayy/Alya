@@ -9,7 +9,8 @@
     "text": "Alya, mai là ngày bao nhiêu nhỉ?",
     "at": "2026-12-04T17:02:00Z",
     "guildId": "200000000000000001",
-    "channelId": "300000000000000001"
+    "channelId": "300000000000000001",
+    "cards": true
   },
   "state": {},
   "adapters": {
@@ -47,6 +48,7 @@
     ],
     "replyIncludes": [
       "6/12/2026"
-    ]
+    ],
+    "plainReply": true
   }
 }
