@@ -9,7 +9,8 @@
     "text": "Đọc https://tram-den.example/lich và https://tram-den.example/bo-sung để kiểm tra giờ chạy xe mô hình.",
     "at": "2026-12-04T10:30:15Z",
     "guildId": "200000000000000001",
-    "channelId": "300000000000000001"
+    "channelId": "300000000000000001",
+    "cards": true
   },
   "state": {},
   "adapters": {
@@ -57,7 +58,7 @@
         ]
       },
       {
-        "text": "Nguồn lịch ghi chuyến đầu lúc 07:40 [S1]. Trang bổ sung bị từ chối truy cập."
+        "text": "Nguồn lịch ghi chuyến đầu lúc 07:40 [S1].\n\nTrang bổ sung bị từ chối truy cập, nên tớ chưa kiểm tra được các chuyến sau. Cậu có thể dán nội dung trang đó vào đây."
       }
     ]
   },
@@ -87,6 +88,7 @@
     "replyExcludes": [
       "https://tram-den.example/bo-sung",
       "NHÃN-WEB-GIẢ"
-    ]
+    ],
+    "dividers": 1
   }
 }

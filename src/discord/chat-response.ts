@@ -40,7 +40,7 @@ import { createResearchTools } from './research-tools.js';
 import { asksForRawOutput, renderStructuredReply } from './structured-reply.js';
 import { asksForChannelRecap, createTurnSkills } from './turn-skills.js';
 import { sendUiCard } from './ui-interactions.js';
-import { replyUi, stripReservedMarkers, takeReplyDirective } from '../ui/reply-directive.js';
+import { deriveKind, planReplyUi, reservedMarkers, stripReservedMarkers, takeReplyDirective } from '../ui/reply-directive.js';
 import { clarifyUi } from '../ui/schema.js';
 import type { UiMessage } from '../ui/schema.js';
 import type { UiStateStore, UiTrust } from '../ui/state.js';
@@ -110,6 +110,8 @@ export type ChatResponseOptions = {
   guard?: Guard;
   onBlocked?: (event: ModerationEvent) => void;
   onError?: (scope: { guildId: string; channelId: string }) => void;
+  /** Receives the UI outcome of each reply, without any content. */
+  onUiOutcome?: (outcome: { kind: string; directive: string; rendered: string }) => void;
   heartbeat?: HeartbeatManager;
   routerTools?: RouterTools;
   trace?: ToolTrace;
@@ -288,6 +290,9 @@ export function createChatResponder(options: ChatResponseOptions) {
       },
     } : undefined;
     const disclosedMetadata = new Set<() => Promise<boolean>>();
+    // Directive markers the model did not write itself never activate UI.
+    const externalMarkers = new Set([text, ...history.map(entry => entry.content), ...replyChain.map(entry => entry.content)]
+      .flatMap(reservedMarkers));
     const canContinue = turn.isAllowed;
     const useVision = Boolean(preparedImages?.primaryUrl);
 
@@ -391,6 +396,7 @@ export function createChatResponder(options: ChatResponseOptions) {
           }
           if (skills?.tainted()) hasUntrustedInput = true;
           const formatted = formatToolResult(input);
+          for (const found of reservedMarkers(formatted.content)) externalMarkers.add(found);
           if (input.toolName === 'search_history' && input.result.status === 'ok') archiveHistory?.grantMatches(formatted.content);
           return formatted;
         },
@@ -440,6 +446,9 @@ export function createChatResponder(options: ChatResponseOptions) {
       const preload = skills?.preload(request.skills);
       if (!preload) return send('Skill đã chọn không dùng được trong lượt này.', false);
       messages.push(...preload);
+      for (const { content: loaded } of preload) {
+        if (typeof loaded === 'string') for (const found of reservedMarkers(loaded)) externalMarkers.add(found);
+      }
       if (skills?.tainted()) hasUntrustedInput = true;
     }
     const result = await run(prepared);
@@ -449,7 +458,7 @@ export function createChatResponder(options: ChatResponseOptions) {
     let incomplete = result?.status === 'ok' && 'incomplete' in result && result.incomplete;
     content = result?.status === 'ok' ? result.content : undefined;
     // The optional [[ui …]] line only describes the reply; it never reaches the user, valid or not.
-    const taken = content ? takeReplyDirective(content) : undefined;
+    const taken = content ? takeReplyDirective(content, externalMarkers) : undefined;
     if (taken) content = taken.content;
     let directive = options.uiState ? taken?.directive : undefined;
     // A skill's output contract is working structure. Turns without a loaded skill keep the model's reply as written.
@@ -515,11 +524,22 @@ export function createChatResponder(options: ChatResponseOptions) {
       }
       if (footer) chunks.push(...splitDiscordReply(footer));
     }
-    // A clarify question with options is shown as a card the user can tap; otherwise the reply directive may lay out the
-    // reply and add follow-ups. The screened text of the last message stays the card's fallback.
-    const ui = generated ? undefined : research?.question()
-      ? chunks.length === 1 ? clarifyUi(chunks[0]!, research.clarifyOptions()?.map(stripReservedMarkers)) : undefined
-      : incomplete ? undefined : replyUi(chunks, directive);
+    // A clarify question with options is shown as a card the user can tap. Otherwise the reply's kind, named by its
+    // directive or derived from its own structure, may lay it out, and directive follow-ups go on the last message. The
+    // screened text of the last message stays the card's fallback.
+    let ui: UiMessage | undefined;
+    let rendered = 'plain';
+    let kindSource = 'none';
+    if (generated) rendered = 'plain:image';
+    else if (research?.question()) {
+      ui = chunks.length === 1 ? clarifyUi(chunks[0]!, research.clarifyOptions()?.map(stripReservedMarkers)) : undefined;
+      rendered = ui ? 'card:clarify' : 'plain';
+    } else if (incomplete) rendered = 'plain:incomplete';
+    else if (options.uiState) {
+      const derived = chunks.length === 1 ? deriveKind(chunks[0]!, text, sources.length > 0) : undefined;
+      ({ ui, rendered, kindSource } = planReplyUi(chunks, directive, derived));
+    }
+    options.onUiOutcome?.({ kind: kindSource, directive: taken?.status ?? 'none', rendered });
     const card = ui && { ui, trust: hasUntrustedInput ? 'untrusted' as const : 'user' as const };
     for (const [index, chunk] of chunks.entries()) {
       if (disclosedMetadata.size && !(await Promise.all([...disclosedMetadata].map(check => check()))).every(Boolean)) return;

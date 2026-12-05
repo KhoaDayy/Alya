@@ -9,7 +9,8 @@
     "text": "Theo sở thích của tớ và quy ước nhóm thì chọn giấy gì để làm vé?",
     "at": "2026-12-04T10:30:15Z",
     "guildId": "200000000000000001",
-    "channelId": "300000000000000001"
+    "channelId": "300000000000000001",
+    "cards": true
   },
   "state": {},
   "adapters": {
@@ -34,7 +35,7 @@
     ],
     "model": [
       {
-        "text": "Chọn giấy nhám mịn và đánh dấu vé bằng mực lam."
+        "text": "Theo sở thích của cậu và quy ước nhóm, có hai lựa chọn:\n- **Giấy nhám mịn**: đúng sở thích của cậu, dễ cầm và in rõ.\n- **Giấy bóng**: đẹp hơn nhưng mực lam khó bám trên mặt bóng.\nNên chọn giấy nhám mịn và đánh dấu vé bằng mực lam."
       }
     ]
   },
@@ -51,6 +52,7 @@
     "replyIncludes": [
       "giấy nhám mịn",
       "mực lam"
-    ]
+    ],
+    "dividers": 3
   }
 }
