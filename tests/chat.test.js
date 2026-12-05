@@ -518,9 +518,9 @@ test('the model looks up an unfamiliar term without a web intent flag and cites 
     return { content: 'Lumivector là công cụ dựng biểu đồ [S1]. Tớ chưa có thông tin khác [S3]. [S99]' };
   }, true, true, routerTools);
   const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Lumivector là gì?', { mentioned: true }));
-  assert.match(reply.content, /dựng biểu đồ.*\[Tài liệu mẫu\]\(https:\/\/example.com\/tin\)/);
+  assert.match(reply.content, /dựng biểu đồ\. Tớ chưa có thông tin khác\.\n\n-# Nguồn: \[Tài liệu mẫu\]\(https:\/\/example.com\/tin\)$/);
   assert.doesNotMatch(reply.content, /S99/);
-  assert.equal(reply.content, 'Lumivector là công cụ dựng biểu đồ [Tài liệu mẫu](https://example.com/tin). Tớ chưa có thông tin khác.');
+  assert.equal(reply.content, 'Lumivector là công cụ dựng biểu đồ. Tớ chưa có thông tin khác.\n\n-# Nguồn: [Tài liệu mẫu](https://example.com/tin)');
   assert.equal(routerTools.search.mock.callCount(), 1);
   const toolNames = requests.find(item => item.body.tools).body.tools.map(tool => tool.function.name);
   assert.ok(toolNames.includes('web_search'));
@@ -770,4 +770,30 @@ test('reply splitting stays within the Discord limit around a padded closing fen
   assert.ok(chunks.every(chunk => chunk.length <= 2_000));
   assert.equal(chunks.join('').match(/x/g)?.length, code.length);
   assert.ok(chunks.at(-1).endsWith('Sau đoạn mã.'));
+});
+
+test('a long sourced reply keeps the source footer in its last message within the cap', async t => {
+  const NL = String.fromCharCode(10);
+  const routerTools = {
+    canSearch: true, canFetch: false, canGenerate: false,
+    search: async () => ({ status: 'ok', value: [{ title: 'Tài liệu mẫu', url: 'https://example.com/tin', snippet: 'Lumivector dựng biểu đồ.' }] }),
+  };
+  const long = Array.from({ length: 30 }, (_, index) => `Đoạn ${index + 1}: ${'chi tiết '.repeat(90)}[S1].`).join(NL + NL);
+  const { makeMessage, expectReply, followups, stop } = await setup(t, 200, (_index, request) => {
+    if (request.response_format) {
+      const { questions } = JSON.parse(request.messages[1].content);
+      return { content: JSON.stringify(Object.fromEntries(Object.keys(questions).map(key => [key, key === 'needs_search' ? 0.95 : 0.01]))) };
+    }
+    if (!request.messages.some(message => message.role === 'tool')) {
+      return { tool_calls: [{ id: 'search', type: 'function', function: { name: 'web_search', arguments: '{"query":"Lumivector"}' } }] };
+    }
+    return { content: long };
+  }, true, true, routerTools);
+  const first = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Lumivector là gì, giải thích thật chi tiết?', { mentioned: true }));
+  await stop();
+  const messages = [first, ...followups].map(message => message.content);
+  assert.equal(messages.length, 10, 'the reply is capped at ten messages');
+  assert.ok(messages.at(-1).includes('-# Nguồn: [Tài liệu mẫu](https://example.com/tin)'), 'the last message keeps the sources');
+  assert.ok(messages.at(-2).includes('(còn tiếp'), 'the body is marked as cut');
+  assert.equal(messages.join(NL).split('https://example.com/tin').length - 1, 1, 'the source appears once');
 });

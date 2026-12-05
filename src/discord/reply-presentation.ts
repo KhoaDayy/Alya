@@ -12,13 +12,6 @@ export const sourceListIntro = 'Tớ tìm được các nguồn sau để cậu 
 export const isSourceList = (content: string) => content.startsWith(`${sourceListIntro}\n`);
 export const sourceLink = ({ url, title }: WebSource) =>
   `[${title.replace(/[\[\]\\`<>\n\r]/g, ' ')}](${url.replace(/[()]/g, char => char === '(' ? '%28' : '%29')})`;
-export function compactSourceLinks(content: string, sources: readonly WebSource[]): string {
-  if (sources.length < 2 || isSourceList(content)) return content;
-  return sources.reduce((body, source, index) => body.replaceAll(
-    sourceLink(source), sourceLink({ ...source, title: `(${index + 1})` }),
-  ), content);
-}
-
 export const discordMessageLimit = 2_000;
 export const webUrlToken = String.raw`https?:\/\/(?:[^\s<>"\x60()\[\]]|\([^\s<>"\x60()]*\)|\[[^\s<>"\x60\[\]]*\])+`;
 const linkToken = String.raw`!?\[[^\[\]\n]*\]\(<?${webUrlToken}>?\)`;

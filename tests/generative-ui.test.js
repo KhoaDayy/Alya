@@ -587,9 +587,9 @@ test('summary cards link citations from their own turn and drop unmatched marker
   const sourced = await nextReply(() => post(makeMessage('30', 'linh', '<@alya> Tìm tin thị trường AI.')));
   assert.equal(sourced.data.flags, MessageFlags.IsComponentsV2);
   assert.deepEqual(sourced.sent.components.map(({ type, content }) => [type, content]), [
-    [ComponentType.TextDisplay, 'Thị trường có báo cáo mới [Nguồn mẫu](https://example.com/tin/[S2]).'],
+    [ComponentType.TextDisplay, 'Thị trường có báo cáo mới.'],
     [ComponentType.Separator, undefined],
-    [ComponentType.TextDisplay, 'Chưa có số liệu khác.'],
+    [ComponentType.TextDisplay, 'Chưa có số liệu khác.\n\n-# Nguồn: [Nguồn mẫu](https://example.com/tin/[S2])'],
   ]);
 
   const followup = await nextReply(() => post(makeMessage('41', 'linh', 'Hỏi tiếp', { parent: sourced.sent })));

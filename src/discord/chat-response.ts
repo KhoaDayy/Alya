@@ -34,8 +34,8 @@ import { buildChatPrompt } from './chat-prompt.js';
 import { createChatTools, createDiscordReadTools } from './chat-tools.js';
 import { memoryText } from './memory-events.js';
 import { describeMessage, readReplyContext } from './reply-context.js';
-import { buildDiscordReply, compactSourceLinks, discordMessageLimit, isSourceList, splitDiscordReply } from './reply-presentation.js';
-import { stripUnresolvedCitations } from './research-evidence.js';
+import { buildDiscordReply, discordMessageLimit, isSourceList, splitDiscordReply } from './reply-presentation.js';
+import { presentSourceParts, presentSources, stripUnresolvedCitations } from './research-evidence.js';
 import { createResearchTools } from './research-tools.js';
 import { asksForRawOutput, renderStructuredReply } from './structured-reply.js';
 import { asksForChannelRecap, createTurnSkills } from './turn-skills.js';
@@ -399,7 +399,7 @@ export function createChatResponder(options: ChatResponseOptions) {
         shouldStopContinuing: text => {
           const rendered = research?.renderAnswer(text) ?? text;
           if (research && isSourceList(rendered)) return true;
-          const chunks = splitDiscordReply(compactSourceLinks(rendered.trim(), research?.citations() ?? []))
+          const chunks = splitDiscordReply(presentSources(rendered.trim(), research?.citations() ?? [], text))
             .filter(chunk => chunk.trim());
           return chunks.length > maxReplyMessages ||
             (chunks.length === maxReplyMessages && chunks[maxReplyMessages - 1]!.length >= lastReplyContentLimit);
@@ -502,11 +502,18 @@ export function createChatResponder(options: ChatResponseOptions) {
     }
     if (incomplete) content = content ? `${content}\n\n${incompleteReply}` : incompleteReply;
     if (!content) return;
-    const chunks = splitDiscordReply(compactSourceLinks(content, sources)).filter(chunk => chunk.trim());
+    const { body, footer } = presentSourceParts(content, sources, text);
+    let chunks = splitDiscordReply(footer ? `${body}\n\n${footer}` : body).filter(chunk => chunk.trim());
     if (chunks.length > maxReplyMessages) {
-      chunks.length = maxReplyMessages;
-      const last = completeReplyPrefix(chunks[maxReplyMessages - 1]!, lastReplyContentLimit);
-      chunks[maxReplyMessages - 1] = last ? `${last}\n\n${incompleteReply}` : incompleteReply;
+      // Inline source links are gone by now, so the last message is kept for the sources.
+      const room = footer ? maxReplyMessages - 1 : maxReplyMessages;
+      chunks = splitDiscordReply(body).filter(chunk => chunk.trim());
+      if (chunks.length > room) {
+        chunks.length = room;
+        const last = completeReplyPrefix(chunks[room - 1]!, lastReplyContentLimit);
+        chunks[room - 1] = last ? `${last}\n\n${incompleteReply}` : incompleteReply;
+      }
+      if (footer) chunks.push(...splitDiscordReply(footer));
     }
     // A clarify question with options is shown as a card the user can tap; otherwise the reply directive may lay out the
     // reply and add follow-ups. The screened text of the last message stays the card's fallback.

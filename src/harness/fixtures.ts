@@ -79,6 +79,8 @@ const fixtureSchema = z.strictObject({
     pickedTurn: z.strictObject({ content: text, notOffered: z.array(toolName).min(1).max(20).optional() }).optional(),
     /** Dividers in the card sent as the first reply, which shows the layout its kind produced. */
     dividers: z.number().int().min(0).max(10).optional(),
+    /** How often a text appears across all replies, e.g. a source link that must be shown exactly once. */
+    replyOccurrences: z.array(z.strictObject({ text, count: z.number().int().min(0).max(20) })).max(8).optional(),
     /** Every reply is plain text: no card was sent. */
     plainReply: z.literal(true).optional(),
     /** Picks refused with an ephemeral notice (replays, other users, expired cards). */
