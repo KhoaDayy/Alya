@@ -112,6 +112,8 @@ export function createResearchEvidence() {
     failedLinkReply: () => linkReadFailure &&
       `Tớ chưa đọc được link trên ${linkReadFailure.host}. ${linkReadFailure.message} Cậu có thể dán nội dung vào đây để tớ giúp nhé.`,
     citations: () => citedSources,
+    /** This turn's sources by citation ID, for composed cards that link to them. */
+    sourcesById: () => new Map([...sources.values()].map(source => [source.source_id, { url: source.url, title: source.title }])),
     renderAnswer(content: string): string {
       if (!webAttempted) return content;
       if (!sources.size && !linkReadFailure) return noSources;

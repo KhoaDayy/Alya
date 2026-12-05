@@ -47,6 +47,33 @@ export async function sendUiCard(
 
 /** A turn started from a pick; see ChatTurnRequest.picked. */
 export type PickedTurn = { readonly untrusted: boolean };
+/**
+ * Sends a composed card. Its follow-ups, if any, get server-side state like any other card; a card Discord refuses is sent
+ * as the reply's plain text instead.
+ */
+export async function sendComposedCard(
+  store: UiStateStore,
+  render: (stateId?: string) => MessageReplyOptions,
+  labels: readonly string[],
+  binding: UiBinding,
+  trust: UiTrust,
+  fallback: string,
+  deliver: (body: MessageReplyOptions) => Promise<Message>,
+): Promise<Message> {
+  const id = labels.length ? store.create(binding, labels.map(text => ({ kind: 'reply' as const, text })), trust) : undefined;
+  try {
+    const card = await deliver(render(id));
+    if (id && card?.id) store.bind(id, card.id);
+    else if (id) store.discard(id);
+    return card;
+  } catch (error) {
+    if (id) store.discard(id);
+    if (!(error instanceof DiscordAPIError) || error.status !== 400) throw error;
+    console.warn('Discord từ chối thẻ tự soạn, gửi dạng văn bản:', errorSummary(error));
+    return deliver(buildDiscordReply(fallback));
+  }
+}
+
 type Respond = (
   message: Message<true>, alyaId: string, parent: Message<true>, channelAllowed: () => boolean, request: { picked: PickedTurn },
 ) => Promise<void>;

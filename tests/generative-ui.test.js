@@ -149,7 +149,7 @@ test('a card Discord rejects is sent again as text, and other send errors propag
   assert.equal(store.size, 0);
 });
 
-async function setupChat(t, chat, { scores = {}, routerTools, visionEnabled = false } = {}) {
+async function setupChat(t, chat, { scores = {}, routerTools, visionEnabled = false, composedUi = false } = {}) {
   const requests = [];
   const server = createServer(async (request, response) => {
     let body = '';
@@ -182,6 +182,7 @@ async function setupChat(t, chat, { scores = {}, routerTools, visionEnabled = fa
     soul: 'Cậu là Alya.', guard: createGuard(createRouterClient(router), ledger, deepInfraChatRoute),
     routerTools: routerTools ?? { canSearch: true, canFetch: false, canGenerate: false, search: async () => ({ status: 'unavailable' }) },
     onUiOutcome: outcome => outcomes.push(outcome),
+    composedUi,
   });
   const outcomes = [];
   t.after(async () => {
@@ -760,4 +761,46 @@ test('gating edge cases: JSON-quoted copies, tilde fences, qualified aspects and
   assert.equal(deriveKind(answer, 'mấy giờ mở cửa?', true), undefined);
   assert.equal(planReplyUi([withFooter], { kind: 'summary', next: ['Giá vé?'] }, undefined, answer).rendered, 'plain:short');
   assert.ok(withFooter.length >= 120, 'the footer alone would have passed the length gate');
+});
+
+test('composed cards: rendered from the model block when on, gated for code, and unchanged when off', async t => {
+  const NL = String.fromCharCode(10);
+  const fence = '```';
+  const source = { title: 'Lịch nghỉ Tết 2027', url: 'https://example.vn/tet', snippet: 'Nghỉ 7 ngày từ 4/2 đến 10/2.' };
+  const routerTools = { canSearch: true, canFetch: false, canGenerate: false, search: async () => ({ status: 'ok', value: [source] }) };
+  const answer = [`${fence}alya-ui`, 'text: ## Lịch nghỉ Tết 2027',
+    'section link=S1: Công chức được nghỉ **7 ngày**, từ 4/2 đến hết 10/2/2027, gồm cả cuối tuần.',
+    '---', 'text: Người lao động khu vực tư nhân thường được nghỉ theo lịch tương tự.', 'next: Lịch nghỉ lễ 30/4', fence].join(NL);
+  const reply = extra => (_transcript, body) => body.messages.some(message => message.role === 'tool')
+    ? { content: answer + extra }
+    : { tool_calls: [{ id: 'search', type: 'function', function: { name: 'web_search', arguments: '{"query":"lịch nghỉ Tết 2027"}' } }] };
+
+  const on = await setupChat(t, reply(''), { routerTools, composedUi: true });
+  const card = await on.nextReply(() => on.post(on.makeMessage('30', 'linh', '<@alya> nghỉ Tết 2027 được mấy ngày?')));
+  assert.equal(card.data.flags, MessageFlags.IsComponentsV2);
+  const shown = JSON.stringify(card.data.components.map(json));
+  assert.doesNotMatch(shown, /alya-ui|section link|next:/, 'no block syntax reaches the user');
+  const [title, section, divider, rest, footer, row] = card.data.components.map(json);
+  assert.equal(title.content, '## Lịch nghỉ Tết 2027');
+  assert.equal(section.accessory.url, source.url, 'the source button links to the real source');
+  assert.equal(divider.type, ComponentType.Separator);
+  assert.match(rest.content, /tư nhân/);
+  assert.match(footer.content, /^-# Nguồn: \[Lịch nghỉ Tết 2027\]/);
+  assert.deepEqual(row.components.map(button => button.label), ['Lịch nghỉ lễ 30/4']);
+  assert.deepEqual(on.outcomes.at(-1), { kind: 'composed', directive: 'none', rendered: 'card:composed' });
+
+  const code = await setupChat(t, reply(`${NL}${NL}${fence}js${NL}console.log(1);${NL}${fence}`), { routerTools, composedUi: true });
+  const plain = await code.nextReply(() => code.post(code.makeMessage('30', 'linh', '<@alya> nghỉ Tết 2027 được mấy ngày?')));
+  assert.equal(plain.data.flags, MessageFlags.SuppressEmbeds, 'a reply with code stays plain text');
+  assert.doesNotMatch(plain.data.content, /alya-ui|section link|next:/);
+  assert.match(plain.data.content, /Công chức được nghỉ \*\*7 ngày\*\*/);
+  assert.equal(code.outcomes.at(-1).rendered, 'plain:code');
+
+  const off = await setupChat(t, reply(''), { routerTools });
+  const before = await off.nextReply(() => off.post(off.makeMessage('30', 'linh', '<@alya> nghỉ Tết 2027 được mấy ngày?')));
+  // With the option off the block is not read: the existing pipeline handles the reply as before (here, a sourced answer
+  // without citations becomes the source list), and no composed card or outcome appears.
+  assert.equal(before.data.flags, MessageFlags.SuppressEmbeds);
+  assert.match(before.data.content, /^Tớ tìm được các nguồn sau/);
+  assert.notEqual(off.outcomes.at(-1).kind, 'composed');
 });

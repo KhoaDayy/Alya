@@ -18,7 +18,7 @@ const fence = /^[ \t]{0,3}(`{3,}|~{3,})/u;
 const quoteBefore = /["“‘'`«]\s*$/u;
 const trailing = /^[\s.!?…。,;:)\]]*$/u;
 /** A label that addresses the user is a question from Alya, not something the user would ask. */
-const secondPerson = /^(?:cậu|bạn|anh|chị|em|you)(?=[\s,.:;!?…]|$)/iu;
+export const secondPerson = /^(?:cậu|bạn|anh|chị|em|you)(?=[\s,.:;!?…]|$)/iu;
 
 /** Removes the reserved `[[ui` marker in every form, without interpreting any of it. */
 export function stripReservedMarkers(text: string): string {
@@ -152,7 +152,7 @@ const taskItem = /^([ \t]*)[-*•] \[([ xX])\] (.+)$/u;
 const listItem = /^([ \t]*)(?:[-*•]|(\d+)[.)]) (.+)$/u;
 const maxSections = 8;
 /** Replies shorter than this are ordinary chat and stay plain. */
-const minStructuredLength = 120;
+export const minStructuredLength = 120;
 const comparisonIntent = /so sánh|khác nhau|khác gì|hay là|\bhay\b|\bvs\.?\b|versus|nên chọn|nên mua|nên dùng|chọn [^?.!\n]{0,30}(?:gì|nào)|phương án nào|cái nào|ưu nhược|ưu và nhược|compare|difference/iu;
 /** Task intent only: a plain list of songs or names is not a checklist. */
 const checklistIntent = /chuẩn bị|các bước|từng bước|\bbước\b|checklist|cần làm|việc cần|hướng dẫn|cách cài|cài đặt|mang theo|to-?do|steps?\b/iu;
