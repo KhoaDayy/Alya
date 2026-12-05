@@ -4,6 +4,7 @@ import { MessageFlags } from 'discord.js';
 import { createUsageLedger } from '../dist/budget/ledger.js';
 import { picosPerUsd } from '../dist/budget/pricing.js';
 import { openDatabase } from '../dist/db/database.js';
+import { createResearchEvidence, stripUnresolvedCitations } from '../dist/discord/research-evidence.js';
 import { createResearchTools } from '../dist/discord/research-tools.js';
 import { buildDiscordReply, compactSourceLinks } from '../dist/discord/reply-presentation.js';
 import { createRouterTools } from '../dist/providers/9router/tools.js';
@@ -14,6 +15,36 @@ const config = { baseURL: 'http://127.0.0.1:20128/v1', apiKey: 'test-key', searc
 const turn = { guildId: 'guild', userId: 'author', isAllowed: () => true };
 const route = { needsWeb: true, wantsImage: false, uncertain: false, canSearchHistory: false };
 const guard = { screen: async () => 'safe' };
+
+test('citation rendering preserves literals and complete links while resolving bare markers', () => {
+  const source = { url: 'https://example.com/manual', title: 'Manual' };
+  const verified = '[Manual](https://example.com/manual)';
+  const cases = [
+    ['no source', 'Chưa xác minh [S1].', 'Chưa xác minh.', undefined],
+    ['valid and out of range', 'Đã xác minh [S1]. Chưa rõ [S3].', 'Đã xác minh. Chưa rõ.',
+      `Đã xác minh ${verified}. Chưa rõ.`],
+    ['inline code', '`const token = [S1]` [S1].', '`const token = [S1]`.',
+      `\`const token = [S1]\` ${verified}.`],
+    ['fenced code', '```js\nconst token = [S1]\n```\n\nNguồn [S1].',
+      '```js\nconst token = [S1]\n```\n\nNguồn.',
+      `\`\`\`js\nconst token = [S1]\n\`\`\`\n\nNguồn ${verified}.`],
+    ['quoted text', 'Gõ "[S1]", ‘[S3]’ hoặc “[S1]” [S1].', 'Gõ "[S1]", ‘[S3]’ hoặc “[S1]”.',
+      `Gõ "[S1]", ‘[S3]’ hoặc “[S1]” ${verified}.`],
+    ['block quote', '> Trích [S1]\n\nNguồn [S1].', '> Trích [S1]\n\nNguồn.',
+      `> Trích [S1]\n\nNguồn ${verified}.`],
+    ['link label', '[S1](https://example.com/manual) [S3].', '[S1](https://example.com/manual).',
+      '[S1](https://example.com/manual).'],
+  ];
+  for (const [name, input, plain, researched] of cases) {
+    assert.equal(stripUnresolvedCitations(input), plain, `${name} in plain or summary text`);
+    if (researched !== undefined) {
+      const evidence = createResearchEvidence();
+      evidence.markAttempted();
+      evidence.add(source);
+      assert.equal(stripUnresolvedCitations(evidence.renderAnswer(input)), researched, `${name} with evidence`);
+    }
+  }
+});
 
 function setup(t, send, text = '', screening = guard, scope = turn) {
   const db = openDatabase(':memory:');
