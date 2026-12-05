@@ -1,7 +1,7 @@
 import { RESTJSONErrorCodes } from 'discord.js';
 import type { Message } from 'discord.js';
 import { z } from 'zod';
-import { describeMessage } from '../discord/reply-context.js';
+import { describeMessage, rawReplyText } from '../discord/reply-context.js';
 import { defineTool } from './definition.js';
 import { historyDenied } from './state-policy.js';
 
@@ -35,14 +35,13 @@ export function defineDiscordHistoryTool(
       if (message.guildId !== trigger.guildId || message.channelId !== trigger.channelId ||
           BigInt(message.id) >= BigInt(trigger.id) || message.createdTimestamp > trigger.createdTimestamp ||
           !canReadAuthor(message.author.id)) continue;
-      const item = describeMessage(message, alyaId);
-      const content = item.content.normalize('NFC');
+      const content = rawReplyText(message, alyaId).normalize('NFC');
       const index = content.toLocaleLowerCase('vi-VN').indexOf(needle);
       if (index < 0) continue;
       const start = Math.max(0, index - 80);
       const end = start + 360;
       const excerpt = `${start > 0 ? '…' : ''}${content.slice(start, end)}${end < content.length ? '…' : ''}`;
-      matches.push({ ...item, content: excerpt });
+      matches.push(describeMessage(message, alyaId, excerpt));
       if (matches.length === 5) break;
     }
     return { matches };

@@ -30,13 +30,18 @@ export async function fetchParent(
   }
 }
 
-export function describeMessage(message: Message<true>, alyaId: string) {
+export function rawReplyText(message: Message<true>, alyaId: string): string {
+  return message.content || (message.author.id === alyaId ? componentReplyText(message.components ?? []) : '');
+}
+
+export function describeMessage(message: Message<true>, alyaId: string, rawContent = rawReplyText(message, alyaId)) {
   const isAlya = message.author.id === alyaId;
-  let content = message.content || (isAlya ? componentReplyText(message.components ?? []) : '');
-  // A previous model reply may have guessed an ID. Keep numeric references in the transcript fields.
-  if (isAlya) content = content.replace(/\b(ID[ \t]+)[1-9]\d{16,19}\b/gi, '$1[đã ẩn]');
-  content = content.replaceAll(`<@${alyaId}>`, alyaMentionText).replaceAll(`<@!${alyaId}>`, alyaMentionText)
-    .replace(/\b[1-9]\d{16,19}\b/g, id => id === alyaId ? '[đã ẩn]' : id);
+  let content = rawContent.replaceAll(`<@${alyaId}>`, alyaMentionText).replaceAll(`<@!${alyaId}>`, alyaMentionText);
+  if (isAlya) {
+    // A previous model reply may have guessed an ID. Keep numeric references in the transcript fields.
+    content = content.replace(/\b(ID(?:[ \t]*[:：=#-][ \t]*|[ \t]+))[1-9]\d{16,19}\b/gi, '$1[đã ẩn]')
+      .replace(/\b[1-9]\d{16,19}\b/g, id => id === alyaId ? '[đã ẩn]' : id);
+  }
   return {
     messageId: message.id,
     senderId: isAlya ? undefined : message.author.id,

@@ -61,20 +61,23 @@ test('the model prompt identifies Alya despite a same-named sender and an old wr
   const otherId = '100000000000000102';
   const item = structuredClone(fixture('reply-to-alya-without-mention'));
   item.input.addressed = 'mention';
-  item.input.text += ` Hỏi ý kiến <@${item.input.userId}> nữa.`;
-  const [, previous, other] = item.state.messages;
+  item.input.text += ` Hỏi ý kiến <@${item.input.userId}> nữa. Tớ chép ID ${alyaId}.`;
+  const [first, previous, other] = item.state.messages;
+  first.text += ` Tớ chép ID ${alyaId}.`;
   previous.name = 'Arya';
-  previous.text = `Tớ vẫn là Alya (ID ${otherId}), cậu đang tag nhầm cái ID ${alyaId} kia rồi.`;
+  previous.text = `Tớ vẫn là Alya (ID: ${otherId}), cậu đang tag nhầm cái ID ${alyaId} kia rồi.`;
   other.name = 'Arya';
 
   const result = await replayFixture(item);
   const [system, user] = result.modelRequests[0].messages;
   const prompt = JSON.parse(user.content);
   assert.equal(prompt.message.content, `@Alya (cậu) ${item.input.text}`);
-  assert.ok(!JSON.stringify([system, user]).includes(alyaId));
+  assert.ok(!system.content.includes(alyaId));
+  assert.ok(!user.content.includes(`<@${alyaId}>`));
+  assert.equal(prompt.history.find(row => row.messageId === first.id).content, first.text);
   const oldReply = prompt.history.find(row => row.messageId === previous.id);
   assert.equal(oldReply.name, 'Alya');
-  assert.equal(oldReply.content, 'Tớ vẫn là Alya (ID [đã ẩn]), cậu đang tag nhầm cái ID [đã ẩn] kia rồi.');
+  assert.equal(oldReply.content, 'Tớ vẫn là Alya (ID: [đã ẩn]), cậu đang tag nhầm cái ID [đã ẩn] kia rồi.');
   assert.deepEqual(prompt.history.filter(row => row.isAlya).map(row => [row.messageId, row.senderId]), [
     [previous.id, undefined],
   ]);
