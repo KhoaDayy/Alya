@@ -26,7 +26,7 @@ export function registerGateway(
 ): void {
   registerGuildEvents(client, allowedGuildIds, actionRules, actionInteractions?.enabled, leaveOtherGuilds);
   registerChannelEvents(client, allowedGuildIds, channels, memory);
-  const memoryCard = memory && createMemoryCard(memory);
+  const memoryCard = memory && createMemoryCard(memory, undefined, guildId => allowedGuildIds.has(guildId));
 
   client.on(Events.InteractionCreate, async (interaction) => {
     if (!interaction.inGuild()) return;

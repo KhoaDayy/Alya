@@ -1,7 +1,7 @@
 // The /memory card: a deterministic Components V2 view of the caller's own memories, with pages, per-entry delete and
 // clear-all. Nothing here involves the model, and memory text is data: it is escaped for display and never parsed.
 import {
-  ActionRowBuilder, ButtonBuilder, ButtonStyle, DiscordAPIError, MessageFlags, SectionBuilder, TextDisplayBuilder, escapeMarkdown,
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, DiscordAPIError, MessageFlags, PermissionFlagsBits, SectionBuilder, TextDisplayBuilder, escapeMarkdown,
 } from 'discord.js';
 import type { ButtonInteraction, ChatInputCommandInteraction, InteractionEditReplyOptions } from 'discord.js';
 import { errorSummary } from '../logging.js';
@@ -15,6 +15,7 @@ export const memoryPageSize = 5;
 const entryChars = 300;
 const unavailable = 'Thẻ ký ức này đã hết hạn hoặc đã dùng. Cậu gõ `/memory view` lại nhé.';
 const notYours = 'Đây không phải thẻ ký ức của cậu.';
+const noAccess = 'Cậu hiện không có quyền dùng thẻ này ở kênh này.';
 const cleared = 'Tớ đã xóa ký ức và bản lưu tin nhắn của cậu trong máy chủ này.';
 const ephemeral = { flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } } as const;
 
@@ -97,7 +98,11 @@ export function memoryListText(items: readonly Item[]): InteractionEditReplyOpti
   };
 }
 
-export function createMemoryCard(memory: MemoryService, store = createUiStateStore<MemoryAction>()) {
+export function createMemoryCard(
+  memory: MemoryService,
+  store = createUiStateStore<MemoryAction>(),
+  isAllowed: (guildId: string, channelId: string) => boolean = () => true,
+) {
   type Target = Pick<ChatInputCommandInteraction | ButtonInteraction, 'editReply'>;
   async function present(target: Target, binding: UiBinding, view: View) {
     const { actions, components } = layout(view);
@@ -133,6 +138,13 @@ export function createMemoryCard(memory: MemoryService, store = createUiStateSto
       const match = customIdPattern.exec(interaction.customId);
       if (!match || !interaction.inGuild()) {
         await interaction.reply({ ...ephemeral, content: unavailable });
+        return;
+      }
+      // Re-check eligibility at click time, before the card is claimed or any memory is read or deleted.
+      const send = interaction.channel?.isThread() ? PermissionFlagsBits.SendMessagesInThreads : PermissionFlagsBits.SendMessages;
+      if (!isAllowed(interaction.guildId, interaction.channelId) ||
+        !interaction.memberPermissions?.has([PermissionFlagsBits.ViewChannel, send])) {
+        await interaction.reply({ ...ephemeral, content: noAccess });
         return;
       }
       const binding = { guildId: interaction.guildId, channelId: interaction.channelId, userId: interaction.user.id };

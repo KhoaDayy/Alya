@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ButtonStyle, ComponentType, DiscordAPIError, MessageFlags } from 'discord.js';
+import { ButtonStyle, ComponentType, DiscordAPIError, MessageFlags, PermissionFlagsBits, PermissionsBitField } from 'discord.js';
 import { createMemoryCard, safeMemoryText } from '../dist/discord/memory-card.js';
 import { createUiStateStore } from '../dist/ui/state.js';
 
@@ -38,10 +38,11 @@ function setup({ count = 7, items: given, now } = {}) {
     guildId: 'g', channelId: 'c', user: { id: 'owner' },
     editReply: async data => { edits.push(data); shown = data; return { id: 'card' }; },
   };
-  function press(button, userId = 'owner') {
+  function press(button, userId = 'owner', permissions = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages]) {
     const replies = [];
     const interaction = {
       customId: button.custom_id ?? button, guildId: 'g', channelId: 'c', user: { id: userId }, message: { id: 'card' },
+      channel: { isThread: () => false }, memberPermissions: new PermissionsBitField(permissions),
       inGuild: () => true,
       reply: async data => { replies.push(data); },
       deferUpdate: async () => {},
@@ -155,4 +156,15 @@ test('a rejected card falls back to the old text, and an empty list keeps the ol
   const empty = setup({ items: [] });
   await empty.card.show(empty.command);
   assert.equal(empty.edits.at(-1).content, 'Tớ chưa lưu ký ức nào của cậu trong máy chủ này.');
+});
+
+test('a click is refused when the owner lost access after the card was shown, without using the card', async () => {
+  const { card, command, press, view, buttonNamed, calls } = setup();
+  await card.show(command);
+  const next = buttonNamed('Sau ›');
+  const denied = await press(next, 'owner', [PermissionFlagsBits.ViewChannel]);
+  assert.match(denied[0].content, /không có quyền/);
+  assert.equal(calls.list.length, 1, 'no memory is read after access is lost');
+  assert.deepEqual(await press(next), [], 'the card was not consumed');
+  assert.match(view().text, /trang 2\/2/);
 });
