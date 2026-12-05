@@ -9,6 +9,7 @@ import { errorSummary } from '../logging.js';
 import type { MemoryService } from '../memory/memory.js';
 
 import type { DiscordActionInteractions } from './action-interactions.js';
+import { createMemoryCard } from './memory-card.js';
 import { registerChannelEvents } from './channel-events.js';
 import { registerGuildEvents } from './guild-events.js';
 
@@ -25,6 +26,7 @@ export function registerGateway(
 ): void {
   registerGuildEvents(client, allowedGuildIds, actionRules, actionInteractions?.enabled, leaveOtherGuilds);
   registerChannelEvents(client, allowedGuildIds, channels, memory);
+  const memoryCard = memory && createMemoryCard(memory);
 
   client.on(Events.InteractionCreate, async (interaction) => {
     if (!interaction.inGuild()) return;
@@ -33,7 +35,8 @@ export function registerGateway(
     try {
       const action = actionInteractions?.handle(interaction);
       if (action) await action;
-      else if (interaction.isChatInputCommand()) await handleCommand(interaction, channels, ledger, memory, trace);
+      else if (memoryCard && interaction.isButton() && memoryCard.owns(interaction)) await memoryCard.handle(interaction);
+      else if (interaction.isChatInputCommand()) await handleCommand(interaction, channels, ledger, memory, trace, memoryCard);
     } catch (error) {
       console.error('Lỗi interaction Discord:', errorSummary(error));
     }

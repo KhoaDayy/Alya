@@ -13,19 +13,20 @@ export type UiTrust = 'user' | 'untrusted';
  * their own handlers; none of them carries approval rights, which stay with the existing confirmation stores.
  */
 export type UiAction = { readonly kind: 'reply'; readonly text: string };
-export type UiClaim =
-  | { status: 'ok'; action: UiAction; trust: UiTrust; cardMessageId: string }
+export type UiClaim<Action = UiAction> =
+  | { status: 'ok'; action: Action; trust: UiTrust; cardMessageId: string }
   | { status: 'unknown' | 'expired' | 'foreign_user' | 'wrong_place' | 'used' };
 
-type Entry = UiBinding & {
-  actions: readonly UiAction[]; trust: UiTrust; expiresAt: number; cardMessageId?: string; used: boolean;
+type Entry<Action> = UiBinding & {
+  actions: readonly Action[]; trust: UiTrust; expiresAt: number; cardMessageId?: string; used: boolean;
 };
 
 export const uiStateTtlMs = 10 * 60_000;
 export const uiStateCapacity = 1_000;
 
-export function createUiStateStore({ now = Date.now, ttlMs = uiStateTtlMs, capacity = uiStateCapacity } = {}) {
-  const entries = new Map<string, Entry>();
+/** `Action` lets other deterministic cards, such as /memory, keep their own button meanings in the same kind of store. */
+export function createUiStateStore<Action extends object = UiAction>({ now = Date.now, ttlMs = uiStateTtlMs, capacity = uiStateCapacity } = {}) {
+  const entries = new Map<string, Entry<Action>>();
 
   function prune(): void {
     const time = now();
@@ -39,7 +40,7 @@ export function createUiStateStore({ now = Date.now, ttlMs = uiStateTtlMs, capac
 
   return {
     /** Reserves state for a card that is about to be sent. The card is unusable until bind() records its message. */
-    create(binding: UiBinding, actions: readonly UiAction[], trust: UiTrust): string {
+    create(binding: UiBinding, actions: readonly Action[], trust: UiTrust): string {
       prune();
       const id = randomUUID();
       entries.set(id, { ...binding, actions: actions.map(action => ({ ...action })), trust, expiresAt: now() + ttlMs, used: false });
@@ -62,7 +63,7 @@ export function createUiStateStore({ now = Date.now, ttlMs = uiStateTtlMs, capac
      * once: the first valid claim consumes the whole card, so replays and double clicks are refused. The check and the
      * update run synchronously, so two concurrent clicks cannot both succeed.
      */
-    claim(id: string, index: number, click: UiBinding & { messageId: string }): UiClaim {
+    claim(id: string, index: number, click: UiBinding & { messageId: string }): UiClaim<Action> {
       const entry = entries.get(id);
       if (!entry?.cardMessageId) return { status: 'unknown' };
       if (entry.guildId !== click.guildId || entry.channelId !== click.channelId || entry.cardMessageId !== click.messageId) {
@@ -85,4 +86,4 @@ export function createUiStateStore({ now = Date.now, ttlMs = uiStateTtlMs, capac
   };
 }
 
-export type UiStateStore = ReturnType<typeof createUiStateStore>;
+export type UiStateStore<Action extends object = UiAction> = ReturnType<typeof createUiStateStore<Action>>;
