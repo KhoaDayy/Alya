@@ -268,6 +268,16 @@ export function createDiscordActionInteractions({ executor, store, policy, chann
     const outcome = outcomeText(result, row.action);
     await event.editReply(isComponentsV2(event.message) ? approvalOutcome(outcome) : response(outcome));
     v2Cards.delete(row.id);
+    // The proposal stayed private; the change itself is public, so the channel sees who pinned or unpinned what.
+    if (result.status === 'succeeded') {
+      const link = `https://discord.com/channels/${row.guildId}/${row.channelId}/${row.messageId}`;
+      const done = row.action === pinMessageAction ? 'đã ghim' : 'đã bỏ ghim';
+      const channel = event.channel;
+      if (channel?.isSendable()) {
+        await channel.send({ content: `<@${row.actorId}> ${done} [một tin nhắn](${link}).`, allowedMentions: { parse: [] },
+          flags: MessageFlags.SuppressEmbeds }).catch(error => console.warn('Không đăng được kết quả ghim:', errorSummary(error)));
+      }
+    }
   }
 
   function recover(): void {
