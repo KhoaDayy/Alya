@@ -91,6 +91,19 @@ test('live history discards foreign messages and opted-out authors and checks pe
   assert.equal(calls, 2);
 });
 
+test('live history matches a literal self-mention before formatting the excerpt', async () => {
+  const alyaId = '100000000000000001';
+  const mention = `<@${alyaId}>`;
+  const prior = { ...scope, id: '1', createdTimestamp: now - 1, author: { id: 'author' },
+    content: `Chào ${mention}. Tớ lưu ID ${alyaId}.` };
+  const trigger = { ...scope, id: '10', createdTimestamp: now,
+    channel: { messages: { fetch: async () => new Map([[prior.id, prior]]) } } };
+  const { matches } = await execute(defineDiscordHistoryTool(trigger, alyaId), { query: mention });
+  assert.deepEqual(matches.map(({ messageId, content }) => [messageId, content]), [
+    [prior.id, `Chào @Alya (cậu). Tớ lưu ID ${alyaId}.`],
+  ]);
+});
+
 const favorite = 'tớ thích trồng sen đá';
 
 function setupMemory(t, store, onExtract = () => {}, quotes = [favorite, favorite]) {

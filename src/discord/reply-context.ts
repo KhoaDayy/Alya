@@ -2,6 +2,8 @@ import { DiscordAPIError, MessageType, RESTJSONErrorCodes } from 'discord.js';
 import type { Message } from 'discord.js';
 import { componentReplyText } from './reply-presentation.js';
 
+export const alyaMentionText = '@Alya (cậu)';
+
 export async function fetchParent(
   message: Message<true>,
   known?: ReadonlyMap<string, Message<true>>,
@@ -28,17 +30,28 @@ export async function fetchParent(
   }
 }
 
-export function describeMessage(message: Message<true>, alyaId: string) {
+export function rawReplyText(message: Message<true>, alyaId: string): string {
+  return message.content || (message.author.id === alyaId ? componentReplyText(message.components ?? []) : '');
+}
+
+export function describeMessage(message: Message<true>, alyaId: string, rawContent = rawReplyText(message, alyaId)) {
+  const isAlya = message.author.id === alyaId;
+  let content = rawContent.replaceAll(`<@${alyaId}>`, alyaMentionText).replaceAll(`<@!${alyaId}>`, alyaMentionText);
+  if (isAlya) {
+    // A previous model reply may have guessed an ID. Keep numeric references in the transcript fields.
+    content = content.replace(/\b(ID(?:[ \t]*[:：=#-][ \t]*|[ \t]+))[1-9]\d{16,19}\b/gi, '$1[đã ẩn]')
+      .replace(/\b[1-9]\d{16,19}\b/g, id => id === alyaId ? '[đã ẩn]' : id);
+  }
   return {
     messageId: message.id,
-    senderId: message.author.id,
-    name: message.member?.displayName ?? message.author.globalName ?? message.author.username,
+    senderId: isAlya ? undefined : message.author.id,
+    name: isAlya ? 'Alya' : message.member?.displayName ?? message.author.globalName ?? message.author.username,
     // Omitted for other senders to keep the transcript short.
-    isAlya: message.author.id === alyaId || undefined,
+    isAlya: isAlya || undefined,
     replyTo: message.type === MessageType.Reply && message.reference?.channelId === message.channelId
       ? message.reference.messageId
       : undefined,
-    content: message.content || (message.author.id === alyaId ? componentReplyText(message.components ?? []) : ''),
+    content,
   };
 }
 
