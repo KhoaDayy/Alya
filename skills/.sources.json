@@ -37,7 +37,7 @@
     "subdir": "skills/analysis/summarize",
     "license": "MIT",
     "author": null,
-    "content_hash": "93446711b3c90116423750050b992bbb741e4255a7a760a913349ad1d266c028"
+    "content_hash": "b5ec989275c28645112839e1e9b711f9a3d989122db9be909f059b84a18ffeb6"
   },
   "translation/translate-agent": {
     "identifier": "clawhub:anhducna/translate-agent",
@@ -47,6 +47,6 @@
     "subdir": null,
     "license": "MIT-0",
     "author": "anhducna",
-    "content_hash": "c5b5668000282ca40dd5ad4e06d64a73945bdff66d504650708fb661e154108a"
+    "content_hash": "cf8817c9bb2142ef57d5f1620e4290d52bfc80a1651fb5a2b377d88bd4eea02d"
   }
 }
