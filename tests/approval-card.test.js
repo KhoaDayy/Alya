@@ -24,7 +24,7 @@ test('the approval card says what will happen, who asked and when it expires', (
   assert.deepEqual(approvalOutcome('Đã hủy.').components, [{ type: ComponentType.TextDisplay, content: 'Đã hủy.' }]);
 });
 
-function heartbeatSetup(t, { rejectCard = false } = {}) {
+function heartbeatSetup(t, { rejectCard = false, rejectFinalCard = false } = {}) {
   const db = openDatabase(':memory:');
   t.after(() => db.close());
   const channels = createChannelWhitelist(db);
@@ -44,7 +44,13 @@ function heartbeatSetup(t, { rejectCard = false } = {}) {
       if (rejectCard && options.flags === MessageFlags.IsComponentsV2) {
         throw new DiscordAPIError({ message: 'Invalid Form Body', code: 50035 }, 50035, 400, 'POST', '/messages', {});
       }
-      const card = { id: '40', reference: { messageId: '30' }, sent: options, edits: [], edit: async edit => { card.edits.push(edit); } };
+      const card = { id: '40', reference: { messageId: '30' }, sent: options, edits: [], edit: async edit => {
+        // Discord accepted the preview but refuses the full card when the buttons are added.
+        if (rejectFinalCard && edit.flags === MessageFlags.IsComponentsV2) {
+          throw new DiscordAPIError({ message: 'Invalid Form Body', code: 50035 }, 50035, 400, 'PATCH', '/messages', {});
+        }
+        card.edits.push(edit);
+      } };
       sent.push(card);
       return card;
     } };
@@ -101,4 +107,22 @@ test('a rejected card falls back to the text card, and text cards keep the text 
   await heartbeat.handleButton(owner.event, new AbortController().signal);
   assert.equal(store.list('server').length, 1);
   assert.deepEqual(owner.edits[0], { content: 'Đã thực hiện thay đổi lịch.', allowedMentions: { parse: [], repliedUser: false }, components: [] });
+});
+
+test('a card refused when its buttons are added falls back to the text card in the same message', async t => {
+  const { heartbeat, store, message, sent, guild } = heartbeatSetup(t, { rejectFinalCard: true });
+  const result = await propose(heartbeat, message);
+  assert.deepEqual(result, { confirmation_required: true });
+  const [card] = sent;
+  assert.equal(card.sent.flags, MessageFlags.IsComponentsV2, 'the preview was a V2 card');
+  const final = card.edits.at(-1);
+  assert.equal(final.flags, undefined, 'the message keeps its V2 flag; the edit does not try to change it');
+  assert.equal(final.components[0].type, ComponentType.TextDisplay);
+  assert.match(final.components[0].content, /\*\*Tạo lịch\*\*[\s\S]*Xác nhận trước <t:\d+:t>/);
+  assert.equal(final.components[1].type, ComponentType.ActionRow, 'the text card keeps working buttons');
+
+  const owner = confirmEvent(card, guild, MessageFlags.IsComponentsV2);
+  await heartbeat.handleButton(owner.event, new AbortController().signal);
+  assert.equal(store.list('server').length, 1, 'the same message and binding still confirm');
+  assert.deepEqual(owner.edits[0].components, [{ type: ComponentType.TextDisplay, content: 'Đã thực hiện thay đổi lịch.' }]);
 });

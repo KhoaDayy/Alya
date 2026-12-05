@@ -7,7 +7,7 @@ import { defineHeartbeatManageTool } from '../tools/heartbeat-manage.js';
 import type { HeartbeatChange } from '../tools/heartbeat-manage.js';
 import { stateToolError } from '../tools/state-policy.js';
 import { actionConfirmationButtons } from './action-interactions.js';
-import { approvalCard, approvalOutcome, isComponentsV2, rejectedPayload } from './approval-card.js';
+import { approvalCard, approvalOutcome, approvalTextCard, isComponentsV2, rejectedPayload } from './approval-card.js';
 
 const prefix = 'alya:heartbeat:';
 const button = /^alya:heartbeat:(confirm|cancel):([a-f0-9-]{36})$/;
@@ -71,9 +71,19 @@ export function createHeartbeatConfirmations(
     let published = false;
     try {
       if (!actions.preview(id, null)) return stateToolError('denied', notApplied);
-      await card.edit(v2 ? { ...approvalCard({ ...approval, expiresAt, buttons: { prefix, id } }), allowedMentions }
-        : { content: `${content}\nXác nhận trước <t:${Math.floor(expiresAt / 1_000)}:t>.`, allowedMentions,
-          components: actionConfirmationButtons(prefix, id) });
+      const textCard = `${content}\nXác nhận trước <t:${Math.floor(expiresAt / 1_000)}:t>.`;
+      const buttons = actionConfirmationButtons(prefix, id);
+      if (!v2) await card.edit({ content: textCard, allowedMentions, components: buttons });
+      else {
+        try {
+          await card.edit({ ...approvalCard({ ...approval, expiresAt, buttons: { prefix, id } }), allowedMentions });
+        } catch (error) {
+          if (!rejectedPayload(error)) throw error;
+          // A V2 message cannot turn back into a text message, so the text card is shown inside it: the same message
+          // and the same binding, with the same buttons.
+          await card.edit({ ...approvalTextCard(textCard, buttons), allowedMentions });
+        }
+      }
       published = canCommit();
       return published ? { confirmation_required: true as const } : stateToolError('denied', notApplied);
     } finally {
