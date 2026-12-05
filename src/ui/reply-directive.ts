@@ -41,6 +41,28 @@ function markerKey(value: string): string {
 /** Markers found in text the model did not write: the user's message, history, preloaded skills or tool results. */
 export const reservedMarkers = (text: string): string[] => [...text.matchAll(anyMarker)].map(match => markerKey(match[0]));
 
+function stringValues(value: unknown): string[] {
+  if (typeof value === 'string') return [value];
+  if (Array.isArray(value)) return value.flatMap(stringValues);
+  return value && typeof value === 'object' ? Object.values(value).flatMap(stringValues) : [];
+}
+/**
+ * Markers in tool results or preloaded content, which may be JSON: its string values are decoded too, so a label
+ * quoted inside JSON matches the same label the model echoes as plain text.
+ */
+export function inputMarkers(text: string): string[] {
+  let decoded: string[] = [];
+  try {
+    decoded = stringValues(JSON.parse(text));
+  } catch {
+    // Not JSON: the raw text is all there is.
+  }
+  return [text, ...decoded].flatMap(reservedMarkers);
+}
+
+/** A fenced code block, opened with three or more backticks or tildes. */
+export const hasCodeFence = (text: string) => text.split('\n').some(line => fence.test(line));
+
 /** Reads `kind=… next=A|B`, tolerating `:` for `=`, commas between attributes and quoted labels. */
 function parseBody(body: string): ReplyDirective | undefined {
   let rest = body;
@@ -135,7 +157,7 @@ const comparisonIntent = /so sánh|khác nhau|khác gì|hay là|\bhay\b|\bvs\.?\
 /** Task intent only: a plain list of songs or names is not a checklist. */
 const checklistIntent = /chuẩn bị|các bước|từng bước|\bbước\b|checklist|cần làm|việc cần|hướng dẫn|cách cài|cài đặt|mang theo|to-?do|steps?\b/iu;
 /** Section labels that describe an aspect, not an option being compared. */
-const aspectLabel = /^(?:ưu điểm|nhược điểm|ưu|nhược|kết luận|tóm lại|tổng kết|lưu ý|ghi chú|giá|chi phí|hiệu năng|tốc độ|ví dụ|pros?|cons?|conclusion|summary|notes?)$/iu;
+const aspectLabel = /^(?:(?:ưu điểm|nhược điểm|điểm mạnh|điểm yếu|kết luận|tóm lại|tổng kết|lưu ý|ghi chú|chi phí|hiệu năng|tốc độ|ví dụ|pros?|cons?|conclusion|summary|notes?)(?:\s.*)?|ưu|nhược|giá)$/iu;
 const sectionLabel = (line: string) =>
   (/^#{1,3} (.+)$/u.exec(line)?.[1] ?? /\*\*([^*\n]+)\*\*/u.exec(line)?.[1] ?? '').replace(/[:：]\s*$/u, '').trim();
 /** A comparison compares at least two named options, not aspects of one thing. */
@@ -153,7 +175,7 @@ function sections(lines: string[], starts: number[]): UiBlock[] | undefined {
 /** The fixed layout for each kind. Returns undefined when the text does not have the structure the kind implies. */
 function kindBlocks(kind: ReplyKind, text: string): UiBlock[] | undefined {
   // Splitting could cut a code block in two; such replies stay plain text.
-  if (text.includes('```')) return;
+  if (hasCodeFence(text)) return;
   const lines = text.split('\n');
   switch (kind) {
     case 'comparison': {
@@ -195,7 +217,7 @@ function kindBlocks(kind: ReplyKind, text: string): UiBlock[] | undefined {
  * tasks or steps, or a summary of this turn's research sources. Short replies and small talk get none.
  */
 export function deriveKind(text: string, question: string, hasSources: boolean): ReplyKind | undefined {
-  if (text.length < minStructuredLength || text.includes('```')) return;
+  if (text.length < minStructuredLength || hasCodeFence(text)) return;
   if (comparisonIntent.test(question) && kindBlocks('comparison', text)) return 'comparison';
   const tasks = text.split('\n').filter(line => taskItem.test(line)).length;
   if ((tasks >= 2 || checklistIntent.test(question)) && kindBlocks('checklist', text)) return 'checklist';
@@ -209,13 +231,16 @@ export type ReplyUiPlan = { ui?: UiMessage; kindSource: 'directive' | 'derived' 
  * is one message with the structure its kind implies; follow-ups go on the last message. Otherwise the reply is sent
  * exactly as plain text.
  */
-export function planReplyUi(chunks: readonly string[], directive: ReplyDirective | undefined, derived?: ReplyKind): ReplyUiPlan {
+export function planReplyUi(
+  chunks: readonly string[], directive: ReplyDirective | undefined, derived?: ReplyKind, body?: string,
+): ReplyUiPlan {
   const choices = directive?.next.length ? [{ kind: 'choices' as const, options: directive.next }] : [];
   if (!chunks.length || (!directive?.kind && !derived && !choices.length)) return { kindSource: 'none', rendered: 'plain' };
-  // The same gates for every path, directive or derived, card or follow-ups: short replies and code stay plain.
-  const whole = chunks.join('\n');
+  // The same gates for every path, directive or derived, card or follow-ups: short replies and code stay plain. They judge
+  // the answer itself (`body`), not a source footer appended after it.
+  const whole = body ?? chunks.join('\n');
   if (whole.length < minStructuredLength) return { kindSource: 'none', rendered: 'plain:short' };
-  if (whole.includes('```')) return { kindSource: 'none', rendered: 'plain:code' };
+  if (hasCodeFence(whole)) return { kindSource: 'none', rendered: 'plain:code' };
   const last = chunks.at(-1)!;
   const single = chunks.length === 1;
   for (const [kind, source] of [[directive?.kind, 'directive'], [derived, 'derived']] as const) {

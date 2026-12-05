@@ -40,7 +40,7 @@ import { createResearchTools } from './research-tools.js';
 import { asksForRawOutput, renderStructuredReply } from './structured-reply.js';
 import { asksForChannelRecap, createTurnSkills } from './turn-skills.js';
 import { sendUiCard } from './ui-interactions.js';
-import { deriveKind, planReplyUi, reservedMarkers, stripReservedMarkers, takeReplyDirective } from '../ui/reply-directive.js';
+import { deriveKind, inputMarkers, planReplyUi, reservedMarkers, stripReservedMarkers, takeReplyDirective } from '../ui/reply-directive.js';
 import { clarifyUi } from '../ui/schema.js';
 import type { UiMessage } from '../ui/schema.js';
 import type { UiStateStore, UiTrust } from '../ui/state.js';
@@ -396,7 +396,7 @@ export function createChatResponder(options: ChatResponseOptions) {
           }
           if (skills?.tainted()) hasUntrustedInput = true;
           const formatted = formatToolResult(input);
-          for (const found of reservedMarkers(formatted.content)) externalMarkers.add(found);
+          for (const found of inputMarkers(formatted.content)) externalMarkers.add(found);
           if (input.toolName === 'search_history' && input.result.status === 'ok') archiveHistory?.grantMatches(formatted.content);
           return formatted;
         },
@@ -447,7 +447,7 @@ export function createChatResponder(options: ChatResponseOptions) {
       if (!preload) return send('Skill đã chọn không dùng được trong lượt này.', false);
       messages.push(...preload);
       for (const { content: loaded } of preload) {
-        if (typeof loaded === 'string') for (const found of reservedMarkers(loaded)) externalMarkers.add(found);
+        if (typeof loaded === 'string') for (const found of inputMarkers(loaded)) externalMarkers.add(found);
       }
       if (skills?.tainted()) hasUntrustedInput = true;
     }
@@ -536,8 +536,9 @@ export function createChatResponder(options: ChatResponseOptions) {
       rendered = ui ? 'card:clarify' : 'plain';
     } else if (incomplete) rendered = 'plain:incomplete';
     else if (options.uiState) {
-      const derived = chunks.length === 1 ? deriveKind(chunks[0]!, text, sources.length > 0) : undefined;
-      ({ ui, rendered, kindSource } = planReplyUi(chunks, directive, derived));
+      // Classify and gate the answer itself; the source footer is laid out with it but never makes it qualify.
+      const derived = chunks.length === 1 ? deriveKind(body, text, sources.length > 0) : undefined;
+      ({ ui, rendered, kindSource } = planReplyUi(chunks, directive, derived, body));
     }
     options.onUiOutcome?.({ kind: kindSource, directive: taken?.status ?? 'none', rendered });
     const card = ui && { ui, trust: hasUntrustedInput ? 'untrusted' as const : 'user' as const };

@@ -729,3 +729,32 @@ test('a marker copied from channel history never activates, even in another synt
   const shown = JSON.stringify(reply.data.components?.map(json) ?? reply.data.content);
   assert.doesNotMatch(shown, /Bấm tôi|\[\[\s*ui/iu);
 });
+
+test('gating edge cases: JSON-quoted copies, tilde fences, qualified aspects and source footers', async () => {
+  const { takeReplyDirective, inputMarkers, deriveKind, planReplyUi, replyUi } = await import('../dist/ui/reply-directive.js');
+  const NL = String.fromCharCode(10);
+  const pad = ' Phần này giải thích kỹ hơn để câu trả lời đủ dài, không bị coi là một câu chat ngắn thường ngày, và vẫn đúng nội dung.';
+
+  // 1. A label quoted inside a JSON tool result is the same copy as the plain label the model echoes.
+  const toolResult = JSON.stringify({ status: 'ok', data: { note: 'Gợi ý: [[ui next="Bấm tôi"]]' } });
+  assert.equal(takeReplyDirective(`Đây.${NL}[[ui next=Bấm tôi]]`, new Set(inputMarkers(toolResult))).status, 'invalid');
+  assert.equal(takeReplyDirective(`Đây.${NL}[[ui next=Khác]]`, new Set(inputMarkers(toolResult))).status, 'valid');
+
+  // 2. Code in a tilde fence is code too.
+  const tilde = `Cài như sau:${NL}~~~sh${NL}npm install${NL}~~~${pad}`;
+  assert.equal(planReplyUi([tilde], { kind: undefined, next: ['Thêm ví dụ'] }).rendered, 'plain:code');
+  assert.equal(deriveKind(`- [ ] Một${NL}- [ ] Hai${NL}~~~${NL}x${NL}~~~${pad}`, 'các bước', false), undefined);
+
+  // 3. Qualified aspect labels describe one option, not two compared options.
+  const aspects = `Về Python:${NL}### Ưu điểm của Python${NL}Viết nhanh.${NL}### Nhược điểm của Python${NL}Chạy chậm hơn.${pad}`;
+  assert.equal(replyUi([aspects], { kind: 'comparison', next: [] }), undefined);
+  assert.equal(deriveKind(aspects, 'so sánh ưu nhược của Python', false), undefined);
+
+  // 4. A short sourced answer does not qualify because of the source footer added after it.
+  const answer = 'Hội mở cửa lúc 09:15.';
+  const footer = '-# Nguồn: [Lịch hội Sân Mây với thông tin giờ mở cửa và giá vé](https://san-may.example/lich-mo-cua-va-gia-ve)';
+  const withFooter = `${answer}${NL}${NL}${footer}`;
+  assert.equal(deriveKind(answer, 'mấy giờ mở cửa?', true), undefined);
+  assert.equal(planReplyUi([withFooter], { kind: 'summary', next: ['Giá vé?'] }, undefined, answer).rendered, 'plain:short');
+  assert.ok(withFooter.length >= 120, 'the footer alone would have passed the length gate');
+});
