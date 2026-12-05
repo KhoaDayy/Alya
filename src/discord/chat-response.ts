@@ -34,7 +34,7 @@ import { buildChatPrompt } from './chat-prompt.js';
 import { createChatTools, createDiscordReadTools } from './chat-tools.js';
 import { memoryText } from './memory-events.js';
 import { describeMessage, readReplyContext } from './reply-context.js';
-import { buildDiscordReply, compactSourceLinks, discordMessageLimit, isSourceList, splitDiscordReply } from './reply-presentation.js';
+import { buildDiscordReply, discordMessageLimit, isSourceList, presentSources, splitDiscordReply } from './reply-presentation.js';
 import { stripUnresolvedCitations } from './research-evidence.js';
 import { createResearchTools } from './research-tools.js';
 import { asksForRawOutput, renderStructuredReply } from './structured-reply.js';
@@ -399,7 +399,7 @@ export function createChatResponder(options: ChatResponseOptions) {
         shouldStopContinuing: text => {
           const rendered = research?.renderAnswer(text) ?? text;
           if (research && isSourceList(rendered)) return true;
-          const chunks = splitDiscordReply(compactSourceLinks(rendered.trim(), research?.citations() ?? []))
+          const chunks = splitDiscordReply(presentSources(rendered.trim(), research?.citations() ?? [], text))
             .filter(chunk => chunk.trim());
           return chunks.length > maxReplyMessages ||
             (chunks.length === maxReplyMessages && chunks[maxReplyMessages - 1]!.length >= lastReplyContentLimit);
@@ -502,7 +502,7 @@ export function createChatResponder(options: ChatResponseOptions) {
     }
     if (incomplete) content = content ? `${content}\n\n${incompleteReply}` : incompleteReply;
     if (!content) return;
-    const chunks = splitDiscordReply(compactSourceLinks(content, sources)).filter(chunk => chunk.trim());
+    const chunks = splitDiscordReply(presentSources(content, sources, text)).filter(chunk => chunk.trim());
     if (chunks.length > maxReplyMessages) {
       chunks.length = maxReplyMessages;
       const last = completeReplyPrefix(chunks[maxReplyMessages - 1]!, lastReplyContentLimit);

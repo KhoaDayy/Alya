@@ -518,9 +518,9 @@ test('the model looks up an unfamiliar term without a web intent flag and cites 
     return { content: 'Lumivector là công cụ dựng biểu đồ [S1]. Tớ chưa có thông tin khác [S3]. [S99]' };
   }, true, true, routerTools);
   const reply = await expectReply(makeMessage('30', 'linh', 'Linh', '<@alya> Lumivector là gì?', { mentioned: true }));
-  assert.match(reply.content, /dựng biểu đồ.*\[Tài liệu mẫu\]\(https:\/\/example.com\/tin\)/);
+  assert.match(reply.content, /dựng biểu đồ\. Tớ chưa có thông tin khác\.\n\n-# Nguồn: \[Tài liệu mẫu\]\(https:\/\/example.com\/tin\)$/);
   assert.doesNotMatch(reply.content, /S99/);
-  assert.equal(reply.content, 'Lumivector là công cụ dựng biểu đồ [Tài liệu mẫu](https://example.com/tin). Tớ chưa có thông tin khác.');
+  assert.equal(reply.content, 'Lumivector là công cụ dựng biểu đồ. Tớ chưa có thông tin khác.\n\n-# Nguồn: [Tài liệu mẫu](https://example.com/tin)');
   assert.equal(routerTools.search.mock.callCount(), 1);
   const toolNames = requests.find(item => item.body.tools).body.tools.map(tool => tool.function.name);
   assert.ok(toolNames.includes('web_search'));

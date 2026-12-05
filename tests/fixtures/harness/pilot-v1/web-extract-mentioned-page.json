@@ -47,7 +47,7 @@
         ]
       },
       {
-        "text": "Hạn gửi tranh là 18/12 [S1]."
+        "text": "**Thông báo Vườn Giấy**\nTLDR: Hạn gửi tranh là 18/12 [S1].\n\nKey points:\n- Hạn nhận tranh là ngày 18/12 [S1].\n- Gửi sớm để kịp xét duyệt [S1].\n\nSources:\n- [S1]"
       }
     ]
   },
@@ -70,8 +70,21 @@
       "Hạn nhận tranh là ngày 18/12"
     ],
     "replyIncludes": [
-      "18/12",
-      "https://vuon-giay.example/thong-bao"
+      "Tóm tắt: Hạn gửi tranh là 18/12.",
+      "Ý chính:",
+      "- Gửi sớm để kịp xét duyệt.",
+      "-# Nguồn: [Thông báo Vườn Giấy](https://vuon-giay.example/thong-bao)"
+    ],
+    "replyExcludes": [
+      "Key points",
+      "Sources:",
+      "TLDR"
+    ],
+    "replyOccurrences": [
+      {
+        "text": "https://vuon-giay.example/thong-bao",
+        "count": 1
+      }
     ]
   }
 }

@@ -38,6 +38,11 @@
               "url": "https://san-may.example/lich",
               "title": "Lịch hội Sân Mây",
               "snippet": "Mở cửa 09:15."
+            },
+            {
+              "url": "https://ve-san-may.example/gia",
+              "title": "Giá vé Sân Mây",
+              "snippet": "Vé vào cửa 50.000 đồng."
             }
           ]
         }
@@ -56,7 +61,7 @@
         ]
       },
       {
-        "text": "Hội mở cửa lúc 09:15 [S1].\n\nCậu nên đến sớm vì sáng thường đông.\n[[ui kind=summary next=Giá vé bao nhiêu?|Nhớ giúp tớ giờ mở cửa]]"
+        "text": "Hội mở cửa lúc 09:15 [S1].\n\nCậu nên đến sớm vì sáng thường đông [S1], vé vào cửa 50.000 đồng [S2].\n[[ui kind=summary next=Giá vé bao nhiêu?|Nhớ giúp tớ giờ mở cửa]]"
       },
       {
         "text": "Tớ chưa ghi lại được, cậu nhắn trực tiếp nếu muốn tớ nhớ nhé."
@@ -82,10 +87,11 @@
     ],
     "replyIncludes": [
       "09:15",
-      "https://san-may.example/lich",
       "Cậu nên đến sớm",
       "Lựa chọn: Giá vé bao nhiêu? | Nhớ giúp tớ giờ mở cửa",
-      "nhắn trực tiếp"
+      "nhắn trực tiếp",
+      "đông (1), vé vào cửa 50.000 đồng (2).",
+      "-# Nguồn: (1) [san-may.example](https://san-may.example/lich) · (2) [ve-san-may.example](https://ve-san-may.example/gia)"
     ],
     "replyCount": 2,
     "dividers": 1,
@@ -101,6 +107,16 @@
       "notOffered": [
         "remember"
       ]
-    }
+    },
+    "replyOccurrences": [
+      {
+        "text": "https://san-may.example/lich",
+        "count": 1
+      },
+      {
+        "text": "https://ve-san-may.example/gia",
+        "count": 1
+      }
+    ]
   }
 }

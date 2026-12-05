@@ -6,7 +6,7 @@ import { picosPerUsd } from '../dist/budget/pricing.js';
 import { openDatabase } from '../dist/db/database.js';
 import { createResearchEvidence, stripUnresolvedCitations } from '../dist/discord/research-evidence.js';
 import { createResearchTools } from '../dist/discord/research-tools.js';
-import { buildDiscordReply, compactSourceLinks } from '../dist/discord/reply-presentation.js';
+import { buildDiscordReply, presentSources } from '../dist/discord/reply-presentation.js';
 import { createRouterTools } from '../dist/providers/9router/tools.js';
 import { lookupWeather } from '../dist/providers/weather.js';
 import { createToolRegistry } from '../dist/tools/registry.js';
@@ -127,9 +127,9 @@ test('web_extract records a failed page and assigns successful source IDs in req
   assert.equal(ledger.summary().reserved, 0);
   assert.equal(ledger.summary().spent, 0.002 * picosPerUsd);
   const answer = research.renderAnswer(`Xem [bài](${urls[0]}) và ${urls[2]}. [S99] https://unknown.example.com/`);
-  const content = compactSourceLinks(answer, research.citations());
+  const content = presentSources(answer, research.citations());
   assert.deepEqual(buildDiscordReply(content), {
-    content: 'Xem [(1)](https://example.org/Article_%28city%29) và [(2)](https://example.com/other).',
+    content: 'Xem (1) và (2).\n\n-# Nguồn: (1) [example.org](https://example.org/Article_%28city%29) · (2) [example.com](https://example.com/other)',
     flags: MessageFlags.SuppressEmbeds,
   });
 });

@@ -108,7 +108,7 @@ test('an X link: opening a skill keeps web_extract callable and the answer is de
     },
   ], url => ({ status: 'ok', value: { url, title: 'Bài trên X', content: 'Alya vừa ra bản mới.' } }));
   const reply = await session.send(`đọc bài này giúp tôi ${link}`);
-  assert.equal(reply, `Bài viết nói Alya vừa ra bản mới [Bài trên X](${link}).`);
+  assert.equal(reply, `Bài viết nói Alya vừa ra bản mới.\n\n-# Nguồn: [Bài trên X](${link})`);
   assert.notEqual(reply, failure);
   assert.deepEqual(session.fetched, [link]);
   assert.deepEqual(session.events.filter(event => event.toolName === 'skill_view').map(event => event.skillDigest), ['a'.repeat(64)]);
@@ -230,7 +230,7 @@ test('a link in the replied message can be read in a skill turn', async t => {
       return { content: 'Bản thử nghiệm giảm thời gian tải [S1].' };
     },
   ], url => ({ status: 'ok', value: { url, title: 'Đo thời gian tải', content: 'Thời gian tải giảm.' } }));
-  assert.equal(await session.send('Tóm tắt', undefined, parent), `Bản thử nghiệm giảm thời gian tải [Đo thời gian tải](${link}).`);
+  assert.equal(await session.send('Tóm tắt', undefined, parent), `Bản thử nghiệm giảm thời gian tải.\n\n-# Nguồn: [Đo thời gian tải](${link})`);
   assert.deepEqual(session.fetched, [link]);
 });
 

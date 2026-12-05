@@ -9,7 +9,7 @@ import { openDatabase } from '../dist/db/database.js';
 import { createToolRegistry } from '../dist/tools/registry.js';
 import { defineHistoryTool } from '../dist/tools/search-history.js';
 import { createResearchTools } from '../dist/discord/research-tools.js';
-import { buildDiscordReply, compactSourceLinks } from '../dist/discord/reply-presentation.js';
+import { buildDiscordReply, presentSources } from '../dist/discord/reply-presentation.js';
 import { lookupWeather } from '../dist/providers/weather.js';
 import { createRouterTools, publicWebUrl } from '../dist/providers/9router/tools.js';
 
@@ -274,14 +274,36 @@ test('ordinary replies and recaps stay plain, while web citations are compact an
   const first = { url: 'https://example.org/first', title: 'Nguồn đầu' };
   const second = { url: 'https://example.org/second', title: 'Nguồn tiếp' };
   const single = 'Một ý [Nguồn đầu](https://example.org/first).';
-  assert.deepEqual(buildDiscordReply(compactSourceLinks(single, [first])), {
-    content: single, flags: MessageFlags.SuppressEmbeds,
+  assert.deepEqual(buildDiscordReply(presentSources(single, [first])), {
+    content: 'Một ý.\n\n-# Nguồn: [Nguồn đầu](https://example.org/first)', flags: MessageFlags.SuppressEmbeds,
   });
-  const detail = compactSourceLinks(`${single} Ý khác [Nguồn tiếp](https://example.org/second).`, [first, second]);
+  const detail = presentSources(`${single} Ý khác [Nguồn tiếp](https://example.org/second).`, [first, second]);
   assert.deepEqual(buildDiscordReply(detail), {
-    content: 'Một ý [(1)](https://example.org/first). Ý khác [(2)](https://example.org/second).',
+    content: 'Một ý (1). Ý khác (2).\n\n-# Nguồn: (1) [example.org](https://example.org/first) · (2) [example.org](https://example.org/second)',
     flags: MessageFlags.SuppressEmbeds,
   });
   assert.deepEqual(buildDiscordReply('Vườn sen mở cuối tuần.'), { content: 'Vườn sen mở cuối tuần.' });
   assert.deepEqual(buildDiscordReply('Chào cậu.'), { content: 'Chào cậu.' });
+});
+
+test('sources are shown once at the end, and replies without sources are untouched', async () => {
+  const { sourceLink, sourceListIntro } = await import('../dist/discord/reply-presentation.js');
+  const source = n => ({ url: `https://s${n}.example/a`, title: `Bài ${n}` });
+  const one = source(1);
+  const plain = 'Chào cậu, Key points: không phải nhãn.';
+  assert.equal(presentSources(plain, []), plain);
+  const list = `${sourceListIntro}\n- ${sourceLink(one)}`;
+  assert.equal(presentSources(list, [one]), list, 'the research source list stays as rendered');
+  const english = `TL;DR: Ý chính ${sourceLink(one)}\n\n## Sources\n1. ${sourceLink(one)}`;
+  assert.equal(presentSources(english, [one], 'tóm tắt giúp tớ'), `Tóm tắt: Ý chính\n\n-# Nguồn: ${sourceLink(one)}`);
+  assert.equal(presentSources(english, [one], 'summarize this'), `TL;DR: Ý chính\n\n-# Nguồn: ${sourceLink(one)}`,
+    'labels follow the question language');
+  assert.equal(presentSources(`Ý [S1](${one.url}). Ý khác ${sourceLink(one)}`, [one]), `Ý. Ý khác
+
+-# Nguồn: ${sourceLink(one)}`,
+    'a kept [S1](url) link to the source is deduplicated too');
+  const many = [1, 2, 3, 4, 5, 6].map(source);
+  const shown = presentSources(many.map(item => `Ý ${sourceLink(item)}.`).join(' '), many);
+  assert.equal(shown.split('\n')[0], 'Ý (1). Ý (2). Ý (3). Ý (4). Ý (5). Ý.');
+  assert.equal(shown.match(/\[s\d\.example\]/g).length, 5, 'at most five sources are listed');
 });

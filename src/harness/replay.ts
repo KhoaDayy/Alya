@@ -68,6 +68,10 @@ export function checkReplay(fixture: HarnessFixture, result: ReplayResult): stri
   if (expect.choices) check(result.replies[0]?.choices, expect.choices, 'card choices');
   if (expect.dividers !== undefined) check(result.replies[0]?.dividers, expect.dividers, 'card dividers');
   if (expect.plainReply && result.replies.some(reply => reply.cardId)) issues.push('Discord reply: unexpected card');
+  const replyText = result.replies.map(reply => reply.content).join('\n');
+  for (const { text, count } of expect.replyOccurrences ?? []) {
+    check(replyText.split(text).length - 1, count, `occurrences of ${JSON.stringify(text)}`);
+  }
   if (expect.refusedPicks !== undefined) check(result.refusedPicks, expect.refusedPicks, 'refused picks');
   if (expect.pickedTurn) {
     const cardId = result.replies[0]?.cardId;

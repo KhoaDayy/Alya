@@ -1334,7 +1334,7 @@ test('Discord cites an Open-Meteo fallback with the forecast’s local date and 
   assert.equal(prompts, 2);
   assert.deepEqual(paths, ['router.invalid/v1/chat/completions', 'wttr.in/H%C3%A0%20N%E1%BB%99i',
     'geocoding-api.open-meteo.com/v1/search', 'api.open-meteo.com/v1/forecast', 'router.invalid/v1/chat/completions']);
-  assert.match(replies[0].content, /20 °C.*api\.open-meteo\.com/);
+  assert.match(replies[0].content, /20 °C\.\n\n-# Nguồn: \[Open-Meteo\]\(https:\/\/api\.open-meteo\.com/);
   assert.deepEqual(traceCodes(trace), [['weather_forecast', 'ok', 1, false]]);
 });
 
