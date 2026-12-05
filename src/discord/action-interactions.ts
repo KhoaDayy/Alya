@@ -16,6 +16,7 @@ import { createToolRegistry } from '../tools/registry.js';
 import type { createDiscordActionExecutor } from './action-executor.js';
 import type { DiscordActionPolicy } from './action-policy.js';
 import { createDiscordActionConfirmationContext, createDiscordActionContext } from './action-targets.js';
+import { approvalCard, approvalOutcome, isComponentsV2, rejectedPayload } from './approval-card.js';
 import type { DiscordMessageAction } from './action-targets.js';
 
 export const pinPilotCommand = { name: 'Alya · Ghim hoặc bỏ ghim', type: ApplicationCommandType.Message } as const;
@@ -84,6 +85,8 @@ export function createDiscordActionInteractions({ executor, store, policy, chann
   const stopped = new AbortController();
   const operations = new Set<Promise<void>>();
   const expirations = new Map<string, NodeJS.Timeout>();
+  /** Proposal IDs whose ephemeral card was sent as the shared V2 approval card. */
+  const v2Cards = new Set<string>();
   let maintenance: NodeJS.Timeout | undefined;
   let recovering = false;
 
@@ -104,7 +107,10 @@ export function createDiscordActionInteractions({ executor, store, policy, chann
     try {
       const row = store.get(id);
       if ((row?.status === 'pending' || row?.status === 'expired') &&
-        store.finish(id, 'pending', 'expired') === 'expired') await interaction.editReply(response(expired));
+        store.finish(id, 'pending', 'expired') === 'expired') {
+        await interaction.editReply(v2Cards.has(id) ? approvalOutcome(expired) : response(expired));
+      }
+      v2Cards.delete(id);
     } catch (error) {
       console.warn('Không thể đóng thẻ ghim đã hết hạn:', errorSummary(error));
     }
@@ -213,17 +219,26 @@ export function createDiscordActionInteractions({ executor, store, policy, chann
       }
       const pinning = action === pinMessageAction;
       const link = `https://discord.com/channels/${context.guildId}/${context.channelId}/${context.messageId}`;
-      await interaction.editReply({
-        ...response([
-          pinning ? '**Ghim tin nhắn**' : '**Bỏ ghim tin nhắn**',
-          `[Mở tin nhắn](${link}) trong <#${context.channelId}>`,
-          `**${reviewState(beforePinned)} → ${reviewState(pinning)}**`,
-          pinning ? 'Bạn có thể bỏ ghim qua cùng menu. Discord có thể tạo thông báo ghim.'
-            : 'Bạn có thể ghim lại qua cùng menu.',
-          `Xác nhận trước <t:${Math.floor(expiresAt / 1_000)}:t>.`,
-        ].join('\n')),
-        components: actionConfirmationButtons(buttonPrefix, id),
-      });
+      const details = [
+        `[Mở tin nhắn](${link}) trong <#${context.channelId}>`,
+        `**${reviewState(beforePinned)} → ${reviewState(pinning)}**`,
+        pinning ? 'Bạn có thể bỏ ghim qua cùng menu. Discord có thể tạo thông báo ghim.'
+          : 'Bạn có thể ghim lại qua cùng menu.',
+      ];
+      try {
+        await interaction.editReply(approvalCard({
+          title: pinning ? 'Ghim tin nhắn' : 'Bỏ ghim tin nhắn', body: details.join('\n'), requesterId: context.actorId,
+          expiresAt, buttons: { prefix: buttonPrefix, id },
+        }));
+        v2Cards.add(id);
+      } catch (error) {
+        if (!rejectedPayload(error)) throw error;
+        await interaction.editReply({
+          ...response([pinning ? '**Ghim tin nhắn**' : '**Bỏ ghim tin nhắn**', ...details,
+            `Xác nhận trước <t:${Math.floor(expiresAt / 1_000)}:t>.`].join('\n')),
+          components: actionConfirmationButtons(buttonPrefix, id),
+        });
+      }
       published = true;
       if (!stopped.signal.aborted) {
         const timer = setTimeout(() => { void track(expireCard(interaction, id)); }, Math.max(0, expiresAt - now()));
@@ -249,7 +264,10 @@ export function createDiscordActionInteractions({ executor, store, policy, chann
       return;
     }
     clearExpiration(row.id);
-    await event.editReply(response(outcomeText(result, row.action)));
+    // Cards made before this change are text cards and keep the text outcome.
+    const outcome = outcomeText(result, row.action);
+    await event.editReply(isComponentsV2(event.message) ? approvalOutcome(outcome) : response(outcome));
+    v2Cards.delete(row.id);
   }
 
   function recover(): void {

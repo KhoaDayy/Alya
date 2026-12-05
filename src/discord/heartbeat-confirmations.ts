@@ -7,6 +7,7 @@ import { defineHeartbeatManageTool } from '../tools/heartbeat-manage.js';
 import type { HeartbeatChange } from '../tools/heartbeat-manage.js';
 import { stateToolError } from '../tools/state-policy.js';
 import { actionConfirmationButtons } from './action-interactions.js';
+import { approvalCard, approvalOutcome, approvalTextCard, isComponentsV2, rejectedPayload } from './approval-card.js';
 
 const prefix = 'alya:heartbeat:';
 const button = /^alya:heartbeat:(confirm|cancel):([a-f0-9-]{36})$/;
@@ -18,7 +19,10 @@ const labels = {
   resume: 'Tiếp tục lịch', delete: 'Xóa lịch', run_now: 'Chạy lịch ngay',
 };
 
-function changePreview({ input, current }: HeartbeatChange) {
+const changeTitle = ({ input, current }: HeartbeatChange) => `${labels[input.action]}${current ? ` #${current.id}` : ''}`;
+
+/** The schedule details as a fenced block: the instruction can come from untrusted input and is shown only as data. */
+function changeDetails({ input, current }: HeartbeatChange) {
   const editingSchedule = input.action === 'create' || input.action === 'update';
   const instruction = editingSchedule ? input.instruction : current?.instruction;
   const details = [
@@ -28,10 +32,10 @@ function changePreview({ input, current }: HeartbeatChange) {
     editingSchedule && (input.toolset || input.action === 'create') && `Nhóm công cụ: ${input.toolset ?? 'default'}`,
     instruction && `Nội dung: ${instruction}`,
   ].filter(Boolean).join('\n');
-  return [`**${labels[input.action]}${current ? ` #${current.id}` : ''}**`,
-    details && `\`\`\`text\n${details.replace(/```/g, '``\u200b`')}\n\`\`\``,
-  ].filter(Boolean).join('\n');
+  return details ? `\`\`\`text\n${details.replace(/```/g, '``\u200b`')}\n\`\`\`` : '';
 }
+
+const changePreview = (change: HeartbeatChange) => [`**${changeTitle(change)}**`, changeDetails(change)].filter(Boolean).join('\n');
 
 export function createHeartbeatConfirmations(
   actions: DiscordActionStore, store: HeartbeatStore, channels: ChannelWhitelist, isAdmin: (id: string) => boolean,
@@ -39,7 +43,17 @@ export function createHeartbeatConfirmations(
   async function propose(message: Message<true>, change: HeartbeatChange, canCommit: () => boolean) {
     if (!canCommit()) return stateToolError('denied', notApplied);
     const content = changePreview(change);
-    const card = await message.reply({ content, allowedMentions, failIfNotExists: true });
+    const approval = { title: changeTitle(change), body: changeDetails(change), requesterId: message.author.id };
+    // The shared approval card, or the text card when Discord refuses it.
+    let v2 = true;
+    let card: Message<true>;
+    try {
+      card = await message.reply({ ...approvalCard(approval), allowedMentions, failIfNotExists: true });
+    } catch (error) {
+      if (!rejectedPayload(error)) throw error;
+      v2 = false;
+      card = await message.reply({ content, allowedMentions, failIfNotExists: true });
+    }
     if (!canCommit()) return stateToolError('denied', notApplied);
     const proposal = actions.reserveHeartbeat({
       guildId: message.guildId, channelId: message.channelId, actorId: message.author.id,
@@ -50,15 +64,26 @@ export function createHeartbeatConfirmations(
       heartbeatPayload: JSON.stringify({ input: change.input, revision: change.current?.revision }),
     });
     if (proposal.status !== 'proposed') {
-      await card.edit({ content: notApplied, allowedMentions });
+      await card.edit(v2 ? { ...approvalOutcome(notApplied), allowedMentions } : { content: notApplied, allowedMentions });
       return stateToolError(proposal.status === 'rate_limited' ? 'rate_limited' : 'denied', notApplied);
     }
     const { id, expiresAt } = proposal;
     let published = false;
     try {
       if (!actions.preview(id, null)) return stateToolError('denied', notApplied);
-      await card.edit({ content: `${content}\nXác nhận trước <t:${Math.floor(expiresAt / 1_000)}:t>.`,
-        allowedMentions, components: actionConfirmationButtons(prefix, id) });
+      const textCard = `${content}\nXác nhận trước <t:${Math.floor(expiresAt / 1_000)}:t>.`;
+      const buttons = actionConfirmationButtons(prefix, id);
+      if (!v2) await card.edit({ content: textCard, allowedMentions, components: buttons });
+      else {
+        try {
+          await card.edit({ ...approvalCard({ ...approval, expiresAt, buttons: { prefix, id } }), allowedMentions });
+        } catch (error) {
+          if (!rejectedPayload(error)) throw error;
+          // A V2 message cannot turn back into a text message, so the text card is shown inside it: the same message
+          // and the same binding, with the same buttons.
+          await card.edit({ ...approvalTextCard(textCard, buttons), allowedMentions });
+        }
+      }
       published = canCommit();
       return published ? { confirmation_required: true as const } : stateToolError('denied', notApplied);
     } finally {
@@ -106,7 +131,9 @@ export function createHeartbeatConfirmations(
     }
     const content = result === 'succeeded' ? 'Đã thực hiện thay đổi lịch.' : result === 'cancelled' ? 'Đã hủy thay đổi lịch.'
       : result === 'expired' ? 'Yêu cầu đổi lịch đã hết hạn.' : notApplied;
-    await event.editReply({ content, allowedMentions, components: [] });
+    // Cards made before this change are text cards and keep the text outcome.
+    await event.editReply(isComponentsV2(event.message) ? { ...approvalOutcome(content), allowedMentions }
+      : { content, allowedMentions, components: [] });
   }
 
   return {
