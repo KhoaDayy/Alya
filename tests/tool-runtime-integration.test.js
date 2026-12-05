@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import {
   ApplicationCommandType, ButtonInteraction, ChannelType, Client, ComponentType, Events, InteractionType, Message,
-  MessageContextMenuCommandInteraction, MessageFlags, MessageType,
+  MessageContextMenuCommandInteraction, MessageFlags, MessageFlagsBitField, MessageType,
   PermissionFlagsBits, Routes, UserContextMenuCommandInteraction,
 } from 'discord.js';
 import { createUsageLedger } from '../dist/budget/ledger.js';
@@ -242,17 +242,26 @@ test('the message menu previews the exact target and a confirmed unpin reverses 
   assert.ok(!confirm.custom_id.includes(f.messageId));
   assert.ok(f.trace.recent(f).some(row => row.turnId === pending.turn_id && row.callId === pending.call_id));
 
-  await Promise.all([f.dispatch(card.button()), f.dispatch(card.button())]);
+  // The proposal stays private; the change itself is posted publicly, without pinging anyone.
+  const posts = [];
+  const inChannel = click => Object.defineProperty(click, 'channel', {
+    value: { isSendable: () => true, send: async data => { posts.push(data); } },
+  });
+  await Promise.all([f.dispatch(inChannel(card.button())), f.dispatch(inChannel(card.button()))]);
   assert.equal(f.modelRequests.length, 1);
   const route = `/api/v10/channels/${f.channelId}/messages/pins/${f.messageId}`;
   assert.deepEqual(f.writes, [['PUT', route]]);
   assert.equal(f.state.pinned, true);
   assert.deepEqual(controls(card.edits.at(-1)), []);
+  assert.equal(posts.length, 1, 'one confirmed change, one public result');
+  assert.match(posts[0].content, /^<@\d+> đã ghim \[một tin nhắn\]\(https:\/\/discord\.com\/channels\//);
+  assert.deepEqual(posts[0].allowedMentions, { parse: [] });
   const undo = f.card();
   await undo.open();
   assert.match(cardText(undo.edits[0]), /Đã ghim → Chưa ghim/);
-  await f.dispatch(undo.button());
+  await f.dispatch(inChannel(undo.button()));
   assert.deepEqual(f.writes, [['PUT', route], ['DELETE', route]]);
+  assert.match(posts.at(-1).content, /đã bỏ ghim/);
   assert.equal(f.state.pinned, false);
   assert.equal(f.modelRequests.length, 2);
   assert.ok(f.reads.every(([channel, message]) => channel === f.channelId && message === f.messageId));
@@ -1148,27 +1157,42 @@ test('heartbeat writes with third-party content and plain deletion require the r
       assert.equal(pageRequests, Number(fetched));
       assertSchedules(1);
       assert.equal(cards.length, 1);
-      assert.match(cardText(cards[0]), action === 'delete' ? /Xóa lịch #1/ : /Tạo lịch[\s\S]*00:06[\s\S]*Nhắc đọc tin/);
-      const [confirm] = controls(cards[0]);
-      const id = confirm.custom_id.split(':').at(-1);
+      // The public reply is a stub without details; only the requester can open the private proposal from it.
+      assert.doesNotMatch(cardText(cards[0]), /Nhắc đọc|Tạo lịch|Xóa lịch/);
+      const [view] = controls(cards[0]);
+      assert.equal(view.label, 'Xem đề xuất');
+      const id = view.custom_id.split(':').at(-1);
       assert.equal(actions.getHeartbeat(id).status, 'pending');
+      const stub = { id: '40', reference: { messageId: input.id }, flags: new MessageFlagsBitField(MessageFlags.IsComponentsV2),
+        edit: async value => { cards.push(value); } };
+      const privateCard = { id: 'private-card', flags: new MessageFlagsBitField(MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral),
+        interactionMetadata: { interactedMessageId: '40' } };
       const edits = [];
-      const denied = [];
-      const event = actor => ({
-        id: `click-${actor}`, customId: confirm.custom_id, guildId: scope.guildId, channelId: scope.channelId,
-        guild: input.guild, user: { id: actor }, message: { id: '40', reference: { messageId: input.id } },
+      const replies = [];
+      const click = (actor, customId, message) => ({
+        id: `click-${actor}-${replies.length}`, customId, guildId: scope.guildId, channelId: scope.channelId,
+        guild: input.guild, user: { id: actor }, message, channel: { messages: { fetch: async messageId => messageId === '40' ? stub : null } },
         inCachedGuild: () => true, isButton: () => true, isMessageContextMenuCommand: () => false,
         deferUpdate: async () => {}, editReply: async value => { edits.push(value); },
-        reply: async value => { denied.push(value); }, followUp: async value => { denied.push(value); },
+        reply: async value => { replies.push(value); }, followUp: async value => { replies.push(value); },
       });
-      await buttons.handle(event('other-admin'));
+      await buttons.handle(click('other-admin', view.custom_id, stub));
+      assert.match(replies.at(-1).content, /không còn khả dụng/, 'another admin cannot open the proposal');
+      await buttons.handle(click(scope.userId, view.custom_id, stub));
+      const proposal = replies.at(-1);
+      assert.ok(proposal.flags & MessageFlags.Ephemeral, 'the proposal is shown only to the requester');
+      assert.match(cardText(proposal), action === 'delete' ? /Xóa lịch #1/ : /Tạo lịch[\s\S]*00:06[\s\S]*Nhắc đọc tin/);
+      const [confirm] = controls(proposal);
+      await buttons.handle(click('other-admin', confirm.custom_id, privateCard));
+      assert.match(replies.at(-1).content, /không còn khả dụng/);
       assertSchedules(1);
-      assert.equal(denied[0].flags, MessageFlags.Ephemeral);
-      await buttons.handle(event(scope.userId));
+      await buttons.handle(click(scope.userId, confirm.custom_id, privateCard));
       assertSchedules(action === 'delete' ? 0 : 2);
       assert.equal(actions.getHeartbeat(id).status, 'succeeded');
       assert.deepEqual(controls(edits[0]), []);
-      await buttons.handle(event(scope.userId));
+      assert.match(cardText(cards.at(-1)), /đã thực hiện theo xác nhận của <@/, 'the result is public on the stub');
+      assert.deepEqual(controls(cards.at(-1)), []);
+      await buttons.handle(click(scope.userId, confirm.custom_id, privateCard));
       assertSchedules(action === 'delete' ? 0 : 2);
     });
   }

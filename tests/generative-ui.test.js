@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:http';
 import { test } from 'node:test';
-import { ButtonStyle, ChannelType, ComponentType, DiscordAPIError, Events, MessageFlags, MessageType, PermissionFlagsBits, PermissionsBitField } from 'discord.js';
+import { ButtonStyle, ChannelType, ComponentType, DiscordAPIError, Events, MessageFlags, MessageFlagsBitField, MessageType, PermissionFlagsBits, PermissionsBitField } from 'discord.js';
 import { createUsageLedger } from '../dist/budget/ledger.js';
 import { deepInfraChatRoute, geminiVisionRoute } from '../dist/budget/pricing.js';
 import { createChannelWhitelist } from '../dist/db/channel-whitelist.js';
@@ -475,26 +475,37 @@ test('a reminder proposed in a picked turn can be confirmed by the picker, and o
   await Promise.all(tasks);
   assert.equal(proposals.length, 1, 'the untrusted pick needs confirmation');
   assert.equal(store.list('server').length, 0);
-  const row = proposals[0].edited.components.find(component => component.type === ComponentType.ActionRow);
-  const confirmId = row.components[0].custom_id;
-  assert.equal(proposals[0].edited.flags, MessageFlags.IsComponentsV2, 'the proposal uses the shared approval card');
-  assert.match(proposals[0].edited.components[1].content, /Yêu cầu bởi <@linh>/);
+  // The public reply is a stub bound to the clarify card it answers (#44); the picker opens the proposal privately from it.
+  const stub = proposals[0];
+  const viewId = stub.edited.components.find(component => component.type === ComponentType.ActionRow).components[0].custom_id;
+  assert.match(stub.edited.components[0].content, /Chỉ <@linh> xem và xác nhận được/);
+  assert.doesNotMatch(stub.edited.components[0].content, /Nhắc đọc sách/, 'the public stub has no details');
 
   const edits = [];
-  const denied = [];
-  const press = (actor, customId = confirmId) => heartbeat.handleButton({
-    id: `click-${actor}`, customId, guildId: 'server', channelId: 'channel', guild, user: { id: actor },
-    message: { id: proposals[0].id, reference: proposals[0].reference }, inCachedGuild: () => true,
+  const replies = [];
+  const stubMessage = { id: stub.id, reference: stub.reference, flags: new MessageFlagsBitField(MessageFlags.IsComponentsV2), edit: stub.edit };
+  const privateCard = { id: 'private', flags: new MessageFlagsBitField(MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral),
+    interactionMetadata: { interactedMessageId: stub.id } };
+  const press = (actor, customId, message) => heartbeat.handleButton({
+    id: `click-${actor}-${replies.length}`, customId, guildId: 'server', channelId: 'channel', guild, user: { id: actor }, message,
+    channel: { messages: { fetch: async id => id === stub.id ? stubMessage : null } }, inCachedGuild: () => true,
     deferUpdate: async () => {}, editReply: async value => { edits.push(value); },
-    reply: async value => { denied.push(value); }, followUp: async value => { denied.push(value); },
+    reply: async value => { replies.push(value); }, followUp: async value => { replies.push(value); },
   }, new AbortController().signal);
-  await press('minh');
-  await press('linh', confirmId.replace(/[0-9a-f]{8}-/, '00000000-'));
-  assert.equal(denied.length, 2, 'a foreign or forged confirmation is refused');
+  await press('minh', viewId, stubMessage);
+  assert.match(replies.at(-1).content, /không còn khả dụng/, 'only the picker can open the proposal');
+  await press('linh', viewId, stubMessage);
+  const opened = replies.at(-1);
+  assert.ok(opened.flags & MessageFlags.Ephemeral);
+  assert.match(opened.components[1].content, /Yêu cầu bởi <@linh>/, 'the private card uses the shared approval card');
+  const confirmId = opened.components.find(component => component.type === ComponentType.ActionRow).components[0].custom_id;
+  await press('minh', confirmId, privateCard);
+  await press('linh', confirmId.replace(/[0-9a-f]{8}-/, '00000000-'), privateCard);
+  assert.equal(replies.slice(-2).filter(reply => /không còn khả dụng/.test(reply.content)).length, 2, 'a foreign or forged confirmation is refused');
   assert.equal(store.list('server').length, 0);
-  await press('linh');
+  await press('linh', confirmId, privateCard);
   assert.equal(store.list('server').length, 1, 'the picker confirms the reminder');
-  assert.match(edits.at(-1).content, /Đã thực hiện/);
+  assert.match(stub.edited.components[0].content, /đã thực hiện theo xác nhận của <@linh>/, 'the result is posted publicly on the stub');
 });
 
 test('only the last marker, at the very end of the reply and outside quotes or code, is interpreted; every marker is stripped', async () => {

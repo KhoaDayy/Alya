@@ -24,105 +24,133 @@ test('the approval card says what will happen, who asked and when it expires', (
   assert.deepEqual(approvalOutcome('Đã hủy.').components, [{ type: ComponentType.TextDisplay, content: 'Đã hủy.' }]);
 });
 
-function heartbeatSetup(t, { rejectCard = false, rejectFinalCard = false } = {}) {
+function heartbeatSetup(t, { rejectStub = false, rejectFinalStub = false } = {}) {
   const db = openDatabase(':memory:');
   t.after(() => db.close());
   const channels = createChannelWhitelist(db);
   channels.add('server', 'channel');
   const store = createHeartbeatStore(db);
-  const heartbeat = createHeartbeatManager(store, channels, new Set(['linh']), createDiscordActionStore(db));
+  const heartbeat = createHeartbeatManager(store, channels, new Set(['linh', 'minh']), createDiscordActionStore(db));
   const all = new PermissionsBitField(PermissionsBitField.All);
   const channel = { id: 'channel', guildId: 'server', type: ChannelType.GuildText, isThread: () => false, isSendable: () => true,
     permissionsFor: () => all };
   const guild = { id: 'server', members: { me: { id: 'alya' }, fetch: async options => ({ id: typeof options === 'string' ? options : options.user }) },
     channels: { fetch: async () => channel, cache: new Map() } };
   const sent = [];
-  let attempts = 0;
+  const refused = () => new DiscordAPIError({ message: 'Invalid Form Body', code: 50035 }, 50035, 400, 'POST', '/messages', {});
   const message = { id: '30', guildId: 'server', channelId: 'channel', guild, channel, author: { id: 'linh' }, member: { id: 'linh' },
     async reply(options) {
-      attempts++;
-      if (rejectCard && options.flags === MessageFlags.IsComponentsV2) {
-        throw new DiscordAPIError({ message: 'Invalid Form Body', code: 50035 }, 50035, 400, 'POST', '/messages', {});
-      }
-      const card = { id: '40', reference: { messageId: '30' }, sent: options, edits: [], edit: async edit => {
-        // Discord accepted the preview but refuses the full card when the buttons are added.
-        if (rejectFinalCard && edit.flags === MessageFlags.IsComponentsV2) {
-          throw new DiscordAPIError({ message: 'Invalid Form Body', code: 50035 }, 50035, 400, 'PATCH', '/messages', {});
-        }
-        card.edits.push(edit);
-      } };
+      if (rejectStub && options.flags === MessageFlags.IsComponentsV2) throw refused();
+      const card = { id: '40', reference: { messageId: '30' }, sent: options, edits: [],
+        flags: new MessageFlagsBitField(options.flags ?? 0),
+        edit: async edit => {
+          // Discord accepted the stub but refuses the edit that adds its button.
+          if (rejectFinalStub && edit.flags === MessageFlags.IsComponentsV2) throw refused();
+          card.edits.push(edit);
+        } };
       sent.push(card);
       return card;
     } };
-  return { heartbeat, store, message, sent, guild, attempts: () => attempts };
+  return { heartbeat, store, message, sent, guild };
 }
 
-async function propose(heartbeat, message) {
+async function propose(heartbeat, message, action = { action: 'create', interval_minutes: 60, instruction: 'Nhắc uống nước.' }) {
   const tool = heartbeat.tool(message, () => true);
-  const command = tool.prepare(JSON.stringify({ action: 'create', interval_minutes: 60, instruction: 'Nhắc uống nước.' }));
-  return command.run();
+  return tool.prepare(JSON.stringify(action)).run();
 }
 
-function confirmEvent(card, guild, flags, actor = 'linh') {
+const rowOf = payload => (payload.components ?? []).find(item => item.type === ComponentType.ActionRow);
+const textOf = payload => payload.content ?? (payload.components ?? []).filter(item => item.type === ComponentType.TextDisplay)
+  .map(item => item.content).join('\n');
+
+function clicker(heartbeat, card, guild) {
+  const replies = [];
   const edits = [];
-  const denied = [];
-  // Both the shared card and the text card carry the buttons in an action row.
-  const row = card.edits.at(-1).components.find(item => item.type === ComponentType.ActionRow);
-  const event = { id: `click-${actor}`, customId: row.components[0].custom_id, guildId: 'server', channelId: 'channel', guild, user: { id: actor },
-  message: { id: card.id, reference: card.reference, flags: new MessageFlagsBitField(flags) }, inCachedGuild: () => true,
-  deferUpdate: async () => {}, editReply: async value => { edits.push(value); },
-  reply: async value => { denied.push(value); }, followUp: async value => { denied.push(value); } };
-  return { event, edits, denied };
+  const privateCard = { id: 'private', flags: new MessageFlagsBitField(MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral),
+    interactionMetadata: { interactedMessageId: card.id } };
+  const press = (actor, customId, message) => heartbeat.handleButton({
+    id: `click-${actor}-${replies.length}-${edits.length}`, customId, guildId: 'server', channelId: 'channel', guild, user: { id: actor },
+    message, channel: { messages: { fetch: async id => id === card.id ? card : null } }, inCachedGuild: () => true,
+    deferUpdate: async () => {}, editReply: async value => { edits.push(value); },
+    reply: async value => { replies.push(value); }, followUp: async value => { replies.push(value); },
+  }, new AbortController().signal);
+  return { replies, edits, privateCard, press };
 }
 
-test('a reminder confirmation uses the shared card and gives a card outcome', async t => {
+test('a reminder replies publicly with a stub; only the requester opens the private card, and the result is public', async t => {
+  const { heartbeat, store, message, sent, guild } = heartbeatSetup(t);
+  assert.deepEqual(await propose(heartbeat, message), { confirmation_required: true });
+  const [card] = sent;
+  const stub = card.edits.at(-1);
+  assert.match(textOf(stub), /Đề xuất đổi lịch[\s\S]*Chỉ <@linh> xem và xác nhận được · hết hạn <t:\d+:R>/);
+  assert.doesNotMatch(textOf(stub), /Nhắc uống nước|Tạo lịch/, 'the public stub has no details');
+  const [view] = rowOf(stub).components;
+  assert.equal(view.label, 'Xem đề xuất');
+
+  const { replies, edits, privateCard, press } = clicker(heartbeat, card, guild);
+  await press('minh', view.custom_id, card);
+  assert.match(replies.at(-1).content, /không còn khả dụng/, 'another admin cannot open it');
+  await press('linh', view.custom_id, card);
+  const opened = replies.at(-1);
+  assert.equal(opened.flags, MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral, 'the details are shown only to the requester');
+  assert.match(textOf(opened), /### Tạo lịch[\s\S]*Nhắc uống nước/);
+  const [confirm] = rowOf(opened).components;
+
+  await press('minh', confirm.custom_id, privateCard);
+  assert.equal(store.list('server').length, 0, 'another admin cannot confirm');
+  await press('linh', confirm.custom_id, privateCard);
+  assert.equal(store.list('server').length, 1);
+  assert.deepEqual(edits.at(-1).components, [{ type: ComponentType.TextDisplay, content: 'Đã thực hiện thay đổi lịch.' }]);
+  assert.match(textOf(card.edits.at(-1)), /Tạo lịch\*\*: đã thực hiện theo xác nhận của <@linh>/, 'the result is posted publicly');
+  assert.equal(rowOf(card.edits.at(-1)), undefined);
+
+  await press('linh', confirm.custom_id, privateCard);
+  assert.match(replies.at(-1).content, /không còn khả dụng/, 'a replayed confirmation is refused');
+  assert.equal(store.list('server').length, 1);
+});
+
+test('cancel and expiry only neutralize the public stub', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const cancelled = heartbeatSetup(t);
+  await propose(cancelled.heartbeat, cancelled.message);
+  const [card] = cancelled.sent;
+  const { replies, privateCard, press } = clicker(cancelled.heartbeat, card, cancelled.guild);
+  await press('linh', rowOf(card.edits.at(-1)).components[0].custom_id, card);
+  const [, cancel] = rowOf(replies.at(-1)).components;
+  await press('linh', cancel.custom_id, privateCard);
+  assert.match(textOf(card.edits.at(-1)), /đã được hủy/);
+  assert.equal(cancelled.store.list('server').length, 0);
+
+  const expiring = heartbeatSetup(t);
+  await propose(expiring.heartbeat, expiring.message);
+  const [stale] = expiring.sent;
+  t.mock.timers.tick(24 * 60 * 60_000);
+  assert.match(textOf(stale.edits.at(-1)), /đã hết hạn/);
+  assert.equal(rowOf(stale.edits.at(-1)), undefined);
+});
+
+test('a refused stub falls back to text, and a refused button edit keeps the stub usable in the same message', async t => {
+  const text = heartbeatSetup(t, { rejectStub: true });
+  await propose(text.heartbeat, text.message);
+  assert.match(text.sent[0].sent.content, /Đề xuất đổi lịch/);
+  assert.equal(rowOf(text.sent[0].edits.at(-1)).components[0].label, 'Xem đề xuất');
+
+  const kept = heartbeatSetup(t, { rejectFinalStub: true });
+  assert.deepEqual(await propose(kept.heartbeat, kept.message), { confirmation_required: true });
+  const final = kept.sent[0].edits.at(-1);
+  assert.equal(final.flags, undefined, 'the V2 message keeps its flag');
+  assert.match(final.components[0].content, /Chỉ <@linh> xem và xác nhận được/);
+  assert.equal(rowOf(final).components[0].label, 'Xem đề xuất');
+});
+
+test('a confirmation card made before stubs still confirms on the public message', async t => {
   const { heartbeat, store, message, sent, guild } = heartbeatSetup(t);
   await propose(heartbeat, message);
   const [card] = sent;
-  assert.equal(card.sent.flags, MessageFlags.IsComponentsV2);
-  assert.match(card.edits.at(-1).components[0].content, /### Tạo lịch[\s\S]*Nhắc uống nước/);
-  assert.match(card.edits.at(-1).components[1].content, /Yêu cầu bởi <@linh> · hết hạn <t:\d+:R>/);
-
-  const stranger = confirmEvent(card, guild, MessageFlags.IsComponentsV2, 'minh');
-  await heartbeat.handleButton(stranger.event, new AbortController().signal);
-  assert.equal(stranger.denied[0].flags, MessageFlags.Ephemeral, 'another user cannot confirm');
-  assert.equal(store.list('server').length, 0);
-
-  const owner = confirmEvent(card, guild, MessageFlags.IsComponentsV2);
-  await heartbeat.handleButton(owner.event, new AbortController().signal);
+  const id = rowOf(card.edits.at(-1)).components[0].custom_id.split(':').at(-1);
+  const { edits, press } = clicker(heartbeat, card, guild);
+  // Old cards carried Xác nhận on the public message itself.
+  await press('linh', `alya:heartbeat:confirm:${id}`, { id: card.id, reference: card.reference, flags: new MessageFlagsBitField(0) });
   assert.equal(store.list('server').length, 1);
-  assert.deepEqual(owner.edits[0].components, [{ type: ComponentType.TextDisplay, content: 'Đã thực hiện thay đổi lịch.' }]);
-  assert.equal(owner.edits[0].content, undefined, 'a V2 card keeps its flag and shows the outcome as a text display');
-});
-
-test('a rejected card falls back to the text card, and text cards keep the text outcome', async t => {
-  const { heartbeat, store, message, sent, guild, attempts } = heartbeatSetup(t, { rejectCard: true });
-  await propose(heartbeat, message);
-  assert.equal(attempts(), 2);
-  const [card] = sent;
-  assert.match(card.sent.content, /\*\*Tạo lịch\*\*/);
-  assert.match(card.edits.at(-1).content, /Xác nhận trước <t:\d+:t>/);
-
-  const owner = confirmEvent(card, guild, 0);
-  await heartbeat.handleButton(owner.event, new AbortController().signal);
-  assert.equal(store.list('server').length, 1);
-  assert.deepEqual(owner.edits[0], { content: 'Đã thực hiện thay đổi lịch.', allowedMentions: { parse: [], repliedUser: false }, components: [] });
-});
-
-test('a card refused when its buttons are added falls back to the text card in the same message', async t => {
-  const { heartbeat, store, message, sent, guild } = heartbeatSetup(t, { rejectFinalCard: true });
-  const result = await propose(heartbeat, message);
-  assert.deepEqual(result, { confirmation_required: true });
-  const [card] = sent;
-  assert.equal(card.sent.flags, MessageFlags.IsComponentsV2, 'the preview was a V2 card');
-  const final = card.edits.at(-1);
-  assert.equal(final.flags, undefined, 'the message keeps its V2 flag; the edit does not try to change it');
-  assert.equal(final.components[0].type, ComponentType.TextDisplay);
-  assert.match(final.components[0].content, /\*\*Tạo lịch\*\*[\s\S]*Xác nhận trước <t:\d+:t>/);
-  assert.equal(final.components[1].type, ComponentType.ActionRow, 'the text card keeps working buttons');
-
-  const owner = confirmEvent(card, guild, MessageFlags.IsComponentsV2);
-  await heartbeat.handleButton(owner.event, new AbortController().signal);
-  assert.equal(store.list('server').length, 1, 'the same message and binding still confirm');
-  assert.deepEqual(owner.edits[0].components, [{ type: ComponentType.TextDisplay, content: 'Đã thực hiện thay đổi lịch.' }]);
+  assert.deepEqual(edits.at(-1), { content: 'Đã thực hiện thay đổi lịch.', allowedMentions: { parse: [], repliedUser: false }, components: [] });
 });
