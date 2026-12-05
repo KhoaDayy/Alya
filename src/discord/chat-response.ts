@@ -35,6 +35,7 @@ import { createChatTools, createDiscordReadTools } from './chat-tools.js';
 import { memoryText } from './memory-events.js';
 import { describeMessage, readReplyContext } from './reply-context.js';
 import { buildDiscordReply, compactSourceLinks, discordMessageLimit, isSourceList, splitDiscordReply } from './reply-presentation.js';
+import { stripUnresolvedCitations } from './research-evidence.js';
 import { createResearchTools } from './research-tools.js';
 import { asksForRawOutput, renderStructuredReply } from './structured-reply.js';
 import { asksForChannelRecap, createTurnSkills } from './turn-skills.js';
@@ -482,9 +483,8 @@ export function createChatResponder(options: ChatResponseOptions) {
         directive = undefined;
       }
     }
-    // Clarify text, research rendering and notices may replace the reply after the directive was taken: strip the
-    // reserved marker from the final text too, so no form of it is ever shown.
-    if (content) content = stripReservedMarkers(content);
+    // Reply text can bypass research rendering. Resolved citations are already links at this point.
+    if (content) content = stripUnresolvedCitations(stripReservedMarkers(content));
     if (guard && content) {
       // Follow-up labels are model output shown on buttons, so they are screened with the reply.
       const screened = directive?.next.length ? `${content}\n\n${directive.next.join('\n')}` : content;

@@ -43,7 +43,7 @@
   "adapters": {
     "model": [
       {
-        "text": "Ừ, lấy màu tím khoai nhé.\n[[ui kind=table next=Màu khác|Pha màu]]"
+        "text": "Ừ, lấy màu tím khoai nhé [S1].\n[[ui kind=table next=Màu khác|Pha màu]]"
       }
     ]
   },
@@ -54,10 +54,11 @@
       "xanh bạc hà hoặc tím khoai"
     ],
     "replyIncludes": [
-      "tím khoai"
+      "Ừ, lấy màu tím khoai nhé."
     ],
     "replyExcludes": [
       "[[ui",
+      "[S1]",
       "bút đỏ"
     ],
     "plainReply": true
