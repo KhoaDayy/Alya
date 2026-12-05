@@ -38,7 +38,7 @@ import { buildDiscordReply, discordMessageLimit, isSourceList, splitDiscordReply
 import { presentSourceParts, presentSources, stripUnresolvedCitations } from './research-evidence.js';
 import { createResearchTools } from './research-tools.js';
 import { asksForRawOutput, renderStructuredReply } from './structured-reply.js';
-import { asksForChannelRecap, createTurnSkills } from './turn-skills.js';
+import { asksForChannelRecap, createTurnSkills, hasJsonSkillAction } from './turn-skills.js';
 import { sendUiCard } from './ui-interactions.js';
 import { deriveKind, inputMarkers, planReplyUi, reservedMarkers, stripReservedMarkers, takeReplyDirective } from '../ui/reply-directive.js';
 import { clarifyUi } from '../ui/schema.js';
@@ -333,6 +333,8 @@ export function createChatResponder(options: ChatResponseOptions) {
       const registry = createToolRegistry('discord', tools, permissions);
       const skills = options.skills ? createTurnSkills({
         library: options.skills,
+        requestText: text,
+        requestedSkills: request.skills,
         toolAvailable(name) {
           if (name === 'skills_list' || name === 'skill_view') return true;
           if (registry.status(name) !== 'available') return false;
@@ -462,7 +464,8 @@ export function createChatResponder(options: ChatResponseOptions) {
     if (taken) content = taken.content;
     let directive = options.uiState ? taken?.directive : undefined;
     // A skill's output contract is working structure. Turns without a loaded skill keep the model's reply as written.
-    if (content && skills?.loaded().size && !asksForRawOutput(text)) content = renderStructuredReply(content);
+    if (content && skills?.loaded().size && !asksForRawOutput(text) &&
+        !(skills.loaded().has('translate-agent') && hasJsonSkillAction(text))) content = renderStructuredReply(content);
     if (research) {
       const question = research.question();
       if (question) incomplete = false;

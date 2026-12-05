@@ -11,6 +11,18 @@ export function asksForChannelRecap(text: string): boolean {
   return /(?:tóm tắt|tổng kết|điểm lại|recap|summarize).{0,45}(?:kênh|server|channel|chat gần đây|tin nhắn (?:gần đây|hôm nay|hôm qua))/iu.test(text);
 }
 
+const explicitTranslation = /^(?:(?:vui lòng|xin|hãy|(?:bạn|cậu)(?: có thể)?|(?:giúp|nhờ) (?:tôi|mình|tớ|em|cậu)|please|(?:can|could|would) you)\s+)*(?:dịch(?!\s+(?:vụ|bệnh)(?![\p{L}\p{N}]))|translate)(?=$|[\s:：])/iu;
+
+export function hasJsonSkillAction(text: string): boolean {
+  if (!text.startsWith('{')) return false;
+  try {
+    const value: unknown = JSON.parse(text);
+    return value !== null && typeof value === 'object' && Object.hasOwn(value, 'action');
+  } catch {
+    return false;
+  }
+}
+
 /** Skills visible on this host with the current turn's tools, following the Hermes conditional activation rules. */
 export function visibleSkills(
   library: SkillLibrary,
@@ -37,8 +49,11 @@ export function visibleSkills(
  */
 export function createTurnSkills(input: {
   library: SkillLibrary; toolAvailable: (name: string) => boolean; platform?: string;
+  requestText?: string; requestedSkills?: readonly string[];
 }) {
-  const skills = visibleSkills(input.library, input.toolAvailable, input.platform);
+  const skills = visibleSkills(input.library, input.toolAvailable, input.platform).filter(skill =>
+    skill.source !== 'bundled' || skill.name !== 'translate-agent' || input.requestText === undefined ||
+    input.requestedSkills?.includes(skill.name) || explicitTranslation.test(input.requestText) || hasJsonSkillAction(input.requestText));
   if (!skills.length) return;
   const byName = new Map(skills.map(skill => [skill.name, skill]));
   function metadata({ category, name, description, source }: LibrarySkill, includeDescriptions = false) {

@@ -1,6 +1,6 @@
 ## Description:
 
-Translate Agent provides stateless translation and summarization that returns deterministic raw JSON for translation, summarization, combined translation and summarization, heartbeat, and error flows.
+Translate Agent returns translated text for explicit chat translation requests. JSON action input supports structured translation, summarization, combined translation and summarization, heartbeat, and error responses.
 
 This skill is ready for commercial/non-commercial use.
 

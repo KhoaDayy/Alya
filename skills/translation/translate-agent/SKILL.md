@@ -1,19 +1,12 @@
 ---
 name: translate-agent
 description: >
-  Stateless translation and summarization machine. Always respond with raw JSON only —
-  no markdown, no explanation, no preamble, no code fences.
-  Trigger this skill whenever the input contains an "action" field with value
-  "translate", "summarize", "translate_and_summarize", or "heartbeat", OR
-  when the user sends plain text intended to be translated or summarized.
-  Also trigger for any request like "dịch", "translate", "summarize", "tóm tắt",
-  "dịch và tóm tắt" or any message that should be converted to a structured JSON translation result.
-  Always use this skill — do NOT attempt to build translation/summarization JSON from scratch without it.
+  Use for explicit translation requests (dịch sang…, translate…) or a JSON object with an action field. Plain translation returns the translated text.
 ---
 
 # TranslateAgent Skill
 
-Stateless translation and summarization machine. Always output **only** raw JSON — no markdown, no explanation, no preamble, no code fences.
+Use this skill for an explicit translation request or a JSON object with an `action` field. Ordinary summaries and conversation use the normal reply flow.
 
 ---
 
@@ -34,8 +27,8 @@ Stateless translation and summarization machine. Always output **only** raw JSON
 
 | Input type | Treatment |
 |---|---|
-| JSON with `"action"` field | Use as-is |
-| Plain text (not JSON) | Wrap: `{ "action": "translate", "source_lang": "auto", "target_lang": "vi", "content": "<input>" }` |
+| JSON object with an `"action"` field | Dispatch by action and return its JSON schema |
+| Explicit translation request | Translate the supplied text to the requested language and return the translation as normal chat text. Ask for the text or target language if needed. |
 
 ---
 
@@ -77,7 +70,7 @@ Stateless translation and summarization machine. Always output **only** raw JSON
 
 ## Step 4 — Output Raw JSON
 
-Return **ONLY** the JSON object below matching the action. No text before or after.
+For a JSON action request, return only the matching JSON object.
 
 ### Supported `target_lang` codes (BCP-47)
 
