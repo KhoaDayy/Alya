@@ -116,7 +116,7 @@ export async function runReplay(fixture: ReplayWorkerData): Promise<ReplayResult
         shared: scoped.filter(row => row.ownerId === undefined).map(item),
       };
     },
-    add: memoryWrite, forget: memoryWrite, eraseChannel: memoryWrite, eraseMessage: memoryWrite,
+    add: memoryWrite, forget: memoryWrite, eraseChannel: memoryWrite, eraseMessage: memoryWrite, remove: memoryWrite,
     list: async () => failAdapter('memory list'),
   };
 

@@ -3,12 +3,14 @@ import type { ChatInputCommandInteraction, RESTPostAPIChatInputApplicationComman
 import type { UsageLedger } from '../budget/ledger.js';
 import type { ChannelWhitelist } from '../db/channel-whitelist.js';
 import type { ToolTrace } from '../db/tool-trace.js';
+import type { MemoryCard } from '../discord/memory-card.js';
 import type { MemoryService } from '../memory/memory.js';
 
 type CommandServices = {
   channels: ChannelWhitelist;
   ledger: UsageLedger;
   memoryService?: MemoryService;
+  memoryCard?: MemoryCard;
   trace?: ToolTrace;
 };
 
@@ -40,6 +42,7 @@ export async function handleCommand(
   ledger: UsageLedger,
   memoryService?: MemoryService,
   trace?: ToolTrace,
+  memoryCard?: MemoryCard,
 ): Promise<void> {
-  await registry.get(interaction.commandName)?.execute(interaction, { channels, ledger, memoryService, trace });
+  await registry.get(interaction.commandName)?.execute(interaction, { channels, ledger, memoryService, memoryCard, trace });
 }

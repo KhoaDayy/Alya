@@ -1,4 +1,5 @@
 import { MessageFlags, SlashCommandBuilder } from 'discord.js';
+import { memoryListText } from '../../discord/memory-card.js';
 import type { SlashCommand } from '../commands.js';
 import { privateReply } from '../private-reply.js';
 
@@ -12,7 +13,7 @@ const memory = new SlashCommandBuilder()
 
 const command: SlashCommand = {
   definition: memory.toJSON(),
-  async execute(interaction, { memoryService }) {
+  async execute(interaction, { memoryService, memoryCard }) {
     const reply = (content: string) => interaction.reply({ ...privateReply, content });
     if (!memoryService) {
       await reply('Bộ nhớ đang chưa hoạt động.');
@@ -23,17 +24,8 @@ const command: SlashCommand = {
       case 'view': {
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         try {
-          const memories = await memoryService.list(scope);
-          const lines = memories.map(item => {
-            const kind = item.metadata?.kind === 'shared' ? 'Chung' : 'Cá nhân';
-            return `- [${kind}] ${item.memory}`;
-          });
-          const content = lines.join('\n');
-          await interaction.editReply({
-            allowedMentions: privateReply.allowedMentions,
-            content: !content ? 'Tớ chưa lưu ký ức nào của cậu trong máy chủ này.' : content.length <= 1_950 ? content : 'Ký ức của cậu ở trong tệp đính kèm.',
-            files: content.length > 1_950 ? [{ attachment: Buffer.from(content, 'utf8'), name: 'alya-memory.txt' }] : [],
-          });
+          if (memoryCard) await memoryCard.show(interaction);
+          else await interaction.editReply(memoryListText(await memoryService.list(scope)));
         } catch {
           await interaction.editReply('Tớ chưa đọc được ký ức lúc này.');
         }

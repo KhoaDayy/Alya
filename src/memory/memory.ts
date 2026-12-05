@@ -127,6 +127,7 @@ export function createMemoryService(options: {
       return { personal: relevant(found.personal), shared: relevant(found.shared) };
     },
     list: (scope: Pick<MemberScope, 'guildId' | 'userId'>) => mutations(() => store.list(scope)),
+    remove: (scope: Pick<MemberScope, 'guildId' | 'userId'>, id: string) => mutations(() => store.remove(scope, id)),
     forget(scope: Pick<MemberScope, 'guildId' | 'userId'>) {
       archive.forget(scope);
       return mutations(() => purge(memberPurge(scope)));

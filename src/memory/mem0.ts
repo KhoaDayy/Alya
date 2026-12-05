@@ -86,6 +86,13 @@ export async function createMemoryStore(dbPath: string, embed: Embedding) {
       }
     },
     forget: (scope: Pick<MemberScope, 'guildId' | 'userId'>) => memory.deleteAll({ userId: owner(scope) }),
+    /** Deletes one memory, only when it belongs to this member. Returns whether it was theirs and is now gone. */
+    async remove(scope: Pick<MemberScope, 'guildId' | 'userId'>, id: string): Promise<boolean> {
+      const { results } = await memory.getAll({ filters: { user_id: owner(scope) }, topK: 1_000, showExpired: true });
+      if (!results.some(item => item.id === id)) return false;
+      await memory.delete(id);
+      return true;
+    },
     eraseMessage: (messageId: string) => memory.deleteAll({ runId: messageId }),
     async eraseChannel(scope: Pick<MemberScope, 'guildId' | 'channelId'>) {
       await memory.deleteAll({ agentId: placement(scope, 'personal') });
