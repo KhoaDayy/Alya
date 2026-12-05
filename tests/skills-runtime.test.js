@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { Events } from 'discord.js';
 import { registerChat } from '../dist/discord/chat.js';
 import { createChatResponder } from '../dist/discord/chat-response.js';
 import { skillChoices } from '../dist/discord/skill-command.js';
 import { asksForRawOutput, renderStructuredReply } from '../dist/discord/structured-reply.js';
 import { createTurnSkills } from '../dist/discord/turn-skills.js';
-import { skillIndexDescription } from '../dist/skills/catalog.js';
+import { skillIndexDescription, validateExternalSkillFrontmatter } from '../dist/skills/catalog.js';
+import { loadSkillDirectory } from '../dist/skills/fs-library.js';
 import { isSkillVisible, skillConditions } from '../dist/skills/library.js';
 
 const scope = { guildId: 'guild', channelId: 'channel', userId: 'user' };
@@ -83,6 +85,57 @@ test('the prompt lists every enabled skill by category without filtering by the 
     return { content: 'Chào cậu!' };
   }]);
   assert.equal(await session.send('Chào Alya'), 'Chào cậu!');
+});
+
+test('bundled translate-agent is eligible for explicit translation and JSON actions, not ordinary summaries', async t => {
+  const bundled = [['research', 'summarize'], ['translation', 'translate-agent']].map(([category, name]) => {
+    const dir = fileURLToPath(new URL(`../skills/${category}/${name}/`, import.meta.url));
+    const entry = loadSkillDirectory(dir, category, 'bundled');
+    assert.ok(entry);
+    validateExternalSkillFrontmatter(entry.read('SKILL.md'), name);
+    assert.equal(skillIndexDescription(entry.description, 160), entry.description);
+    return entry;
+  });
+  for (const [text, eligible, action = false] of [
+    ['tóm tắt bài này https://example.com/article', false],
+    ['tổng hợp bài này giúp tôi https://example.com/article', false],
+    ['dịch vụ này có tốt không?', false],
+    ['dịch sang tiếng Anh: Chào cậu.', true],
+    ['Câu này dịch sang tiếng Anh thế nào: Chào cậu?', true],
+    ['Câu này dịch qua tiếng Pháp giúp mình.', true],
+    ['Câu này dịch ra tiếng Nhật thế nào?', true],
+    ['How would you translate this? Please translate into French: Hello.', true],
+    ['Can you show how this would translate to English?', true],
+    ['“Chào cậu” tiếng Anh là gì?', true],
+    ['Tóm tắt bài tiếng Anh này giúp tôi.', false],
+    ['Mình đang học tiếng Anh và tiếng Pháp.', false],
+    ['Does that translate into better results?', false],
+    ['{"action":"summarize","content":"Một đoạn văn."}', true, true],
+    ['\x60\x60\x60json\n{"action":"heartbeat"}\n\x60\x60\x60', true, true],
+    ['\x60\x60\x60\r\n{"action":"heartbeat"}\r\n\x60\x60\x60', true, true],
+    ['Ví dụ\n\x60\x60\x60json\n{"action":"heartbeat"}\n\x60\x60\x60', false],
+    ['\x60\x60\x60json\n{"action":"heartbeat"}\n\x60\x60\x60\nVí dụ', false],
+    ['\x60\x60\x60json\n{"action":"heartbeat"}\n\x60\x60\x60\n\x60\x60\x60json\n{}\n\x60\x60\x60', false],
+    ['\x60\x60\x60json\n[{"action":"heartbeat"}]\n\x60\x60\x60', false],
+    ['\x60\x60\x60json\n{"content":"Không có action"}\n\x60\x60\x60', false],
+  ]) {
+    await t.test(text, async sub => {
+      const answer = action ? '{"result":{"summary":"Một đoạn văn."}}' : 'Đã nhận.';
+      const steps = [request => {
+        const names = request.tools.find(tool => tool.function.name === 'skill_view').function.parameters.properties.name.enum;
+        assert.deepEqual(names, eligible ? ['summarize', 'translate-agent'] : ['summarize']);
+        assert.equal(request.messages[0].content.includes('- translate-agent:'), eligible);
+        assert.equal(request.messages.some(message => message.role === 'tool'), false);
+        return eligible ? { tool_calls: [call('open', 'skill_view', { name: 'translate-agent' })] } : { content: 'Đã nhận.' };
+      }];
+      if (eligible) steps.push(request => {
+        assert.equal(result(request, 'open').data.name, 'translate-agent');
+        assert.match(result(request, 'open').data.content, /return the translation as normal chat text/);
+        return { content: answer };
+      });
+      assert.equal(await chat(sub, library(...bundled), steps).send(text), answer);
+    });
+  }
 });
 
 test('an X link: opening a skill keeps web_extract callable and the answer is delivered', async t => {
